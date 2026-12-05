@@ -5,7 +5,7 @@
 - [Installation](installation.md) — prerequisites, the install script, pinning an OpenCode release, several aliases against one checkout.
 - [Windows (WSL)](windows.md) — Ubuntu under WSL 2 with Docker Desktop, set up to run the installation steps.
 - [swarmforge CLI](cli.md) — `swarmforge clone` and `swarmforge init`, the worktree layout they create, and `swarmforge tmux open`.
-- [Orgs](orgs.md) — one file per org setting its config repo, git identity, and harness data dirs, and which org a launch picks.
+- [Orgs](orgs.md) — one file per org setting its config repo, git identity, and per-harness settings, and which org a launch picks.
 - [Git repos and worktrees](git-guard.md) — the read-only git mounts every session gets, what they stop, and what they do not.
 
 ## Harnesses
