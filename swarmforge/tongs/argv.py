@@ -1,7 +1,8 @@
 """The docker names and command lines the launcher builds.
 
 Turns a validated definition (plus the env, secret and network plans the rest of
-the package produces) into the concrete `docker run` argv for a tong, and
+the package produces) into the concrete argv for a tong -- `docker run -d` for a
+sidecar, `docker create` for one started attached in the foreground -- and
 rewrites the anvil's own argv so it reaches those tongs. The builders are pure --
 they return argv lists and run no docker -- so the exact flags can be unit-tested;
 `swarmforge.anvil` owns the side-effectful execution.
@@ -14,6 +15,7 @@ from swarmforge.names import canonical_path, dir_hint, path_token, sanitize_toke
 from .mcp import _is_network_facing, _ordered_aliases
 from .model import (
     LABEL_CONFIG_HASH,
+    LABEL_RUN_LAUNCH,
     LABEL_TONG_NAME,
     SESSION_HANDLE_ENV,
     SOCKET_MOUNT,
@@ -33,6 +35,8 @@ from .secrets import SECRET_FIFO_TMPFS, declared_run_override
 SHARED_CONTAINER_PREFIX = "swarmforge-shared"
 
 SHARED_NETWORK_PREFIX = "swarmforge-shared-net"
+
+RUN_CONTAINER_PREFIX = "swarmforge-run"
 
 
 def org_scope_token(org_tongs_dir):
@@ -100,6 +104,15 @@ def session_container_name(session_id, name):
     return "%s-tong-%s" % (session_id, token) if token else "%s-tong" % session_id
 
 
+def run_container_name(name, launch_id):
+    """Container name for one foreground launch of a `run` tong.
+
+    Carries `launch_id` so two runs of the same tong never collide on a name.
+    """
+    token = sanitize_token(name)
+    return "-".join(part for part in (RUN_CONTAINER_PREFIX, token, launch_id) if part)
+
+
 def tong_resource_flags(defn):
     """docker resource flags from a tong's `resources:` block.
 
@@ -141,8 +154,11 @@ def tong_run_argv(
     volume_scope=None,
     tmux_server=None,
     session_handle=None,
+    attach=None,
+    launch_id=None,
+    workdir=None,
 ):
-    """Full `docker run -d` argv that starts one tong container.
+    """Full argv that creates one tong container: detached, or to start attached.
 
     Assumes a validated definition. The container is detached (the launcher
     manages its lifecycle explicitly rather than tying it to the launcher's tty),
@@ -184,11 +200,22 @@ def tong_run_argv(
     definition's own mounts, mirroring how the Makefile orders the anvil's.
 
     `volume_scope` names the tong's `volume:` mounts (see `volume_scope`).
+
+    With `attach` unset the argv is `docker run -d`. `attach` of `"i"` or
+    `"it"` builds `docker create -i`/`-it` instead, for a container started
+    attached; any other value is a `ValueError`. `launch_id` labels the
+    container with `LABEL_RUN_LAUNCH` and `workdir` is its `-w`.
     """
     if entrypoint is None and command is None:
         entrypoint, command = declared_run_override(defn)
     command = list(command or [])
-    argv = ["docker", "run", "-d", "--name", container_name]
+    if attach is None:
+        argv = ["docker", "run", "-d"]
+    elif attach in ("i", "it"):
+        argv = ["docker", "create", "-" + attach]
+    else:
+        raise ValueError("attach must be 'i' or 'it', not %r" % (attach,))
+    argv += ["--name", container_name]
     if network:
         argv += ["--network", network]
     if alias and _is_network_facing(defn):
@@ -199,6 +226,10 @@ def tong_run_argv(
     argv += ["--label", "%s=%s" % (LABEL_TONG_NAME, name)]
     if label_hash:
         argv += ["--label", "%s=%s" % (LABEL_CONFIG_HASH, label_hash)]
+    if launch_id:
+        argv += ["--label", "%s=%s" % (LABEL_RUN_LAUNCH, launch_id)]
+    if workdir:
+        argv += ["-w", workdir]
     if secret_channel:
         argv += ["--tmpfs", SECRET_FIFO_TMPFS]
     effective_env = dict(env or {})
