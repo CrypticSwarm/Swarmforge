@@ -1,4 +1,4 @@
-"""Create an org file, and edit its repos keeping the rest as written."""
+"""Create, inspect and edit org files; edits keep the rest as written."""
 
 import argparse
 import os
@@ -23,8 +23,29 @@ it if missing. --repo lists the repository holding PATH, named for its root's
 directory unless NAME is given. An existing org is never overwritten.
 """
 
+LIST_DESCRIPTION = """\
+List every org, one line each, sorted by name.
+
+The columns are the name, the root, the harnesses with settings of their own,
+and the repo count; - marks none.
+"""
+
 REMOVE_DESCRIPTION = """\
 Drop repo NAME from org ORG; its checkout is left alone.
+"""
+
+SHOW_DESCRIPTION = """\
+Print an org's file, settings and repos.
+
+Each repo is printed as NAME  PATH, marked (missing) when PATH does not exist
+and (not a repository) when it is no repository's root or worktree.
+"""
+
+WHICH_DESCRIPTION = """\
+Print the org PATH resolves to, and the repo checkout that matched.
+
+PATH defaults to the current directory, and SWARMFORGE_ORG picks the org as it
+does for a launch. When no org or no repo applies, the output says why.
 """
 
 
@@ -60,6 +81,14 @@ def configure(parser):
     creator.add_argument("--repo", metavar="[NAME=]PATH", type=_repo,
                          action="append", default=[],
                          help="list the repository holding PATH (repeatable)")
+    _add_parser(subjects, "list", LIST_DESCRIPTION).set_defaults(org_action=None)
+    shower = _add_parser(subjects, "show", SHOW_DESCRIPTION)
+    shower.set_defaults(org_action=None)
+    shower.add_argument("name", metavar="NAME", type=nonempty, help="org to show")
+    whicher = _add_parser(subjects, "which", WHICH_DESCRIPTION)
+    whicher.set_defaults(org_action=None)
+    whicher.add_argument("path", metavar="PATH", nargs="?", default=".",
+                         type=nonempty, help="directory to resolve (default: .)")
     repo = subjects.add_parser("repo", help="Add or remove the repos an org lists.")
     actions = repo.add_subparsers(dest="org_action", metavar="ACTION",
                                   required=True)
@@ -94,8 +123,76 @@ def repo_remove(options):
     return 0
 
 
+def _columns(rows, indent=""):
+    """Print `rows`, each column padded to its widest cell, two spaces apart."""
+    widths = [max(len(cell) for cell in column) for column in zip(*rows)]
+    for row in rows:
+        print((indent + "  ".join(cell.ljust(width)
+                                  for cell, width in zip(row, widths))).rstrip())
+
+
+def _repo_count(count):
+    return "%d repo%s" % (count, "" if count == 1 else "s")
+
+
+def list_orgs(options):
+    _columns([(org.name, org.root or "-",
+               ",".join(name for name, settings in org.harnesses.items()
+                        if settings) or "-",
+               _repo_count(len(org.repos)))
+              for _, org in sorted(orgs.load_all(orgs.orgs_dir()).items())])
+    return 0
+
+
+def _presence(path):
+    """No mark for a repository at `path`, else why it is not one."""
+    if not os.path.exists(path):
+        return "(missing)"
+    return "" if orgs.is_checkout(path) else "(not a repository)"
+
+
+def show(options):
+    org = orgs.get(os.environ, options.name)
+    print("file: " + org.file)
+    print("root: " + (org.root or "-"))
+    print("gitconfig: " + (org.gitconfig or "-"))
+    for harness_name, settings in org.harnesses.items():
+        for key, value in settings.items():
+            print("harnesses.%s.%s: %s" % (harness_name, key, value))
+    print("repos:" if org.repos else "repos: -")
+    _columns([(name, path, _presence(path)) for name, path in org.repos.items()],
+             indent="  ")
+    return 0
+
+
+def which(options):
+    path = os.path.abspath(options.path)
+    resolution = orgs.resolve(path, os.environ)
+    if resolution is None:
+        reason = ("no repo any org lists has a checkout holding " + path
+                  if orgs.load_all(orgs.orgs_dir())
+                  else "no orgs are defined in " + orgs.orgs_dir())
+        print("org: - (%s)" % reason)
+        return 0
+    org = resolution.org
+    picked = orgs.picked_by(None, os.environ)
+    print("org: " + org.name + (" (%s)" % picked if picked else ""))
+    print("file: " + org.file)
+    if resolution.repo is None:
+        print("repo: - (no repo %s lists has a checkout holding %s)"
+              % (org.name, path))
+        return 0
+    print("repo: " + resolution.repo)
+    print("path: " + org.repos[resolution.repo])
+    print("checkout: " + resolution.checkout)
+    return 0
+
+
 ACTIONS = {
     ("add", None): create,
+    ("list", None): list_orgs,
+    ("show", None): show,
+    ("which", None): which,
     ("repo", "add"): repo_add,
     ("repo", "remove"): repo_remove,
 }

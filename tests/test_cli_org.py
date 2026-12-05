@@ -100,6 +100,78 @@ class AddFileTests(OrgCase):
         self.assertIsNone(orgs.load("acme", file).root)
 
 
+class InspectTests(OrgCase):
+    def setUp(self):
+        super().setUp()
+        environment = mock.patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop(orgs.ORG_ENV, None)
+
+    def main(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        code = cli.main(["org"] + list(argv), out=out, err=err)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_list_prints_one_aligned_line_per_org_by_name(self):
+        self.assertEqual(self.main("list"), (0, "", ""))
+        self.write("zeta.yaml", "repos:\n  x: /x\n")
+        self.write("acme.yaml", "root: /cfg/acme\nharnesses:\n  claude:\n"
+                   "    data_dir: /d/claude\n  grok:\n  opencode:\n"
+                   "    profile: work\nrepos:\n  a: /a\n  b: /b\n")
+        self.assertEqual(self.main("list"), (0, (
+            "acme  /cfg/acme  claude,opencode  2 repos\n"
+            "zeta  -          -                1 repo\n"), ""))
+
+    def test_show_marks_repos_that_are_missing_or_not_repositories(self):
+        api = self.origin(name="api")
+        inner = os.path.join(api, "x")
+        os.makedirs(inner)
+        os.makedirs(self.path("plain"))
+        file = self.write("acme.yaml", (
+            "gitconfig: /g\nharnesses:\n  opencode:\n    profile: work\n"
+            "repos:\n  api: %s\n  gone: %s\n  plain: %s\n  inner: %s\n")
+            % (api, self.path("gone"), self.path("plain"), inner))
+        self.assertEqual(self.main("show", "acme"), (0, (
+            "file: %s\nroot: -\ngitconfig: /g\nharnesses.opencode.profile: work\n"
+            "repos:\n  api    %s\n  gone   %s   (missing)\n"
+            "  plain  %s  (not a repository)\n  inner  %s  (not a repository)\n")
+            % (file, api, self.path("gone"), self.path("plain"), inner), ""))
+        self.write("bare.yaml", "")
+        self.assertEqual(self.main("show", "bare")[1],
+                         "file: %s\nroot: -\ngitconfig: -\nrepos: -\n"
+                         % self.path("assets", "orgs", "bare.yaml"))
+
+    def test_show_of_an_unknown_org_lists_the_known_ones(self):
+        self.write("acme.yaml", "")
+        self.assertEqual(self.main("show", "nope"), (1, "", (
+            "swarmforge: %s: no org 'nope' (known: acme)\n" % orgs.orgs_dir())))
+
+    def test_which_names_the_repo_and_checkout_holding_the_directory(self):
+        main = self.clone(self.origin(), self.path("api"))
+        os.makedirs(os.path.join(main, "sub"))
+        file = self.write("acme.yaml", "repos:\n  api: %s\n" % self.path("api"))
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(os.path.join(main, "sub"))
+        self.assertEqual(self.main("which"), (0, (
+            "org: acme\nfile: %s\nrepo: api\npath: %s\ncheckout: %s\n")
+            % (file, self.path("api"), main), ""))
+
+    def test_which_says_why_no_org_or_repo_applies(self):
+        elsewhere = self.path("elsewhere")
+        self.assertEqual(self.main("which", elsewhere), (0, (
+            "org: - (no orgs are defined in %s)\n" % orgs.orgs_dir()), ""))
+        file = self.write("acme.yaml", "repos:\n  web: %s\n" % self.path("web"))
+        self.assertEqual(self.main("which", elsewhere), (0, (
+            "org: - (no repo any org lists has a checkout holding %s)\n"
+            % elsewhere), ""))
+        os.environ[orgs.ORG_ENV] = "acme"
+        self.assertEqual(self.main("which", elsewhere), (0, (
+            "org: acme (picked by SWARMFORGE_ORG)\nfile: %s\n"
+            "repo: - (no repo acme lists has a checkout holding %s)\n")
+            % (file, elsewhere), ""))
+
+
 class RepoTests(OrgCommandCase):
     def test_add_prints_the_name_and_root(self):
         self.assertEqual(self.main(["org", "repo", "add", "acme", "~/api"]), 0)
