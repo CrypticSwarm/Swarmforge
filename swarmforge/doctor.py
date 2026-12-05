@@ -16,7 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from swarmforge import tongs
+from swarmforge import command, tongs
 from swarmforge.tongs.model import printable
 from swarmforge.tongs.secrets import (
     UnmappedSecretError, find_secret_refs, load_secret_providers,
@@ -64,9 +64,8 @@ def probe(argv, timeout=15, **kwargs):
 
 def make_command(checkout, project, target):
     """Use this checkout's rules even when the project has its own Makefile."""
-    return ["make", "--no-print-directory", "-s", "-f",
-            str(Path(checkout) / "Makefile"), target,
-            "PROJECT_DIR=" + str(project)]
+    return command.make_argv(checkout, target, {"PROJECT_DIR": project},
+                             "--no-print-directory", "-s")
 
 
 def writable_directory(path):
