@@ -30,7 +30,7 @@ The manual installation steps remain available:
 bash ./install.sh
 ```
 
-This appends an `oc` alias to your shell rc file that runs `make run_opencode PROJECT_DIR=$(pwd)` against the repo's Makefile.
+This appends an `oc` alias to your shell rc file that runs [`swarmforge launch opencode`](docs/cli.md#launching-a-harness), which runs `make run_opencode PROJECT_DIR=$(pwd)` against the repo's Makefile with the settings of the directory's org, if it has one.
 It also links `bin/swarmforge` into `~/.local/bin` so you can run [`swarmforge`](docs/cli.md) by name, replacing a symlink already there but never a regular file.
 
 2. Build the container images you want:

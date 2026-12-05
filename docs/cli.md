@@ -61,6 +61,7 @@ swarmforge launch opencode -- -n          # make options go after --
 `launch HARNESS` runs `make run_HARNESS PROJECT_DIR=$(pwd)` against this checkout's Makefile, replacing itself with make.
 When the directory belongs to an org (`--org`, else `SWARMFORGE_ORG`, else the org whose `repos` lists this repo, from `orgs/<name>.yaml` in the user layer), it adds the org's `root` as `SWARMFORGE_ORG_CONFIG_ROOT`, its `gitconfig` as `GITCONFIG_FILE`, and the harness's settings under `harnesses.HARNESS` as the variables that harness reads, such as `DATA_DIR` and `PROFILE` for OpenCode.
 A variable already set in your environment is left to it, and extra make arguments come last, so both override the org.
+The `oc` alias that `install.sh` adds is `swarmforge launch opencode`, so make options need `--` there too: `oc -- -n`, while `oc PROFILE=x` works as before.
 
 ## Running a harness from a worktree
 
