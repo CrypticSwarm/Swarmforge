@@ -476,6 +476,8 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
                     volume_scope=volume_scopes[name],
                 )
             ready_checks.append((name, defn, alias, container, probe_network))
+        # Every tong has its secrets now; hold no provider output while the anvil runs.
+        resolver.clear()
 
         # Network-facing shared tongs only; a `none` tong has no alias to connect under.
         for name, aliases in plan["shared_connect"]:

@@ -37,11 +37,17 @@ def make_secret_resolver(providers):
     append -- is stripped; any other whitespace is preserved verbatim. With a
     `key`, the result is the member `_select_key` takes from that output.
 
+    Each (provider, ref) runs once for the resolver's lifetime -- one launch --
+    and its output is reused, so several keys selected from one credential mint
+    come from the same session rather than from separate mints. Its `clear()`
+    drops the kept outputs, for once the launch has started its tongs.
+
     Raises `SecretResolutionError` (naming the provider and reference, never the
     secret) for an unknown provider, a CLI that cannot be run, a non-zero exit,
     or a key that cannot be selected, so a misconfigured secret stops the launch
     rather than handing the tong an empty or partial value.
     """
+    outputs = {}
 
     def run_provider(provider, ref):
         try:
@@ -72,9 +78,12 @@ def make_secret_resolver(providers):
         return value[:-1] if value.endswith("\n") else value
 
     def resolve(provider, ref, key=None):
-        output = run_provider(provider, ref)
+        if (provider, ref) not in outputs:
+            outputs[(provider, ref)] = run_provider(provider, ref)
+        output = outputs[(provider, ref)]
         return output if key is None else _select_key(provider, ref, key, output)
 
+    resolve.clear = outputs.clear
     return resolve
 
 

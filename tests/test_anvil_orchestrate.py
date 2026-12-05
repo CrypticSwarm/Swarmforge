@@ -683,6 +683,49 @@ class RunWithTongsTests(unittest.TestCase):
         self.assertEqual(channels.payloads, [])
         self.assertEqual(docker.inspected_images, [])
 
+    def _counting_mint(self, tmp):
+        """A provider that prints two keys and records each run in `tmp`/runs."""
+        runs = os.path.join(tmp, "runs")
+        script = ("import sys; open(sys.argv[1], 'a').write('x'); "
+                  "sys.stdout.write('{\"A\": \"a\", \"B\": \"b\"}')")
+        return {"mint": [sys.executable, "-c", script, runs, "{ref}"]}, runs
+
+    def _two_key_tongs(self):
+        defns = {name: dict(SHARED_SECRET, env={key: "${secret:mint:deploy#%s}" % key})
+                 for name, key in (("one", "A"), ("two", "B"))}
+        return {name: _merged(name, defn, source=tongs.REPO)[name]
+                for name, defn in defns.items()}
+
+    def test_tongs_selecting_keys_of_one_ref_share_one_provider_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            providers, runs = self._counting_mint(tmp)
+            channels = FakeChannels()
+            rc = self._run_secret(FakeDocker(), self._two_key_tongs(), providers,
+                                  channels=channels)
+            with open(runs, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), "x")
+        self.assertEqual(rc, 0)
+        self.assertEqual(sorted(channels.payloads), ["export A='a'\n", "export B='b'\n"])
+
+    def test_resolver_forgets_outputs_before_the_anvil_runs(self):
+        made = []
+
+        def make_resolver(providers):
+            made.append(launcher.make_secret_resolver(providers))
+            return made[-1]
+
+        class ResolvesAtAnvil(FakeDocker):
+            def run_foreground(self, argv):
+                made[0]("mint", "deploy", "A")
+                return super().run_foreground(argv)
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(launcher.orchestrate, "make_secret_resolver", make_resolver):
+            providers, runs = self._counting_mint(tmp)
+            self._run_secret(ResolvesAtAnvil(), self._two_key_tongs(), providers)
+            with open(runs, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), "xx")
+
     def test_session_secret_tong_delivered_over_channel(self):
         defn = {
             "lifecycle": "session", "image": "creds",
