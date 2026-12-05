@@ -222,6 +222,7 @@ SPEC = HarnessSpec(
     finalize_agents=finalize_agents,
     install_assets=install_assets,
     extra_chown_paths=("/run/swarmforge/codex-agents",),
+    org_settings={"data_dir": "CODEX_DATA_DIR"},
     build_config=build_config,
     publish_config=publish_config,
 )
