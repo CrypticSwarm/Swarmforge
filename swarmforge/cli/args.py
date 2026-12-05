@@ -16,6 +16,13 @@ def nonempty(value):
     return value
 
 
+def configure_org(parser, help_prefix):
+    """Register `--org NAME`, which picks the org instead of resolving it."""
+    parser.add_argument(
+        "--org", type=nonempty,
+        help=help_prefix + " (default: SWARMFORGE_ORG, else the org listing this repo)")
+
+
 def configure_readiness(parser, harness_help):
     """Register checkout, project, and harness options for setup checks."""
     parser.add_argument(

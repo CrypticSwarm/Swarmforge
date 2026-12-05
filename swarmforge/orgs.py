@@ -135,6 +135,19 @@ def make_variables(org, name):
     return variables
 
 
+def launch_variables(resolution, name, env):
+    """The org variables a launch of harness `name` passes to make.
+
+    These are `make_variables` for the resolved org less every variable `env`
+    sets, even to "", so the environment wins; no `resolution` sets nothing.
+    """
+    if resolution is None:
+        return {}
+    return {variable: value
+            for variable, value in make_variables(resolution.org, name).items()
+            if variable not in env}
+
+
 def _repos(file, repos):
     out = {}
     seen = {}
