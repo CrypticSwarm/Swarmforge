@@ -40,15 +40,22 @@ Removing one is `git worktree remove ../feature`.
 swarmforge tmux open                      # the repo holding the current directory
 swarmforge tmux open ~/code/notes --name notes
 swarmforge tmux open --detach ~/code/notes   # set it up, print the session name
+swarmforge tmux open --org acme           # a session per repo the org lists
 ```
 
 `tmux open` gives a repo one tmux session with a window per worktree, then switches your terminal to it (`switch-client` inside tmux, `attach-session` outside).
 `PATH` is any directory inside the repo and defaults to `.`, so an alias that `cd`s into a repo composes with it: `cdnotes && swarmforge tmux open`.
-The session is named for the repo's root directory, so `repo/`, `repo/.git`, and every worktree under it open the same session; `--name` picks another.
+The session is named for the repo's root directory, so `repo/`, `repo/.git`, and every worktree under it open the same session; `--name` picks another for a new session.
+A repo an [org](orgs.md#repos) lists is named `<org>-<repo>` instead, such as `acme-api`, and its session is tagged `@swarmforge-org acme`; unless you give `--name`, an untagged `api` session from an older run is adopted under its old name.
+The session and its windows are tagged with the paths they belong to, so a re-run finds them even after you rename them; a session by that name that belongs to another repo is refused, so give this one another with `--name`.
 
 The first window, `Repo`, is the root itself; the default branch's worktree comes next, then the rest in the order `git worktree list` gives them.
 A window is named for its worktree's path under the root, title-cased: `repo/onboarding-tui` opens as `Onboarding Tui` and `repo/release/1.0` as `Release 1 0`; a name already taken gets a number.
 Running it again only adds windows for worktrees that have none, and never types into an open window; each new window starts in its worktree.
+
+`tmux open --org NAME [REPO]...` opens a session for each named repo of the org, or for every one in the file's order, then switches to the first; with `--detach` it prints the session names instead.
+An unknown repo is an error before anything opens, and one whose path is missing, is not a repository, or fails to open is reported and skipped; it never clones.
+`--name` cannot be combined with `--org`.
 
 ## Launching a harness
 

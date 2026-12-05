@@ -27,7 +27,7 @@ repos:                                 # name: repository root
 Every key is optional.
 Paths may start with `~` and need not exist; `$HOME` is not expanded, so a path starting with it is refused as relative.
 Org and repo names are letters, digits, and `-`, starting with a letter or digit.
-Every org file is loaded on each launch, and one invalid file fails every launch until it is fixed.
+Every org file is loaded on each launch and `tmux open`, and one invalid file fails both until it is fixed.
 A file is refused for:
 
 - a key other than the four above, or a key repeated within one mapping;
@@ -100,6 +100,8 @@ swarmforge org repo remove --org acme api  # by name, from anywhere
 `add` takes any directory in the repository, `.` by default, and lists its root, named for its directory unless `--name` picks another; a repo whose checkouts overlap one any org already lists is refused.
 `remove` leaves the checkout alone. Given `NAME` it needs `--org`; without `NAME` it drops the repo with a checkout holding the current directory, from whichever org lists it (`--org` restricts it to one; `SWARMFORGE_ORG` does not), and prints it.
 `swarmforge clone --org acme URL [PATH]` clones and lists the new layout root in one step, named for `PATH`; to pick another name, pick another `PATH`.
+
+[`swarmforge tmux open`](cli.md#opening-a-repo-in-tmux) names a listed repo's session `<org>-<repo>`, such as `acme-api`, and `swarmforge tmux open --org acme` opens a session for each repo the org lists.
 
 ## Which org applies
 
