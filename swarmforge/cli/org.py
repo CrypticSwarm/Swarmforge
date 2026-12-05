@@ -31,7 +31,11 @@ and the repo count; - marks none.
 """
 
 REMOVE_DESCRIPTION = """\
-Drop repo NAME from org ORG; its checkout is left alone.
+Drop a repo from an org; its checkout is left alone.
+
+Repo NAME needs --org. Without NAME, the repo with a checkout holding the
+current directory is dropped from the org listing it, which --org restricts
+to that org, and printed as `NAME: PATH`; SWARMFORGE_ORG is ignored.
 """
 
 SHOW_DESCRIPTION = """\
@@ -93,16 +97,19 @@ def configure(parser):
     actions = repo.add_subparsers(dest="org_action", metavar="ACTION",
                                   required=True)
     adder = _add_parser(actions, "add", ADD_DESCRIPTION)
-    adder.add_argument("org", metavar="ORG", type=nonempty, help="org to edit")
-    adder.add_argument("path", metavar="PATH", type=nonempty,
-                       help="any directory inside the repository")
+    adder.add_argument("--org", metavar="ORG", required=True, type=nonempty,
+                       help="org to edit")
+    adder.add_argument("path", metavar="PATH", nargs="?", default=".",
+                       type=nonempty,
+                       help="any directory inside the repository (default: .)")
     adder.add_argument(
         "--name", metavar="NAME", type=nonempty,
         help="repo name, instead of the root's directory name")
     remover = _add_parser(actions, "remove", REMOVE_DESCRIPTION)
-    remover.add_argument("org", metavar="ORG", type=nonempty, help="org to edit")
-    remover.add_argument("name", metavar="NAME", type=nonempty,
-                         help="repo to drop")
+    remover.add_argument("--org", metavar="ORG", type=nonempty,
+                         help="org to edit (required with NAME)")
+    remover.add_argument("name", metavar="NAME", nargs="?", type=nonempty,
+                         help="repo to drop (default: the one holding .)")
 
 
 def repo_add(options):
@@ -118,8 +125,29 @@ def create(options):
     return 0
 
 
+def _unheld(org_name, path):
+    """Why no repo applies to `path`, in org `org_name` or else in any org."""
+    return "no repo %s lists has a checkout holding %s" % (
+        org_name or "any org", path)
+
+
 def repo_remove(options):
-    orgs.remove_repo(os.environ, options.org, options.name)
+    if options.name:
+        if not options.org:
+            raise orgs.OrgError("give --org ORG to remove repo %s by name"
+                                % options.name)
+        orgs.remove_repo(os.environ, options.org, options.name)
+        return 0
+    cwd = os.getcwd()
+    unpicked = {key: value for key, value in os.environ.items()
+                if key != orgs.ORG_ENV}
+    resolution = orgs.resolve(cwd, unpicked, name=options.org)
+    if resolution is None or resolution.repo is None:
+        raise orgs.OrgError(_unheld(
+            None if resolution is None else resolution.org.name, cwd))
+    org, name = resolution.org, resolution.repo
+    orgs.remove_repo(os.environ, org.name, name)
+    print("%s: %s" % (name, org.repos[name]))
     return 0
 
 
@@ -169,8 +197,7 @@ def which(options):
     path = os.path.abspath(options.path)
     resolution = orgs.resolve(path, os.environ)
     if resolution is None:
-        reason = ("no repo any org lists has a checkout holding " + path
-                  if orgs.load_all(orgs.orgs_dir())
+        reason = (_unheld(None, path) if orgs.load_all(orgs.orgs_dir())
                   else "no orgs are defined in " + orgs.orgs_dir())
         print("org: - (%s)" % reason)
         return 0
@@ -179,8 +206,7 @@ def which(options):
     print("org: " + org.name + (" (%s)" % picked if picked else ""))
     print("file: " + org.file)
     if resolution.repo is None:
-        print("repo: - (no repo %s lists has a checkout holding %s)"
-              % (org.name, path))
+        print("repo: - (%s)" % _unheld(org.name, path))
         return 0
     print("repo: " + resolution.repo)
     print("path: " + org.repos[resolution.repo])

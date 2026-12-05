@@ -173,34 +173,98 @@ class InspectTests(OrgCase):
 
 
 class RepoTests(OrgCommandCase):
-    def test_add_prints_the_name_and_root(self):
-        self.assertEqual(self.main(["org", "repo", "add", "acme", "~/api"]), 0)
-        self.assertEqual(self.main(["org", "repo", "add", "b", ".", "--name", "svc"]), 0)
+    def test_add_lists_path_or_else_the_current_directory(self):
+        self.assertEqual(self.main(["org", "repo", "add", "--org", "acme", "~/api"]), 0)
+        self.assertEqual(self.main(["org", "repo", "add", "--org", "b", "--name", "svc"]), 0)
         self.assertEqual(self.calls, [("add", True, "acme", "~/api", None),
                                       ("add", True, "b", ".", "svc")])
         self.assertEqual(self.out.getvalue(), "api: /code/api\nsvc: /code/api\n")
 
-    def test_remove_prints_nothing(self):
-        self.assertEqual(self.main(["org", "repo", "remove", "acme", "api"]), 0)
+    def test_remove_by_name_prints_nothing(self):
+        self.assertEqual(self.main(["org", "repo", "remove", "--org", "acme", "api"]), 0)
         self.assertEqual(self.calls, [("remove", True, "acme", "api")])
         self.assertEqual(self.out.getvalue(), "")
 
     def test_an_org_failure_is_one_line_and_exit_1(self):
         with mock.patch.object(orgs, "remove_repo",
                                side_effect=orgs.OrgError("/o/acme.yaml: no repo 'x'")):
-            self.assertEqual(self.main(["org", "repo", "remove", "acme", "x"]), 1)
+            self.assertEqual(self.main(["org", "repo", "remove", "x", "--org", "acme"]), 1)
         self.assertEqual(self.err.getvalue(), "swarmforge: /o/acme.yaml: no repo 'x'\n")
 
     def test_missing_or_empty_arguments_are_usage_errors(self):
-        for argv in (["org"], ["org", "repo"], ["org", "repo", "add", "acme"],
-                     ["org", "repo", "add", "acme", ""],
-                     ["org", "repo", "add", "acme", ".", "--name", ""],
-                     ["org", "repo", "remove", "acme"]):
+        for argv in (["org"], ["org", "repo"], ["org", "repo", "add"],
+                     ["org", "repo", "add", "."],
+                     ["org", "repo", "add", "--org", ""],
+                     ["org", "repo", "add", "--org", "acme", ""],
+                     ["org", "repo", "add", "--org", "acme", "--name", ""],
+                     ["org", "repo", "remove", "--org", ""],
+                     ["org", "repo", "remove", "--org", "acme", ""]):
             with self.subTest(argv=argv):
                 self.err = io.StringIO()
                 self.assertEqual(self.main(argv), 2)
                 self.assertIn("usage: swarmforge org", self.err.getvalue())
         self.assertEqual(self.calls, [])
+
+    def test_a_name_without_org_is_refused(self):
+        self.assertEqual(self.main(["org", "repo", "remove", "api"]), 1)
+        self.assertEqual(self.err.getvalue(),
+                         "swarmforge: give --org ORG to remove repo api by name\n")
+        self.assertEqual(self.calls, [])
+
+
+class RemoveHereTests(OrgCase):
+    """`org repo remove` without NAME, against real org files and checkouts."""
+
+    def setUp(self):
+        super().setUp()
+        environment = mock.patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop(orgs.ORG_ENV, None)
+        self.addCleanup(os.chdir, os.getcwd())
+        self.main_checkout = self.clone(self.origin(), self.path("api"))
+        self.text = "repos:\n  api: %s\n  web: /web\n" % self.path("api")
+        self.acme = self.write("acme.yaml", self.text)
+        self.write("beta.yaml", "repos:\n  docs: /docs\n")
+
+    def main(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        code = cli.main(["org", "repo", "remove"] + list(argv), out=out, err=err)
+        return code, out.getvalue(), err.getvalue()
+
+    def contents(self):
+        with open(self.acme, encoding="utf-8") as handle:
+            return handle.read()
+
+    def test_the_repo_holding_a_worktree_subdirectory_is_dropped_and_printed(self):
+        os.makedirs(os.path.join(self.main_checkout, "sub"))
+        os.chdir(os.path.join(self.main_checkout, "sub"))
+        self.assertEqual(self.main(), (0, "api: %s\n" % self.path("api"), ""))
+        self.assertEqual(self.contents(), "repos:\n  web: /web\n")
+
+    def test_org_restricts_it_to_the_org_it_names(self):
+        os.chdir(self.main_checkout)
+        cwd = os.getcwd()
+        self.assertEqual(self.main("--org", "beta"), (1, "", (
+            "swarmforge: no repo beta lists has a checkout holding %s\n" % cwd)))
+        self.assertEqual(self.contents(), self.text)
+        self.assertEqual(self.main("--org", "acme")[:2],
+                         (0, "api: %s\n" % self.path("api")))
+        self.assertEqual(self.contents(), "repos:\n  web: /web\n")
+
+    def test_swarmforge_org_does_not_pick_the_org(self):
+        os.environ[orgs.ORG_ENV] = "beta"
+        os.chdir(self.main_checkout)
+        self.assertEqual(self.main(), (0, "api: %s\n" % self.path("api"), ""))
+        self.assertEqual(self.contents(), "repos:\n  web: /web\n")
+
+    def test_a_directory_in_no_listed_repo_is_refused(self):
+        os.makedirs(self.path("elsewhere"))
+        os.chdir(self.path("elsewhere"))
+        self.assertEqual(self.main(), (1, "", (
+            "swarmforge: no repo any org lists has a checkout holding %s\n"
+            % os.getcwd())))
+        self.assertEqual(self.contents(), self.text)
 
 
 if __name__ == "__main__":
