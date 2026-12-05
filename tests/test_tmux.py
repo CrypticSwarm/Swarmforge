@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests for swarmforge.tmux. Run: python3 tests/test_tmux.py"""
 
+import itertools
 import os
 import re
 import shutil
@@ -33,54 +34,130 @@ FORMAT_FLAGS = {"-s", "-c"}
 # A `#` that is not part of a `##` escape.
 _LONE_HASH = re.compile(r"(?<!#)#(?!#)")
 
+_FIELD = re.compile(r"#\{([^}]*)\}")
+
 
 class FakeServer:
-    """A tmux server holding sessions as ordered (window, directory) lists.
+    """A tmux server of sessions holding windows, each with its own options.
 
-    It answers only the commands `swarmforge.tmux` is meant to run, refuses a
-    format value tmux would expand, and records every call.
+    It answers only the commands `swarmforge.tmux` is meant to run, which
+    target sessions and windows by id, refuses a format value tmux would
+    expand, and records every call.
     """
 
     def __init__(self):
-        self.sessions = {}
+        self.records = []
         self.calls = []
+        self.ids = itertools.count()
 
     def __call__(self, *args, capture=False, quiet=False):
         self.calls.append(args)
-        command_name, flags = args[0], self.flags(args[1:])
-        target = flags.get("-t", "")
-        if command_name == "has-session":
-            # Absence is the expected answer; real tmux would say so on stderr.
-            assert quiet, "has-session must be quiet"
-            if target[1:] not in self.sessions:
-                raise tmux.TmuxError("no such session", 1)
-        elif command_name == "new-session":
-            self.sessions[flags["-s"]] = [(flags["-n"], flags["-c"])]
-        elif command_name == "list-windows":
-            return "".join("%s\n" % name
-                           for name, _ in self.sessions[target[1:]])
-        elif command_name == "new-window":
-            self.sessions[target[1:].rstrip(":")].append(
-                (flags["-n"], flags["-c"]))
-        else:
-            raise AssertionError("unexpected tmux command: %r" % (args,))
-        return "" if capture else None
+        utf8 = args[0] == "-u"
+        command_name, (flags, words) = args[utf8], self.parse(args[utf8 + 1:])
+        if command_name.startswith("list-"):
+            assert utf8, "%s must not let tmux mangle non-ASCII" % command_name
+        if command_name == "list-sessions":
+            # With no server, tmux says so on stderr.
+            assert quiet, "list-sessions must be quiet"
+            if not self.records:
+                raise tmux.TmuxError("no server running", 1)
+            return self.render(flags["-F"], self.records)
+        if command_name == "list-windows":
+            return self.render(flags["-F"], self.find(flags["-t"])["windows"])
+        if command_name == "new-session":
+            name = self.stored_name(flags["-s"])
+            if name in self.sessions:
+                raise tmux.TmuxError("duplicate session", 1)
+            record = self.add_session(name, [(flags["-n"], flags["-c"])])
+            return self.render(flags["-F"], [
+                dict(record["windows"][0], session_id=record["session_id"],
+                     session_name=name)])
+        if command_name == "new-window":
+            session_id, window_index = flags["-t"].split(":")
+            assert window_index == "", "new-window takes the next free index"
+            window = self.add_window(self.find(session_id), flags["-n"],
+                                     flags["-c"])
+            return self.render(flags["-F"], [window])
+        if command_name == "set-option":
+            option, value = words
+            self.find(flags["-t"], window="-w" in flags)["options"][option] = value
+            return None
+        raise AssertionError("unexpected tmux command: %r" % (args,))
 
     @staticmethod
-    def flags(words):
-        flags, words = {}, list(words)
+    def parse(words):
+        flags, positional, words = {}, [], list(words)
         while words:
             word = words.pop(0)
-            if word not in VALUED_FLAGS:
+            if not word.startswith("-"):
+                positional.append(word)
+            elif word not in VALUED_FLAGS:
                 flags[word] = True
-                continue
-            value = words.pop(0)
-            if word in FORMAT_FLAGS:
-                if _LONE_HASH.search(value):
-                    raise AssertionError("%s %r would be expanded" % (word, value))
-                value = value.replace("##", "#")
-            flags[word] = value
-        return flags
+            else:
+                value = words.pop(0)
+                if word in FORMAT_FLAGS:
+                    if _LONE_HASH.search(value):
+                        raise AssertionError(
+                            "%s %r would be expanded" % (word, value))
+                    value = value.replace("##", "#")
+                flags[word] = value
+        return flags, positional
+
+    @staticmethod
+    def stored_name(name):
+        """`name` as tmux 3.2+ stores it, here escaping only `\\` and tab."""
+        return name.replace("\\", "\\\\").replace("\t", "\\t")
+
+    @staticmethod
+    def render(template, records):
+        def field(record, key):
+            return record[key] if key in record else record["options"].get(key, "")
+        return "".join(
+            _FIELD.sub(lambda match: field(record, match.group(1)), template) + "\n"
+            for record in records)
+
+    def add_session(self, name, windows, root=None):
+        """A session of (name, directory[, path tag]) windows, tagged with `root`."""
+        record = {"session_id": "$%d" % next(self.ids), "session_name": name,
+                  "options": {}, "windows": []}
+        if root:
+            record["options"][tmux.ROOT_OPTION] = root
+        self.records.append(record)
+        for window in windows:
+            self.add_window(record, *window)
+        return record
+
+    def add_window(self, record, name, directory, path=None):
+        window = {"window_id": "@%d" % next(self.ids), "window_name": name,
+                  "directory": directory, "options": {}}
+        if path:
+            window["options"][tmux.PATH_OPTION] = path
+        record["windows"].append(window)
+        return window
+
+    def find(self, target, window=False):
+        kind = "window_id" if window else "session_id"
+        children = (record["windows"] if window else [record]
+                    for record in self.records)
+        for candidate in itertools.chain.from_iterable(children):
+            if candidate[kind] == target:
+                return candidate
+        raise AssertionError("no %s %r" % (kind, target))
+
+    @property
+    def sessions(self):
+        """Each session's name mapped to its windows' (name, directory)."""
+        return {record["session_name"]: [(window["window_name"], window["directory"])
+                                         for window in record["windows"]]
+                for record in self.records}
+
+    def tags(self, session="repo"):
+        """The session's root tag and each of its windows' path tag."""
+        record = next(record for record in self.records
+                      if record["session_name"] == session)
+        return (record["options"].get(tmux.ROOT_OPTION),
+                [window["options"].get(tmux.PATH_OPTION)
+                 for window in record["windows"]])
 
     def window_list(self, session="repo"):
         return [name for name, _ in self.sessions[session]]
@@ -113,8 +190,8 @@ class OpeningALayout(SessionCase):
                      os.path.join(root, "main"),
                      os.path.join(root, "feature", "tmux-tui")):
             with self.subTest(path=path):
-                self.server.sessions.clear()
-                self.assertEqual(tmux.open_session(path), "repo")
+                self.server.records.clear()
+                self.assertEqual(tmux.open_session(path).name, "repo")
                 self.assertEqual(self.server.sessions, {"repo": expected})
 
     def test_the_default_branch_comes_before_worktrees_git_lists_first(self):
@@ -144,8 +221,9 @@ class OpeningALayout(SessionCase):
     def test_windows_open_detached_in_their_directory(self):
         root = self.layout()
         tmux.open_session(root)
-        self.assertIn(("new-window", "-d", "-t", "=repo:", "-n", "Main",
-                       "-c", os.path.join(root, "main")), self.server.calls)
+        self.assertIn(("-u", "new-window", "-d", "-P", "-t", "$0:", "-n", "Main",
+                       "-c", os.path.join(root, "main"), "-F", "#{window_id}"),
+                      self.server.calls)
 
     def test_a_worktree_whose_directory_is_gone_is_skipped(self):
         root = self.layout(others=("alpha", "beta"))
@@ -170,15 +248,125 @@ class OpeningAgain(SessionCase):
         self.assertEqual(self.server.window_list(),
                          ["Repo", "Main", "Alpha", "Beta"])
         self.assertEqual(
-            [call for call in self.server.calls if call[0] == "new-session"],
-            [("new-session", "-d", "-s", "repo", "-n", "Repo", "-c", root)])
+            [call for call in self.server.calls if call[1] == "new-session"],
+            [("-u", "new-session", "-d", "-P", "-s", "repo", "-n", "Repo",
+              "-c", root, "-F", "#{session_id}\t#{window_id}\t#{session_name}")])
 
     def test_a_session_missing_its_repo_window_gets_one(self):
         root = self.layout(others=())
-        self.server.sessions["repo"] = [("Main", os.path.join(root, "main"))]
+        self.server.add_session("repo", [("Main", os.path.join(root, "main"))])
         tmux.open_session(root)
         self.assertEqual(self.server.sessions["repo"],
                          [("Main", os.path.join(root, "main")), ("Repo", root)])
+
+    def test_a_rerun_changes_nothing(self):
+        root = self.layout(others=("alpha",))
+        tmux.open_session(root)
+        before, self.server.calls[:] = self.server.sessions, []
+        self.assertEqual(tmux.open_session(root).name, "repo")
+        self.assertEqual(self.server.sessions, before)
+        self.assertEqual([call[1] for call in self.server.calls],
+                         ["list-sessions", "list-windows"])
+
+
+class FindingByTag(SessionCase):
+    def plans(self, *plans):
+        """`open_session` sees each of `plans` in turn as its windows."""
+        windows = [[tmux.Window(*window) for window in plan] for plan in plans]
+        return mock.patch.object(tmux, "plan_windows", side_effect=windows)
+
+    def test_every_session_and_window_opened_is_tagged(self):
+        root = self.layout()
+        tmux.open_session(root)
+        self.assertEqual(self.server.tags(), (root, [
+            root, os.path.join(root, "main"),
+            os.path.join(root, "feature", "tmux-tui")]))
+
+    def test_a_name_renumbered_by_a_worktree_ahead_keeps_its_window(self):
+        with self.plans([("Repo", "/r"), ("Feature X", "/r/feature-x")],
+                        [("Repo", "/r"), ("Feature X", "/r/feature/x"),
+                         ("Feature X 2", "/r/feature-x")]):
+            tmux.open_session("/r")
+            tmux.open_session("/r")
+        self.assertEqual(self.server.sessions["r"], [
+            ("Repo", "/r"), ("Feature X", "/r/feature-x"),
+            ("Feature X", "/r/feature/x")])
+
+    def test_untagged_sessions_and_windows_are_adopted_and_tagged(self):
+        root = self.layout(others=("alpha",))
+        main = os.path.join(root, "main")
+        self.server.add_session("repo", [("Repo", root), ("Main", main),
+                                         ("Old", self.path("gone"))])
+        tmux.open_session(root)
+        self.assertEqual(self.server.window_list(),
+                         ["Repo", "Main", "Old", "Alpha"])
+        self.assertEqual(self.server.tags(), (root, [
+            root, main, None, os.path.join(root, "alpha")]))
+
+    def test_an_adoption_cut_short_resumes_on_the_next_run(self):
+        root = self.layout(others=())
+        main = os.path.join(root, "main")
+        self.server.add_session("repo", [("Repo", root), ("Main", main)])
+        server = self.server
+
+        def cut_short(*args, **kwargs):
+            if args[0] == "set-option" and "-w" in args:
+                raise KeyboardInterrupt
+            return server(*args, **kwargs)
+        with mock.patch.object(tmux, "tmux", cut_short), \
+                self.assertRaises(KeyboardInterrupt):
+            tmux.open_session(root)
+        self.assertEqual(self.server.tags(), (None, [None, None]))
+        tmux.open_session(root)
+        self.assertEqual(self.server.window_list(), ["Repo", "Main"])
+        self.assertEqual(self.server.tags(), (root, [root, main]))
+
+    def test_in_a_tagged_session_an_untagged_window_is_the_users_own(self):
+        root = self.layout(others=())
+        main = os.path.join(root, "main")
+        self.server.add_session("repo", [("Repo", root, root),
+                                         ("Main", self.path("notes"))], root=root)
+        tmux.open_session(root)
+        self.assertEqual(self.server.sessions["repo"], [
+            ("Repo", root), ("Main", self.path("notes")), ("Main", main)])
+        self.assertEqual(self.server.tags(), (root, [root, None, main]))
+
+    def test_a_renamed_session_is_found_by_its_tag(self):
+        root = self.layout(others=())
+        tmux.open_session(root)
+        self.server.records[0]["session_name"] = "work"
+        for name in (None, "other"):
+            with self.subTest(name=name):
+                self.assertEqual(tmux.open_session(root, name=name),
+                                 tmux.Session("$0", "work"))
+        self.assertEqual(list(self.server.sessions), ["work"])
+
+    def test_a_session_of_that_name_for_another_root_is_refused(self):
+        root = self.layout(others=())
+        self.server.add_session("repo", [("Repo", "/x/repo", "/x/repo")],
+                                root="/x/repo")
+        with self.assertRaisesRegex(tmux.TmuxError,
+                                    "'repo' is open for /x/repo"):
+            tmux.open_session(root)
+        self.assertEqual([call[1] for call in self.server.calls],
+                         ["list-sessions"])
+
+    def test_a_tag_holding_a_tab_or_a_unicode_line_break_reads_back_whole(self):
+        root = "/a\tb\x85c/repo"
+        with self.plans(*[[("Repo", root), ("Alpha", root + "/alpha")]] * 2):
+            tmux.open_session(root)
+            tmux.open_session(root)
+        self.assertEqual(self.server.sessions,
+                         {"repo": [("Repo", root), ("Alpha", root + "/alpha")]})
+
+    def test_a_path_holding_a_line_break_is_refused_before_tmux_runs(self):
+        """Captured output reads `\r` as a line end as well as `\n`."""
+        for directory in ("/r/a\nb", "/r/a\rb"):
+            with self.subTest(directory=directory), \
+                    self.plans([("Repo", "/r"), ("Alpha", directory)]):
+                with self.assertRaisesRegex(tmux.TmuxError, "holds a line break"):
+                    tmux.open_session("/r")
+        self.assertEqual(self.server.calls, [])
 
 
 class OpeningACheckout(SessionCase):
@@ -186,7 +374,7 @@ class OpeningACheckout(SessionCase):
         checkout = self.origin(others=("topic",), name="plain")
         git(checkout, "worktree", "add", "-q",
             self.path("elsewhere", "topic-wt"), "topic")
-        self.assertEqual(tmux.open_session(checkout), "plain")
+        self.assertEqual(tmux.open_session(checkout).name, "plain")
         self.assertEqual(self.server.sessions["plain"],
                          [("Repo", checkout),
                           ("Topic Wt", self.path("elsewhere", "topic-wt"))])
@@ -217,7 +405,7 @@ class OpeningACheckout(SessionCase):
         expected = {"r_git": [("Repo", bare), ("Wt", self.path("wt"))]}
         for path in (bare, self.path("wt")):
             with self.subTest(path=path):
-                self.server.sessions.clear()
+                self.server.records.clear()
                 with mock.patch.object(command, "run", wraps=command.run) as run:
                     tmux.open_session(path)
                 self.assertEqual(self.server.sessions, expected)
@@ -236,7 +424,7 @@ class OpeningACheckout(SessionCase):
         expected = {"sub": [("Repo", checkout), ("Subwt", self.path("subwt"))]}
         for path in (checkout, self.path("subwt")):
             with self.subTest(path=path):
-                self.server.sessions.clear()
+                self.server.records.clear()
                 tmux.open_session(path)
                 self.assertEqual(self.server.sessions, expected)
 
@@ -250,16 +438,24 @@ class OpeningACheckout(SessionCase):
         git(work, "worktree", "add", "-q", "-b", "side", self.path("side"))
         sessions = []
         for path in (work, self.path("side")):
-            self.server.sessions.clear()
-            sessions.append((tmux.open_session(path), self.server.sessions))
+            self.server.records.clear()
+            sessions.append((tmux.open_session(path).name,
+                             self.server.sessions))
         self.assertEqual(sessions[0], sessions[1])
 
 
 class SessionNames(SessionCase):
     def test_a_given_name_is_used(self):
         root = self.layout(others=())
-        self.assertEqual(tmux.open_session(root, name="work"), "work")
+        self.assertEqual(tmux.open_session(root, name="work").name, "work")
         self.assertIn("work", self.server.sessions)
+
+    def test_a_new_session_has_the_name_tmux_stored(self):
+        """tmux 3.2+ escapes a backslash or control character in a name."""
+        root = self.layout(others=(), name="a\\b")
+        session = tmux.open_session(root)
+        self.assertEqual(session.name, "a\\\\b")
+        self.assertIn(session.name, self.server.sessions)
 
     def test_the_characters_tmux_rewrites_are_rewritten_first(self):
         """tmux stores `a.b` as `a_b`, so a target of `=a.b` would miss it."""
@@ -269,10 +465,11 @@ class SessionNames(SessionCase):
     def test_a_hash_in_a_name_or_path_reaches_tmux_literally(self):
         """tmux expands formats in `-s` and `-c`; `#(cmd)` would run cmd."""
         root = self.layout(others=("alpha",), name="x#(true)")
-        self.assertEqual(tmux.open_session(root, name="a#b"), "a#b")
+        self.assertEqual(tmux.open_session(root, name="a#b").name, "a#b")
         self.assertEqual(self.server.sessions["a#b"],
                          [("Repo", root), ("Main", os.path.join(root, "main")),
                           ("Alpha", os.path.join(root, "alpha"))])
+        self.assertEqual(self.server.tags("a#b")[0], root)
 
 
 class WindowNames(unittest.TestCase):
@@ -326,17 +523,17 @@ class Attaching(unittest.TestCase):
     def test_inside_tmux_the_client_switches(self):
         with mock.patch.object(tmux, "tmux") as run, \
                 mock.patch.dict(os.environ, {"TMUX": "/tmp/tmux-1/default,1,0"}):
-            tmux.attach("repo")
-        run.assert_called_once_with("switch-client", "-t", "=repo")
+            tmux.attach("$1")
+        run.assert_called_once_with("switch-client", "-t", "$1")
 
     def test_outside_tmux_this_process_becomes_tmux_attach(self):
         environment = {key: value for key, value in os.environ.items()
                        if key != "TMUX"}
         with mock.patch.object(os, "execvp") as execvp, \
                 mock.patch.dict(os.environ, environment, clear=True):
-            tmux.attach("repo")
+            tmux.attach("$1")
         execvp.assert_called_once_with(
-            "tmux", ["tmux", "attach-session", "-t", "=repo"])
+            "tmux", ["tmux", "attach-session", "-t", "$1"])
 
     def test_a_missing_tmux_is_an_error_not_a_traceback(self):
         with mock.patch.object(os, "execvp",
@@ -344,7 +541,7 @@ class Attaching(unittest.TestCase):
                 mock.patch.object(tmux, "tmux") as run, \
                 mock.patch.dict(os.environ, {"TMUX": ""}):
             with self.assertRaisesRegex(tmux.TmuxError, "could not run tmux"):
-                tmux.attach("repo")
+                tmux.attach("$1")
         run.assert_not_called()
 
 

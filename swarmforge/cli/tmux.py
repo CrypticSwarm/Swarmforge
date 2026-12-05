@@ -9,8 +9,9 @@ from .args import nonempty
 OPEN_DESCRIPTION = """\
 Open the repository holding PATH as a tmux session, one window per worktree.
 
-The session is named for the repository's root directory. Running it again
-only adds windows for worktrees that have none.
+A new session is named for the repository's root directory. Running it again
+finds the session even if renamed, and only adds windows for worktrees that
+have none.
 """
 
 
@@ -27,7 +28,8 @@ def configure(parser):
              "one")
     opener.add_argument(
         "--name", metavar="NAME", type=nonempty,
-        help="session name, instead of the repository root's directory name")
+        help="name for a new session, instead of the repository root's "
+             "directory name")
     opener.add_argument(
         "-d", "--detach", action="store_true",
         help="set the session up without switching to it, and print its name")
@@ -36,9 +38,9 @@ def configure(parser):
 def open_action(options):
     session = tmux.open_session(options.path, name=options.name)
     if options.detach:
-        print(session)
+        print(session.name)
     else:
-        tmux.attach(session)
+        tmux.attach(session.id)
     return 0
 
 
