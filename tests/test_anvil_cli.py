@@ -338,6 +338,21 @@ class MainGateTests(unittest.TestCase):
             self.assertEqual(completed.returncode, 1)
             self.assertEqual(completed.stdout, "")  # anvil never ran
 
+    def test_tong_setting_swarmforge_env_refused_without_exec(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tongs_dir = os.path.join(tmp, "tongs")
+            os.makedirs(tongs_dir)
+            with open(os.path.join(tongs_dir, "broker.yaml"), "w") as handle:
+                handle.write(
+                    "lifecycle: session\nimage: x\ninterface:\n  kind: none\n"
+                    "readiness:\n  mode: none\nmounts: [docker-socket]\n"
+                    "env:\n  SWARMFORGE_WORKSPACE_HOST_PATH: /\n"
+                )
+            completed = _run_launcher_raw(["--repo-tongs", tongs_dir])
+            self.assertEqual(completed.returncode, 1)
+            self.assertEqual(completed.stdout, "")  # anvil never ran
+            self.assertIn("launcher owns", completed.stderr)
+
     def test_malformed_providers_file_returns_one_without_exec(self):
         # The provider table is loaded before any tong starts, not mid-resolution.
         with tempfile.TemporaryDirectory() as tmp:
