@@ -70,6 +70,15 @@ List the repository root: for an ordinary clone its checkout, and for a [`swarmf
 Every worktree git lists for that repository then belongs to the org too, including ones added outside the root.
 Listing a worktree instead, such as `~/code/acme/api/main`, covers only that worktree.
 
+`swarmforge org repo add` and `remove` change one entry and keep the rest of the file, comments included, as written:
+
+```bash
+swarmforge org repo add acme ~/code/acme/api/main  # prints: api: /home/me/code/acme/api
+swarmforge org repo remove acme api                # the checkout is left alone
+```
+
+`add` takes any directory in the repository and lists its root, named for its directory unless `--name` picks another; a root any org already lists is refused.
+
 ## Which org applies
 
 1. `--org NAME`, when given.
