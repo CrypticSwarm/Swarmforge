@@ -26,7 +26,6 @@ import dataclasses
 import io
 import json
 import os
-import re
 import shutil
 import signal
 import sys
@@ -55,7 +54,7 @@ from swarmforge.harness.spec import (
 )
 
 from harness_fixtures import read_file, redirected, staged, write_file
-from make_argv_fixtures import RUN_ARGV
+from make_argv_fixtures import RUN_ARGV, make_assignments
 
 # The layer variables every run target hands the container, whatever the harness.
 LAYER_VARS = (
@@ -123,18 +122,9 @@ def specs():
 
 HARNESS_PACKAGE_DIR = os.path.dirname(os.path.abspath(harness.__file__))
 
-MAKE_ASSIGNMENT = re.compile(
-    r"^([A-Za-z_][A-Za-z0-9_]*)[ \t]*(?:\?|\+|!|:{1,3})?=[ \t]*(.*?)[ \t]*$",
-    re.MULTILINE)
-
-
 def harness_mk_assignments(name):
     """Every value harness.mk assigns each variable, in file order."""
-    text = read_file(os.path.join(HARNESS_PACKAGE_DIR, name, "harness.mk"))
-    found = {}
-    for variable, value in MAKE_ASSIGNMENT.findall(text):
-        found.setdefault(variable, []).append(value)
-    return found
+    return make_assignments(os.path.join(HARNESS_PACKAGE_DIR, name, "harness.mk"))
 
 
 class DescriptorContract(unittest.TestCase):
