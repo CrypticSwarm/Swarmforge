@@ -7,6 +7,7 @@ the same layout, one from a remote and one empty, and a third opens it:
     swarmforge clone URL [PATH] [--branch NAME]
     swarmforge init PATH [--branch NAME]
     swarmforge tmux open [PATH] [--name NAME] [--detach]
+    swarmforge tmux open --org NAME [REPO...] [--detach]
     swarmforge doctor [--project PATH] [--harness NAME] [--json]
     swarmforge setup [--project PATH] [--harness NAME]
     swarmforge launch HARNESS [--org NAME] [-- MAKE_ARGS...]
