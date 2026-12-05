@@ -91,11 +91,14 @@ Listing a worktree instead, such as `~/code/acme/api/main`, covers only that wor
 `swarmforge org repo add` and `remove` change one entry and keep the rest of the file, comments included, as written:
 
 ```bash
-swarmforge org repo add acme ~/code/acme/api/main  # prints: api: /home/me/code/acme/api
-swarmforge org repo remove acme api                # the checkout is left alone
+cd ~/code/acme/api/main
+swarmforge org repo add --org acme         # prints: api: /home/me/code/acme/api
+swarmforge org repo remove                 # prints: api: /home/me/code/acme/api
+swarmforge org repo remove --org acme api  # by name, from anywhere
 ```
 
-`add` takes any directory in the repository and lists its root, named for its directory unless `--name` picks another; a repo whose checkouts overlap one any org already lists is refused.
+`add` takes any directory in the repository, `.` by default, and lists its root, named for its directory unless `--name` picks another; a repo whose checkouts overlap one any org already lists is refused.
+`remove` leaves the checkout alone. Given `NAME` it needs `--org`; without `NAME` it drops the repo with a checkout holding the current directory, from whichever org lists it (`--org` restricts it to one; `SWARMFORGE_ORG` does not), and prints it.
 `swarmforge clone --org acme URL [PATH]` clones and lists the new layout root in one step, named for `PATH`; to pick another name, pick another `PATH`.
 
 ## Which org applies

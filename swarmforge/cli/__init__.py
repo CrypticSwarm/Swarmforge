@@ -12,8 +12,8 @@ the same layout, one from a remote and one empty, and a third opens it:
     swarmforge launch HARNESS [--org NAME] [-- MAKE_ARGS...]
     swarmforge org add --name NAME [--path ORG_ROOT] [--data-dir HARNESS[=DIR]]...
                        [--repo [NAME=]PATH]...
-    swarmforge org repo add ORG PATH [--name NAME]
-    swarmforge org repo remove ORG NAME
+    swarmforge org repo add --org ORG [PATH] [--name NAME]
+    swarmforge org repo remove [--org ORG] [NAME]
     swarmforge org list
     swarmforge org show NAME
     swarmforge org which [PATH]
