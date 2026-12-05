@@ -14,6 +14,9 @@ the same layout, one from a remote and one empty, and a third opens it:
                        [--repo [NAME=]PATH]...
     swarmforge org repo add ORG PATH [--name NAME]
     swarmforge org repo remove ORG NAME
+    swarmforge org list
+    swarmforge org show NAME
+    swarmforge org which [PATH]
 
 `clone` and `init` produce a bare repository in `PATH/.git` with the default
 branch checked out as the linked worktree `PATH/<branch>`, and print that
@@ -28,7 +31,7 @@ One module per concern:
     doctor  read-only host readiness checks
     setup   interactive setup actions
     launch  the `launch` subcommand
-    org     the `org` subcommand: creating and editing org files
+    org     the `org` subcommand: creating, inspecting and editing org files
     tmux    the `tmux` subcommand and its actions
 
 A subcommand module exposes `configure(parser)` and `run(options)`; the layout

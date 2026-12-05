@@ -61,7 +61,8 @@ class Org:
     repos: dict = dataclasses.field(default_factory=dict)
 
 
-Resolution = collections.namedtuple("Resolution", "org repo")
+Resolution = collections.namedtuple("Resolution", "org repo checkout",
+                                    defaults=(None,))
 
 
 def valid_name(text):
@@ -224,6 +225,11 @@ def _require_org(env, known, name):
     return known[name]
 
 
+def get(env, name):
+    """The org `name`; OrgError listing the known ones when there is none."""
+    return _require_org(env, load_all(orgs_dir(env)), name)
+
+
 def load_all(directory):
     """Every org in `directory` by name; {} when it does not exist.
 
@@ -245,16 +251,30 @@ def load_all(directory):
     return orgs
 
 
+def _repository_checkouts(path):
+    """(root, root and every worktree) of the repository holding `path`, as real paths.
+
+    (None, empty set) when `path` is in no repository.
+    """
+    try:
+        repository = worktrees.find_repository(path)
+    except (worktrees.GitError, worktrees.LayoutError):
+        return None, set()
+    root = os.path.realpath(repository.root)
+    return root, {root} | {os.path.realpath(entry.path)
+                           for entry in repository.worktrees}
+
+
 def _checkouts(listed):
     """A repo's checkouts, as `resolve` defines them, as real paths."""
     real = os.path.realpath(listed)
-    try:
-        repository = worktrees.find_repository(listed)
-    except (worktrees.GitError, worktrees.LayoutError):
-        return {real}
-    if os.path.realpath(repository.root) != real:
-        return {real}
-    return {real} | {os.path.realpath(entry.path) for entry in repository.worktrees}
+    root, checkouts = _repository_checkouts(listed)
+    return checkouts if root == real else {real}
+
+
+def is_checkout(path):
+    """Whether `path` is a repository's root or one of its worktrees."""
+    return os.path.realpath(path) in _repository_checkouts(path)[1]
 
 
 def _within(path, directory):
@@ -285,8 +305,8 @@ def resolve(cwd, env, name=None):
     path is a repository root, the worktrees git lists for it. The innermost
     checkout wins, and one claimed by more than one repo is an OrgError. `repo` names
     the repo whose checkout holds `cwd`, also for an org picked by name, and
-    is None when none does. Only paths are compared; nothing in `cwd` is run
-    or read.
+    `checkout` that checkout's real path; both are None when none does. Only
+    paths are compared; nothing in `cwd` is run or read.
     """
     known = load_all(orgs_dir(env))
     name = name or env.get(ORG_ENV)
@@ -301,8 +321,19 @@ def resolve(cwd, env, name=None):
             checkout, ", ".join("repos.%s in %s" % (repo, org.file)
                                 for org, repo in claims)))
     if claims:
-        return Resolution(*claims[0])
+        return Resolution(*claims[0], checkout)
     return Resolution(known[name], None) if name else None
+
+
+def picked_by(name, env):
+    """What picks the org outright, as `resolve` reads `name` and `env`.
+
+    "picked by --org" for `name`, else "picked by SWARMFORGE_ORG" when `env`
+    sets it, else None.
+    """
+    if name:
+        return "picked by --org"
+    return "picked by " + ORG_ENV if env.get(ORG_ENV) else None
 
 
 def check_new_repo(env, org_name, name, root, hint=""):
@@ -380,7 +411,7 @@ def check_add_repo(env, org_name, name, root, hint=""):
 
 def remove_repo(env, org_name, repo_name):
     """Drop repo `repo_name` from org `org_name`; the checkout is not touched."""
-    org = _require_org(env, load_all(orgs_dir(env)), org_name)
+    org = get(env, org_name)
     if repo_name not in org.repos:
         raise OrgError("%s: no repo %r (known: %s)" % (
             org.file, repo_name, ", ".join(org.repos) or "none"))

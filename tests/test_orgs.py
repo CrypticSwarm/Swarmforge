@@ -155,6 +155,27 @@ class ResolveTests(OrgCase):
             with self.subTest(cwd=cwd):
                 self.assertEqual(self.resolve(cwd), ("acme", "api"))
 
+    def test_the_checkout_holding_cwd_is_named(self):
+        env = dict(self.env, SWARMFORGE_ORG="acme")
+        self.assertEqual(orgs.resolve(self.path("api", "main", "sub"), env).checkout,
+                         self.main)
+        self.assertEqual(orgs.resolve(self.feature, env).checkout, self.feature)
+        self.assertIsNone(orgs.resolve(self.path("elsewhere"), env).checkout)
+
+    def test_only_a_repository_root_or_worktree_is_a_checkout(self):
+        for path, expected in ((self.path("link"), True), (self.main, True),
+                               (self.feature, True), (self.path("api", "main", "sub"), False),
+                               (self.path("planted"), False), (self.path("web"), False),
+                               (self.path("nowhere"), False)):
+            with self.subTest(path=path):
+                self.assertIs(orgs.is_checkout(path), expected)
+
+    def test_what_picked_the_org_is_named(self):
+        self.assertEqual(orgs.picked_by("acme", {orgs.ORG_ENV: "x"}), "picked by --org")
+        self.assertEqual(orgs.picked_by(None, {orgs.ORG_ENV: "x"}),
+                         "picked by SWARMFORGE_ORG")
+        self.assertIsNone(orgs.picked_by(None, {orgs.ORG_ENV: ""}))
+
     def test_a_listed_plain_directory_matches(self):
         self.assertEqual(self.resolve(self.path("web")), ("other", "web"))
 
@@ -183,6 +204,9 @@ class ResolveTests(OrgCase):
     def test_an_unknown_name_lists_the_known_ones(self):
         with self.assertRaisesRegex(orgs.OrgError, r"no org 'nope' \(known: acme, other\)"):
             self.resolve(self.main, SWARMFORGE_ORG="nope")
+        self.assertEqual(orgs.get(self.env, "other"), self.loaded["other"])
+        with self.assertRaisesRegex(orgs.OrgError, r"no org 'nope' \(known: acme, other\)"):
+            orgs.get(self.env, "nope")
 
     def test_a_repo_in_two_orgs_is_refused_naming_both(self):
         third = self.write("third.yaml", "repos:\n  site: %s/\n" % self.path("web"))
