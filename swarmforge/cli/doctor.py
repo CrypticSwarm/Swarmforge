@@ -1,8 +1,9 @@
 """Check Swarmforge setup without changing the host.
 
-Checks host tools, Docker, selected images, storage paths, config-layer paths,
-Git identity, tong schemas, and secret-provider executables. Does not fetch
-secrets, grant approvals, build images, or start containers.
+Checks host tools, Docker, the org a launch would use, selected images,
+storage paths, config-layer paths, Git identity, tong schemas, and
+secret-provider executables. Does not fetch secrets, grant approvals, build
+images, or start containers.
 """
 
 from swarmforge import doctor
@@ -18,6 +19,7 @@ def configure(parser):
 
 def run(options):
     """Return 1 for a failed requirement; warnings alone return 0."""
-    report = doctor.inspect(options.checkout, options.project, options.harness or ["opencode"])
+    report = doctor.inspect(options.checkout, options.project, options.harness or ["opencode"],
+                            org=options.org)
     doctor.display(report, options.json)
     return report.exit_code

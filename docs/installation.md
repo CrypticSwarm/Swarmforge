@@ -21,7 +21,7 @@ python3 bin/swarmforge setup
 3. Optionally run the existing shell installer. It links the CLI and appends the `oc` alias.
 4. Optionally build each missing image through its existing Make target.
 5. Optionally start a temporary container to check the image, harness executable, and read-only project mount.
-6. Review the final report and launch command. Complete the harness's login in that session.
+6. Review the final report and the `swarmforge launch` command. Complete the harness's login in that session.
 
 Each action defaults to **no**. Setup requires an interactive terminal; EOF never
 consents to an action. It does not run a package manager, use `sudo`, edit Git
@@ -37,8 +37,9 @@ swarmforge doctor --harness codex --project /path/to/project
 swarmforge doctor --harness codex --json
 ```
 
-Doctor defaults to OpenCode; repeat `--harness` to check several. Without the
-installed command, use `python3 /path/to/Swarmforge/bin/swarmforge doctor`.
+Doctor defaults to OpenCode; repeat `--harness` to check several. Both commands
+check with the org a launch from the project would use; `--org NAME` picks it as
+`swarmforge launch --org` does. Without the installed command, use `python3 /path/to/Swarmforge/bin/swarmforge doctor`.
 The shim finds its own checkout even when called through the installed symlink
 from a project directory. `python3 -m swarmforge.cli doctor` defaults to the
 current directory as its checkout; pass `--checkout /path/to/Swarmforge` when needed.
@@ -51,8 +52,8 @@ make setup SETUP_ARGS='--harness claude'
 ```
 
 Checks resolve settings through `doctor-config_<harness>`, which shares the
-run target's config defaults. Export overrides when invoking the CLI directly;
-Make command-line overrides also reach `make doctor` and `make setup`:
+run target's config defaults and receives the org's variables as a launch does.
+Export overrides when invoking the CLI directly; Make command-line overrides also reach `make doctor` and `make setup`:
 
 ```bash
 CODEX_IMG=team-codex:local CODEX_HOME_DIR=/srv/codex/home swarmforge doctor --harness codex
@@ -68,6 +69,7 @@ literal dollar signs in variable values require Make escaping (`$$`).
 
 | Requirement | What is checked |
 | --- | --- |
+| Org | The org a launch would use, the repo that matched, and its file; an unknown org or invalid org file fails |
 | Host | Linux/macOS (including WSL), current Python 3.9+, Git, GNU Make, Bash, Docker CLI |
 | Docker | Reachable Linux daemon and available Buildx plugin; the optional smoke test exercises a project bind mount |
 | Harness images | Selected image tags exist on the active daemon; missing images include a build command |

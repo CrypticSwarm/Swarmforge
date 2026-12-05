@@ -16,7 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from swarmforge import command, tongs
+from swarmforge import command, orgs, tongs
 from swarmforge.tongs.model import printable
 from swarmforge.tongs.secrets import (
     UnmappedSecretError, find_secret_refs, load_secret_providers,
@@ -62,9 +62,9 @@ def probe(argv, timeout=15, **kwargs):
         return subprocess.CompletedProcess(argv, 1, "", "")
 
 
-def make_command(checkout, project, target):
+def make_command(checkout, project, target, variables=None):
     """Use this checkout's rules even when the project has its own Makefile."""
-    return command.make_argv(checkout, target, {"PROJECT_DIR": project},
+    return command.make_argv(checkout, target, {"PROJECT_DIR": project, **(variables or {})},
                              "--no-print-directory", "-s")
 
 
@@ -131,9 +131,28 @@ def tong_checks(report, settings, workspace):
                    "Check layer permissions and secret-providers.yaml syntax.")
 
 
-def _inspect_harness(report, checkout, project, harness, daemon_ok):
-    """Check one harness using its resolved Make settings and workspace."""
-    result = probe(make_command(checkout, project, "doctor-config_" + harness))
+def org_check(report, project, name):
+    """Report the org a launch from `project` would use, and return its Resolution."""
+    try:
+        resolution = orgs.resolve(str(project), os.environ, name=name)
+    except orgs.OrgError as exc:
+        report.add("org", "FAIL", str(exc),
+                   "Fix the org name or the org file named above; orgs live in %s." % orgs.orgs_dir())
+        return None
+    if resolution is None:
+        report.add("org", "PASS", "No org applies; launches use the default settings.")
+    else:
+        matched = ("repo " + resolution.repo if resolution.repo
+                   else "picked by " + ("--org" if name else orgs.ORG_ENV))
+        report.add("org", "PASS", "%s (%s): %s" % (
+            resolution.org.name, matched, resolution.org.file))
+    return resolution
+
+
+def _inspect_harness(report, checkout, project, harness, daemon_ok, resolution):
+    """Check one harness using the Make settings a launch would resolve."""
+    variables = orgs.launch_variables(resolution, harness, os.environ)
+    result = probe(make_command(checkout, project, "doctor-config_" + harness, variables))
     try:
         if result.returncode:
             raise ValueError()
@@ -191,11 +210,15 @@ def _inspect_harness(report, checkout, project, harness, daemon_ok):
                "Mounted Git config has a name and email." if identity else "Mounted Git identity is incomplete.",
                "Set user.name and user.email in GITCONFIG_FILE; the container mounts this file." if not identity else "")
     report.add(harness + ".authentication", "WARN", "Harness login and model access have not been tested.",
-               "Launch run_%s and complete the harness's own login flow." % harness)
+               "Run swarmforge launch %s from the project and complete the harness's own login flow."
+               % harness)
 
 
-def inspect(checkout, project, harnesses):
-    """Return a report without changing the host, containers, or credential state."""
+def inspect(checkout, project, harnesses, org=None):
+    """Return a report without changing the host, containers, or credential state.
+
+    `org` picks the org by name, as `swarmforge launch --org` does.
+    """
     report = Report()
     checkout, project = Path(checkout).absolute(), Path(project).absolute()
     supported = platform.system() in ("Darwin", "Linux")
@@ -248,8 +271,9 @@ def inspect(checkout, project, harnesses):
     workspace = root.stdout.strip() if root.returncode == 0 else str(project)
     report.workspace = workspace
     report.add("project", "PASS", workspace)
+    resolution = org_check(report, project, org)
     for harness in harnesses:
-        _inspect_harness(report, checkout, project, harness, daemon_ok)
+        _inspect_harness(report, checkout, project, harness, daemon_ok, resolution)
     checked_layers = set()
     for settings in report.settings.values():
         layers = tuple(settings[key] for key in ("user_assets", "org_assets", "repo_tongs"))

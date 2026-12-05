@@ -83,7 +83,7 @@ def run(options):
     checkout = Path(options.checkout).absolute()
     project = Path(options.project).absolute()
     print("\nChecking setup for: " + ", ".join(selected))
-    report = doctor.inspect(checkout, project, selected)
+    report = doctor.inspect(checkout, project, selected, org=options.org)
     doctor.display(report)
     blockers = [c for c in report.checks if c.status == "FAIL" and not c.name.endswith(".image")]
     if blockers:
@@ -109,10 +109,12 @@ def run(options):
             print("%s PASS %s smoke test: image starts, project mounts, "
                   "harness executable is present." % (doctor.STATUS_ICONS["PASS"], name))
     print("\nFinal setup report:")
-    report = doctor.inspect(checkout, project, selected)
+    report = doctor.inspect(checkout, project, selected, org=options.org)
     doctor.display(report)
     print("\nResolve failed checks before launching." if report.exit_code else
           "\nNext: launch from your project and complete the harness login.")
+    org = ["--org", options.org] if options.org else []
     for name in selected:
-        print(shlex.join(doctor.make_command(checkout, project, "run_" + name)))
+        print(shlex.join(["cd", str(project)]) + " && "
+              + shlex.join([str(checkout / "bin/swarmforge"), "launch", name, *org]))
     return report.exit_code

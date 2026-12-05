@@ -7,6 +7,7 @@ Run: python3 tests/test_cli_setup.py
 
 import io
 import os
+import shlex
 import sys
 import unittest
 from unittest import mock
@@ -25,14 +26,15 @@ class SetupTests(unittest.TestCase):
     def setUp(self):
         self.report = doctor.Report(settings={"codex": {"image": "test:local"}})
 
-    def run_setup(self, answers, report=None):
+    def run_setup(self, answers, report=None, *argv):
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(sys.stdin, "isatty", return_value=True), \
-                mock.patch.object(setup.doctor, "inspect", return_value=report or self.report), \
+                mock.patch.object(setup.doctor, "inspect", return_value=report or self.report) as inspect, \
                 mock.patch("builtins.input", side_effect=answers), \
                 mock.patch.object(setup, "execute", return_value=True) as execute, \
                 mock.patch.object(setup.doctor, "probe"):
-            result = main(["setup", "--harness", "codex"], out=out, err=err, checkout=REPO_ROOT)
+            result = main(["setup", "--harness", "codex", *argv], out=out, err=err, checkout=REPO_ROOT)
+        self.out, self.inspect = out, inspect
         return result, execute
 
     def test_noninteractive_setup_refuses_without_inspection_or_changes(self):
@@ -46,6 +48,17 @@ class SetupTests(unittest.TestCase):
         result, execute = self.run_setup(["n", "n"])
         self.assertEqual(result, 0)
         execute.assert_not_called()
+
+    def test_next_step_is_the_launch_command_with_the_chosen_org(self):
+        launch = shlex.quote(os.path.join(REPO_ROOT, "bin/swarmforge")) + " launch codex"
+        for org, hint in ((None, "cd '/some where' && " + launch),
+                          ("a b", "cd '/some where' && " + launch + " --org 'a b'")):
+            with self.subTest(org=org):
+                self.run_setup(["n", "n"], None, "--project", "/some where",
+                               *(["--org", org] if org else []))
+                self.assertEqual(self.out.getvalue().splitlines()[-1], hint)
+                self.assertNotIn("run_codex", self.out.getvalue())
+                self.assertEqual(self.inspect.call_args.kwargs["org"], org)
 
     def test_eof_does_not_consent_to_changes(self):
         result, execute = self.run_setup(EOFError())

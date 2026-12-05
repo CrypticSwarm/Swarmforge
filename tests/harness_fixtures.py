@@ -14,9 +14,14 @@ REPO_ROOT = os.path.dirname(HERE)
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-from swarmforge import harness
+from swarmforge import harness, orgs
 from swarmforge.harness import claude
 from swarmforge.harness.spec import HarnessSpec, Waiver, provided
+
+# Every environment variable that picks an org or that an org can set.
+ORG_VARIABLES = {orgs.ORG_ENV, *orgs.PATH_VARIABLES.values()} | {
+    variable for name in harness.names()
+    for variable in harness.get(name).SPEC.org_settings.values()}
 
 
 def write_file(path, text, mode=None):

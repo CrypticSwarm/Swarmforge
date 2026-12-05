@@ -5,7 +5,7 @@ setup, creates git repos laid out for worktrees, opens them in tmux, and launche
 
 - `swarmforge doctor` reports readiness without changing the host; add `--json` for structured output.
 - `swarmforge setup` guides installation with confirmation before each action.
-- Both accept `--project`, `--checkout`, and repeated `--harness` options; details are in [Setup and doctor](installation.md#guided-setup-and-doctor).
+- Both accept `--project`, `--checkout`, `--org`, and repeated `--harness` options; details are in [Setup and doctor](installation.md#guided-setup-and-doctor).
 
 The repository commands:
 
