@@ -29,7 +29,7 @@ Read by every `run_<harness>` target.
 | `PROJECT_DIR` | `$(CURDIR)` | The project to run against. Computed with `:=`, so an exported value is ignored. |
 | `GITCONFIG_FILE` | `$(HOME)/.gitconfig` | Mounted read-only at `/home/anvil/.gitconfig` when it is a file, and skipped when it is not, so an agent commits under your `user.name` and `user.email`. |
 | `ENV_FILE` | `$(PROJECT_DIR)/.swarmforge/env` | Passed as `docker run --env-file` when the file exists. The route for anything the harness wants in its environment that no make variable names. |
-| `TIMEZONE` | `Etc/UTC` | Arrives as `TZ`. A name with no file under `/usr/share/zoneinfo` keeps the image default and warns on stderr. |
+| `TIMEZONE` | the host's zone | Arrives as `TZ`. The default is read from the host: `TZ`, the `/etc/localtime` link or `/etc/timezone`, else `Etc/UTC`. A name with no file under `/usr/share/zoneinfo` keeps the image default and warns on stderr. |
 | `NETWORK` | `opencode-net` | The docker network the anvil and the tongs share. |
 | `SWARMFORGE_REPO_SLUG` | empty | The path under `/repos` the workspace mounts at; empty derives it from the remote URL, then the basename. Slug-mounting harnesses only, not `run_opencode`. |
 | `SWARMFORGE_REMOTE_NAME` | `origin` | Which remote's URL the slug comes from. |
