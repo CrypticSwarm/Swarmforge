@@ -16,12 +16,13 @@ import sys
 
 from swarmforge import command, orgs, worktrees
 
-from . import clone, doctor, init, launch, setup, tmux
+from . import clone, doctor, init, launch, org, setup, tmux
 
 COMMANDS = {
     "clone": clone,
     "init": init,
     "launch": launch,
+    "org": org,
     "doctor": doctor,
     "setup": setup,
     "tmux": tmux,

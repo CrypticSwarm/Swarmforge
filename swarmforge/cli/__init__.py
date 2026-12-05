@@ -10,6 +10,8 @@ the same layout, one from a remote and one empty, and a third opens it:
     swarmforge doctor [--project PATH] [--harness NAME] [--json]
     swarmforge setup [--project PATH] [--harness NAME]
     swarmforge launch HARNESS [--org NAME] [-- MAKE_ARGS...]
+    swarmforge org repo add ORG PATH [--name NAME]
+    swarmforge org repo remove ORG NAME
 
 `clone` and `init` produce a bare repository in `PATH/.git` with the default
 branch checked out as the linked worktree `PATH/<branch>`, and print that
@@ -24,6 +26,7 @@ One module per concern:
     doctor  read-only host readiness checks
     setup   interactive setup actions
     launch  the `launch` subcommand
+    org     the `org` subcommand: editing org files
     tmux    the `tmux` subcommand and its actions
 
 A subcommand module exposes `configure(parser)` and `run(options)`; the layout
