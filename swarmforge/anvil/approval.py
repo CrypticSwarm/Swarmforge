@@ -28,7 +28,7 @@ def render_privilege_summary(name, summary):
     lines.append("  image:    %s" % (summary.get("image") or "(none declared)"))
     secrets = summary.get("secrets") or []
     if secrets:
-        rendered = ", ".join("%s:%s" % (s["provider"], s["ref"]) for s in secrets)
+        rendered = ", ".join(tongs.secret_ref_label(**s) for s in secrets)
         lines.append("  secrets:  %s" % rendered)
     mounts = summary.get("mounts") or []
     if mounts:

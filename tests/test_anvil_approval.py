@@ -46,6 +46,11 @@ class RenderPrivilegeSummaryTests(unittest.TestCase):
         self.assertIn("workspace:ro", text)
         self.assertIn("docker socket", text)
 
+    def test_renders_selectors_as_written(self):
+        defn = dict(WORKSPACE_TONG, env={"ID": "${secret:sts:deploy#Id}", "T": "${secret:op:t}"})
+        text = launcher.render_privilege_summary("github", tongs.privilege_summary(defn))
+        self.assertIn("  secrets:  sts:deploy#Id, op:t", text.splitlines())
+
     def test_calls_out_requested_gpus(self):
         defn = dict(WORKSPACE_TONG, resources={"gpus": '"device=0,1"'})
         text = launcher.render_privilege_summary("github", tongs.privilege_summary(defn))

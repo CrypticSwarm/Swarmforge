@@ -42,9 +42,16 @@ class PrivilegeSummaryTests(unittest.TestCase):
         defn["mounts"] = ["workspace:ro", "docker-socket"]
         summary = tongs.privilege_summary(defn)
         self.assertEqual(summary["image"], defn["image"])
-        self.assertEqual(summary["secrets"], [{"provider": "op", "ref": "op://Work/github/token"}])
+        self.assertEqual(summary["secrets"],
+                         [{"provider": "op", "ref": "op://Work/github/token", "key": None}])
         self.assertEqual(summary["networks"], ["some-existing-net"])
         self.assertTrue(summary["socket"])
+
+    def test_summary_lists_each_selected_key(self):
+        defn = {"env": {"ID": "${secret:sts:deploy#Id}", "KEY": "${secret:sts:deploy#Key}"}}
+        self.assertEqual(tongs.privilege_summary(defn)["secrets"],
+                         [{"provider": "sts", "ref": "deploy", "key": "Id"},
+                          {"provider": "sts", "ref": "deploy", "key": "Key"}])
 
     def test_no_socket_without_mount(self):
         self.assertFalse(tongs.privilege_summary(def_of(GITHUB_TONG))["socket"])

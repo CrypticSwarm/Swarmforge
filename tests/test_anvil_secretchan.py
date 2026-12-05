@@ -86,6 +86,35 @@ class SecretResolverTests(unittest.TestCase):
             resolve("boom", "ref-token")
         self.assertIn("boom", str(ctx.exception))
 
+    def _mint(self, stdout):
+        """A resolver over provider `p` whose every run prints `stdout`, and its run mock."""
+        patcher = mock.patch.object(launcher.secretchan.subprocess, "run")
+        run = patcher.start()
+        self.addCleanup(patcher.stop)
+        run.return_value = subprocess.CompletedProcess(["mint"], 0, stdout=stdout)
+        return launcher.make_secret_resolver({"p": ["mint", "{ref}"]}), run
+
+    def test_selector_takes_a_string_member_of_json_output(self):
+        resolve = launcher.make_secret_resolver(
+            {"echo": self._writes("'{\"Id\": \"%s-id\"}\\n' % sys.argv[1]")})
+        self.assertEqual(resolve("echo", "deploy", "Id"), "deploy-id")
+
+    def test_unselectable_output_raises_naming_provider_ref_and_key(self):
+        for stdout, problem in ((b"s3cr3t-not-json", "not a JSON object"),
+                                (b'["s3cr3t"]', "not a JSON object"),
+                                (b'{"Other": "s3cr3t"}', "has no key"),
+                                (b'{"Id": ["s3cr3t"]}', "not a string"),
+                                (b"[" * 100000, "not a JSON object")):
+            with self.subTest(stdout=stdout):
+                resolve, _ = self._mint(stdout)
+                with self.assertRaises(launcher.SecretResolutionError) as ctx:
+                    resolve("p", "deploy", "Id")
+                message = str(ctx.exception)
+                for named in ("'p'", "'deploy'", "'Id'", problem):
+                    self.assertIn(named, message)
+                self.assertNotIn("s3cr3t", message)
+                self.assertIsNone(ctx.exception.__context__)
+
     def test_drives_plan_tong_secrets_end_to_end(self):
         # A resolved secret lands under `secrets`, never the plain `-e` env.
         resolve = launcher.make_secret_resolver({"echo": self._writes("sys.argv[1]")})

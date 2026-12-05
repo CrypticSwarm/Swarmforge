@@ -238,6 +238,19 @@ class ValidationTests(unittest.TestCase):
         errors = tongs.validate_tong("t", self._base(mounts=["tmux-socket:/tmux"]))
         self.assertTrue(any("only the 'workspace' and 'volume' mounts take a target path" in e for e in errors))
 
+    def test_selector_accepted(self):
+        defn = self._base(env={"ID": "${secret:sts:deploy#AccessKeyId}"})
+        self.assertEqual(tongs.validate_tong("t", defn), [])
+
+    def test_malformed_selector_rejected(self):
+        for value, problem in (("${secret:sts:deploy#}", "needs a key after '#'"),
+                               ("x ${secret:sts:#Id}", "needs a ref before '#'")):
+            with self.subTest(value=value):
+                errors = tongs.validate_tong("t", self._base(env={"ID": value}))
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("env 'ID'", errors[0])
+                self.assertIn(problem, errors[0])
+
     def test_tmux_launcher_env_as_a_secret_rejected(self):
         # A FIFO-delivered secret is exported after `-e`, so it would beat the launcher.
         for name in ("TMUX", "TMUX_PANE"):

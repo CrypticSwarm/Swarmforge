@@ -167,6 +167,19 @@ class DoctorTests(unittest.TestCase):
         self.assertNotIn("private-reference", out.getvalue())
         self.assertNotIn("provider-tool", [cmd[0] for cmd in self.commands])
 
+    def test_selectors_of_one_ref_check_its_provider_once(self):
+        definition = {"lifecycle": "session", "image": "x", "interface": {"kind": "none"},
+                      "readiness": {"mode": "none"},
+                      "env": {"ID": "${secret:sts:deploy#Id}", "KEY": "${secret:sts:deploy#Key}",
+                              "OTHER": "${secret:sts:audit#Id}"}}
+        with mock.patch.object(doctor.tongs, "merge_tongs", return_value={
+                "service": {"source": "user", "definition": definition}}), \
+                mock.patch.object(doctor, "secret_provider_command",
+                                  return_value=["provider-tool"]) as command:
+            self.inspect()
+        self.assertEqual([c.args[1:] for c in command.call_args_list],
+                         [("sts", "deploy"), ("sts", "audit")])
+
     def test_unmapped_structured_provider_fails_without_disclosing_reference(self):
         definition = {"lifecycle": "session", "image": "x", "interface": {"kind": "none"},
                       "readiness": {"mode": "none"}, "env": {"TOKEN": "${secret:vault:private}"}}

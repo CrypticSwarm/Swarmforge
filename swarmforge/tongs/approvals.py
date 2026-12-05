@@ -40,7 +40,7 @@ def privilege_summary(defn, name=None, volume_scope=None):
     """
     return {
         "image": defn.get("image"),
-        "secrets": [{"provider": p, "ref": r} for p, r in find_secret_refs(defn)],
+        "secrets": [found._asdict() for found in find_secret_refs(defn)],
         "mounts": list(defn.get("mounts") or []),
         "volumes": _declared_volumes(defn, name, volume_scope),
         "networks": list(defn.get("networks") or []),
