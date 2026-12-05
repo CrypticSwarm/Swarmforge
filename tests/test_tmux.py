@@ -472,6 +472,65 @@ class SessionNames(SessionCase):
         self.assertEqual(self.server.tags("a#b")[0], root)
 
 
+class OrgSessions(SessionCase):
+    def org_tags(self):
+        return {record["session_name"]: record["options"].get(tmux.ORG_OPTION)
+                for record in self.server.records}
+
+    def test_the_org_tags_a_new_session_and_one_found_by_its_tag(self):
+        root = self.layout(others=())
+        for _ in range(2):
+            self.assertEqual(
+                tmux.open_session(root, default="acme-repo", org="acme").name,
+                "acme-repo")
+        self.assertEqual(self.org_tags(), {"acme-repo": "acme"})
+        self.server.records[0]["options"][tmux.ORG_OPTION] = "old"
+        tmux.open_session(root, default="acme-repo", org="acme")
+        self.assertEqual(self.org_tags(), {"acme-repo": "acme"})
+
+    def test_an_untagged_session_named_for_the_root_is_adopted(self):
+        root = self.layout(others=())
+        main = os.path.join(root, "main")
+        self.server.add_session("repo", [("Repo", root), ("Main", main)])
+        session = tmux.open_session(root, default="acme-repo", org="acme")
+        self.assertEqual(session.name, "repo")
+        self.assertEqual(self.server.window_list(), ["Repo", "Main"])
+        self.assertEqual(self.server.tags(), (root, [root, main]))
+        self.assertEqual(self.org_tags(), {"repo": "acme"})
+
+    def test_an_untagged_session_of_the_given_name_comes_first(self):
+        root = self.layout(others=())
+        self.server.add_session("repo", [("Repo", root)])
+        self.server.add_session("acme-repo", [("Repo", root)])
+        self.assertEqual(tmux.open_session(root, default="acme-repo").name,
+                         "acme-repo")
+
+    def test_a_chosen_name_never_adopts_a_session_named_for_the_root(self):
+        """Another repo's old session may share the directory name."""
+        root = self.layout(others=())
+        self.server.add_session("repo", [("Repo", "/a/repo")])
+        self.assertEqual(tmux.open_session(root, name="b-repo").name, "b-repo")
+        self.assertEqual(self.server.tags(), (None, [None]))
+
+    def test_adopting_a_session_named_for_the_root_beats_refusing(self):
+        root = self.layout(others=())
+        self.server.add_session("acme-repo", [("Repo", "/x/repo", "/x/repo")],
+                                root="/x/repo")
+        self.server.add_session("repo", [("Repo", root)])
+        self.assertEqual(tmux.open_session(root, default="acme-repo").name,
+                         "repo")
+        self.assertEqual(self.server.tags()[0], root)
+        self.assertEqual(self.server.tags("acme-repo")[0], "/x/repo")
+
+    def test_a_session_named_for_the_root_but_tagged_elsewhere_is_left(self):
+        root = self.layout(others=())
+        self.server.add_session("repo", [("Repo", "/x/repo", "/x/repo")],
+                                root="/x/repo")
+        tmux.open_session(root, default="acme-repo")
+        self.assertEqual(list(self.server.sessions), ["repo", "acme-repo"])
+        self.assertEqual(self.server.tags("acme-repo")[0], root)
+
+
 class WindowNames(unittest.TestCase):
     def test_a_path_under_the_root_is_title_cased_word_by_word(self):
         for path, name in (("/r/onboarding-tui", "Onboarding Tui"),

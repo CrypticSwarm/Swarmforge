@@ -19,6 +19,7 @@ its worktree, so renaming either, or renumbering colliding names, loses
 nothing. An untagged session from an older run is matched by name instead,
 and so are its untagged windows; each is tagged once adopted. In a tagged
 session an untagged window is the user's own, and never taken for a worktree.
+A session the caller opens for an org also gets `@swarmforge-org`, its name.
 
 Opening is idempotent: it only adds windows for worktrees with none open, and
 never types into a window; each starts in its worktree.
@@ -34,6 +35,7 @@ REPO_WINDOW = "Repo"
 
 ROOT_OPTION = "@swarmforge-root"
 PATH_OPTION = "@swarmforge-path"
+ORG_OPTION = "@swarmforge-org"
 
 # For a worktree whose path holds no letters or digits.
 FALLBACK_WINDOW = "Worktree"
@@ -160,12 +162,14 @@ def _check_taggable(windows):
                             % window.directory)
 
 
-def find_session(root, name):
+def find_session(root, name, fallback=None):
     """The Session tagged for `root` and True, or failing that (None, False).
 
-    In between, an untagged session named `name`, left by an older run, comes
-    back with False, still untagged. A session named `name` tagged for another
-    root is a TmuxError, as tmux would refuse a second session of that name.
+    In between, an untagged session left by an older run comes back with
+    False, still untagged: one named `name`, else one named `fallback`.
+    Adopting either wins over refusing: only when neither is there is a
+    session named `name` tagged for another root a TmuxError, as tmux would
+    refuse a second session of that name.
     """
     try:
         sessions = _rows("list-sessions", quiet=True, fields=(
@@ -176,13 +180,15 @@ def find_session(root, name):
     for session_id, session, tag in sessions:
         if tag == root:
             return Session(session_id, session), True
-    for session_id, session, tag in sessions:
-        if session != name:
-            continue
-        if tag:
-            raise TmuxError("tmux session %r is open for %s; give this one "
-                            "another name" % (session, tag))
-        return Session(session_id, session), False
+    by_name = {session: (session_id, tag) for session_id, session, tag in sessions}
+    for candidate in (name, fallback):
+        session_id, tag = by_name.get(candidate, (None, ""))
+        if session_id and not tag:
+            return Session(session_id, candidate), False
+    tag = by_name.get(name, (None, ""))[1]
+    if tag:
+        raise TmuxError("tmux session %r is open for %s; give this one "
+                        "another name" % (name, tag))
     return None, False
 
 
@@ -208,8 +214,13 @@ def _open_windows(session_id, windows, adopting):
         _tag(PATH_OPTION, window_id, window.directory)
 
 
-def open_session(path, name=None):
+def open_session(path, name=None, org=None, default=None):
     """Create or top up the session for `path`'s repository, returning it.
+
+    The session is named `name`, else `default`, else for the root's
+    directory. Unless `name` is given, an untagged session named for the
+    root's directory, as older runs named every session, is adopted too.
+    With `org`, the session is tagged with it, even one found or adopted.
 
     The session found by `find_session` keeps the name it has, and a new one
     has the name tmux stored, which escapes backslashes and control
@@ -222,8 +233,9 @@ def open_session(path, name=None):
     windows = plan_windows(path)
     _check_taggable(windows)
     root = windows[0].directory
-    name = session_name(root, name)
-    session, tagged = find_session(root, name)
+    fallback = None if name else session_name(root)
+    name = session_name(root, name or default)
+    session, tagged = find_session(root, name, fallback)
     adopting = session is not None and not tagged
     if session is None:
         session_id, window_id, stored = _new(
@@ -233,6 +245,8 @@ def open_session(path, name=None):
         session = Session(session_id, stored)
         _tag(PATH_OPTION, window_id, root)
     _open_windows(session.id, windows, adopting)
+    if org:
+        _tag(ORG_OPTION, session.id, org)
     if not tagged:
         _tag(ROOT_OPTION, session.id, root)
     return session
