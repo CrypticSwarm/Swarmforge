@@ -29,10 +29,10 @@ from swarmforge import names, tongs  # noqa: E402  (needs the path above)
 
 DOCKER_STUB = "#!/bin/sh\nexit 0\n"
 
-# Stands in for PYTHON, except for the git guard and name helper: those are code under test.
+# Stands in for PYTHON, except for the git guard, name and zone helpers: those are code under test.
 CAPTURE_STUB = """#!/bin/sh
 case "$1" in
-  */bin/git-guard|*/bin/project-name) exec "$PYTHON_REAL" "$@" ;;
+  */bin/git-guard|*/bin/project-name|*/bin/host-timezone) exec "$PYTHON_REAL" "$@" ;;
 esac
 : > "$CAPTURE_FILE"
 for arg in "$@"; do printf '%s\\0' "$arg" >> "$CAPTURE_FILE"; done
@@ -90,9 +90,14 @@ class MakeRecipeCase(unittest.TestCase):
         _git(path, "commit", "-q", "--allow-empty", "-m", "root")
         return path
 
-    def launcher_argv(self, target, project_dir):
-        """The whole argv the recipe handed PYTHON, launcher path included."""
+    def launcher_argv(self, target, project_dir, **environ):
+        """The whole argv the recipe handed PYTHON, launcher path included.
+
+        `TIMEZONE` is pinned, so the host's zone never reaches the recorded
+        argv; `environ` overrides it, and a value of None unsets the name.
+        """
         env = {
+            "TIMEZONE": "Etc/UTC",
             "PATH": self.bin + os.pathsep + os.environ.get("PATH", ""),
             "HOME": self.home,
             # The guard leaves a worktree registration in the temp dir.
@@ -102,6 +107,8 @@ class MakeRecipeCase(unittest.TestCase):
             "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_CONFIG_SYSTEM": "/dev/null",
         }
+        env.update(environ)
+        env = {name: value for name, value in env.items() if value is not None}
         # Minimal env: inherited SWARMFORGE_* vars would shadow the target defaults under test.
         completed = subprocess.run(
             ["make", "-C", project_dir, "-f", MAKEFILE, target,
@@ -131,9 +138,9 @@ class MakeRecipeCase(unittest.TestCase):
         )
         return completed.stdout.strip()
 
-    def docker_argv(self, target, project_dir):
+    def docker_argv(self, target, project_dir, **environ):
         """The argv after the launcher's `--`, i.e. the anvil's `docker run`."""
-        recorded = self.launcher_argv(target, project_dir)
+        recorded = self.launcher_argv(target, project_dir, **environ)
         self.assertIn("--", recorded, "launcher argv had no `--` separator")
         return recorded[recorded.index("--") + 1:]
 
@@ -160,6 +167,21 @@ class LauncherEntryPoint(MakeRecipeCase):
     def test_recipe_invokes_the_run_anvil_shim(self):
         argv = self.launcher_argv("run_opencode", self.make_repo())
         self.assertEqual(argv[0], os.path.join(REPO_ROOT, "bin", "run-anvil"))
+
+
+class Timezone(MakeRecipeCase):
+    """The container's `TZ`: `TIMEZONE` when set, else the host's zone."""
+
+    def tz(self, **environ):
+        argv = self.docker_argv("run_opencode", self.make_repo(), **environ)
+        return [word for word in argv if word.startswith("TZ=")]
+
+    def test_an_unset_timezone_is_read_from_the_host(self):
+        self.assertEqual(self.tz(TIMEZONE=None, TZ="Asia/Tokyo"), ["TZ=Asia/Tokyo"])
+
+    def test_a_set_timezone_wins_over_the_host(self):
+        self.assertEqual(self.tz(TIMEZONE="Europe/Paris", TZ="Asia/Tokyo"),
+                         ["TZ=Europe/Paris"])
 
 
 class GitDirMounts(MakeRecipeCase):
