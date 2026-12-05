@@ -2,10 +2,10 @@
 
 `parse_args` splits the launcher's own options from the anvil command at the
 first `--`. `main` discovers tong definitions across the layers it was given,
-gates the workspace-sourced ones on approval, refuses a set it cannot start, and
-then either execs the anvil argv verbatim (no tongs discovered) or hands the
-launch to the orchestrator. Every failure the launcher reports is mapped to a
-process exit code here.
+leaving out `run` tongs, gates the workspace-sourced ones on approval, refuses
+a set it cannot start, and then either execs the anvil argv verbatim (no tongs
+left) or hands the launch to the orchestrator. Every failure the launcher
+reports is mapped to a process exit code here.
 
 While the orchestrator runs, SIGHUP and SIGTERM unwind it through its teardown
 the way Ctrl-C does.
@@ -157,8 +157,14 @@ def default_providers_path():
 
 
 def discover_tongs(layer_dirs):
-    """Merged tong set across the given layers ({} when none are present)."""
-    return tongs.merge_tongs(tongs.discover(layer_dirs))
+    """The tongs an anvil launch starts, merged across the given layers ({} when none).
+
+    `run` tongs are dropped here, before the approval gate and validation, since
+    a launch never starts one: a broken or unapproved one cannot stop it either.
+    """
+    merged = tongs.merge_tongs(tongs.discover(layer_dirs))
+    return {name: entry for name, entry in merged.items()
+            if not tongs.is_run_tong(entry["definition"])}
 
 
 _TERMINATION_SIGNALS = (signal.SIGHUP, signal.SIGTERM)

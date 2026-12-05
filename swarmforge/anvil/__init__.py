@@ -46,7 +46,7 @@ each network-facing `shared` tong to it, and joins the anvil to it (plus the bas
 `shared` tongs disconnected) while the long-lived `shared` tongs keep running. A
 `port` tong's reachability is injected into the anvil as environment; an `mcp`
 tong's as generated MCP config (see "MCP config"); a `none` tong has no
-anvil-facing surface.
+anvil-facing surface. A `run` tong is never started beside an anvil.
 
 A tong's secret references are resolved on the host (see "Secret delivery") and
 handed to the tong as environment, so the launcher starts `shared` and `session`

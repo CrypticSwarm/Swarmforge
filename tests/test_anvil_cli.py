@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Unit tests for swarmforge.anvil.cli. Run: python3 tests/test_anvil_cli.py"""
 
+import contextlib
+import io
 import json
 import os
 import signal
@@ -148,6 +150,30 @@ class DiscoverTongsTests(unittest.TestCase):
             merged = launcher.discover_tongs([(tongs.WORKSPACE, tmp)])
             self.assertEqual(sorted(merged), ["gh"])
 
+    def test_run_tongs_are_left_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tongs_dir = _write_shared_tong(tmp)
+            _write_run_tongs(tongs_dir)
+            merged = launcher.discover_tongs([(tongs.REPO, tongs_dir)])
+            self.assertEqual(sorted(merged), ["shipper"])
+
+    def test_workspace_run_tong_cannot_drop_a_trusted_one_of_its_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo_dir = os.path.join(tmp, "repo")
+            workspace_dir = os.path.join(tmp, "workspace")
+            os.makedirs(repo_dir)
+            os.makedirs(workspace_dir)
+            with open(os.path.join(repo_dir, "gh.yaml"), "w") as handle:
+                handle.write("lifecycle: session\nimage: x\ninterface:\n  kind: none\n")
+            with open(os.path.join(workspace_dir, "gh.yaml"), "w") as handle:
+                handle.write("lifecycle: run\nimage: x\n")
+            with contextlib.redirect_stderr(io.StringIO()):
+                merged = launcher.discover_tongs(
+                    [(tongs.REPO, repo_dir), (tongs.WORKSPACE, workspace_dir)])
+            self.assertEqual(sorted(merged), ["gh"])
+            self.assertEqual(merged["gh"]["source"], tongs.REPO)
+            self.assertEqual(merged["gh"]["definition"]["lifecycle"], "session")
+
 
 class MainErrorTests(unittest.TestCase):
     def test_bad_args_return_two_without_exec(self):
@@ -201,6 +227,24 @@ class PassthroughInvariantTests(unittest.TestCase):
         ])
         self.assertEqual(forwarded, ANVIL_ARGV)
         self.assertNotIn("tong", stderr)
+
+    def test_only_run_tongs_forwards_anvil_argv_verbatim(self):
+        # Neither the broken repo tong nor the unapproved workspace one is looked at.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo_dir = os.path.join(tmp, "repo")
+            workspace_dir = os.path.join(tmp, "workspace")
+            os.makedirs(repo_dir)
+            os.makedirs(workspace_dir)
+            _write_run_tongs(repo_dir)
+            _write_run_tongs(workspace_dir, "ws-")
+            approvals = os.path.join(tmp, "approvals.json")
+            forwarded, stderr = _run_launcher([
+                "--repo-tongs", repo_dir, "--workspace-tongs", workspace_dir,
+                "--workspace", tmp, "--approvals", approvals, "--no-prompt",
+            ])
+            self.assertEqual(forwarded, ANVIL_ARGV)
+            self.assertNotIn("tong", stderr)
+            self.assertFalse(os.path.exists(approvals))
 
 
 def _run_launcher_raw(extra_args, stdin_text=None):
@@ -468,6 +512,47 @@ def _write_shared_tong(tmp):
             "readiness:\n  mode: none\n"
         )
     return tongs_dir
+
+
+def _write_run_tongs(tongs_dir, prefix=""):
+    """A valid and a broken `run` tong in `tongs_dir`, which no anvil launch may touch."""
+    with open(os.path.join(tongs_dir, prefix + "pulumi.yaml"), "w") as handle:
+        handle.write("lifecycle: run\nimage: x\nmounts:\n  - workspace\n")
+    with open(os.path.join(tongs_dir, prefix + "broken.yaml"), "w") as handle:
+        handle.write(
+            "lifecycle: run\ninterface:\n  kind: mcp\nreadiness:\n  mode: tcp\n"
+            "mounts:\n  - tmux-socket\n"
+        )
+
+
+class RunTongLaunchTests(unittest.TestCase):
+    """A launch beside `run` tongs gates, validates and starts only the others."""
+
+    def test_run_tongs_are_not_gated_validated_or_started(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo_dir = _write_shared_tong(tmp)
+            _write_run_tongs(repo_dir)
+            workspace_dir = os.path.join(tmp, "workspace")
+            os.makedirs(workspace_dir)
+            _write_run_tongs(workspace_dir, "ws-")
+            started = {}
+
+            def fake_run(merged, *args, **kwargs):
+                started.update(merged)
+                return 0
+
+            err = io.StringIO()
+            with mock.patch.object(launcher.cli, "run_with_tongs", side_effect=fake_run), \
+                    contextlib.redirect_stderr(err):
+                rc = launcher.main([
+                    "--repo-tongs", repo_dir, "--workspace-tongs", workspace_dir,
+                    "--workspace", tmp, "--approvals", os.path.join(tmp, "approvals.json"),
+                    "--providers", os.path.join(tmp, "secret-providers.yaml"),
+                    "--no-prompt", "--", "/no/such/binary-xyz",
+                ])
+            self.assertEqual(rc, 0)
+            self.assertEqual(sorted(started), ["shipper"])
+            self.assertEqual(err.getvalue(), "")
 
 
 _TERMINATION_SIGNALS = (signal.SIGHUP, signal.SIGTERM)

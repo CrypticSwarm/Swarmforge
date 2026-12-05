@@ -345,8 +345,9 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
                    sleep=time.sleep, monotonic=time.monotonic):
     """Start the discovered tongs, run the anvil, and tear down session state.
 
-    Only reached when at least one tong was discovered and every tong is startable
-    (the empty case stays a direct exec; unsupported tongs are refused earlier).
+    `merged` is the anvil's tongs, run tongs already left out. Only reached when
+    at least one tong was discovered and every tong is startable (the empty case
+    stays a direct exec; unsupported tongs are refused earlier).
 
     Each tong's secret references are resolved through the provider CLIs in
     `providers` (the user-layer table) and delivered as env over the tong's

@@ -23,6 +23,13 @@ from swarmforge import tongs
 from tongs_fixtures import VOLUME_TONG, def_of
 
 
+class RunTongTests(unittest.TestCase):
+    def test_only_a_run_lifecycle_is_a_run_tong(self):
+        self.assertTrue(tongs.is_run_tong({"lifecycle": "run"}))
+        for defn in ({"lifecycle": "session"}, {"lifecycle": "shared"}, {}, ["run"], None):
+            self.assertFalse(tongs.is_run_tong(defn), defn)
+
+
 class PrintableTests(unittest.TestCase):
     def test_controls_and_invisible_characters_become_escapes(self):
         self.assertEqual(
