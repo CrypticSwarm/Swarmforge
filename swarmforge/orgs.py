@@ -239,6 +239,10 @@ def _checkouts(listed):
     return {real} | {os.path.realpath(entry.path) for entry in repository.worktrees}
 
 
+def _within(path, directory):
+    return os.path.commonpath([path, directory]) == directory
+
+
 def _innermost(candidates, cwd):
     """The longest checkout holding `cwd`, and the (org, repo) pairs claiming it."""
     real = os.path.realpath(cwd)
@@ -246,7 +250,7 @@ def _innermost(candidates, cwd):
     for org in candidates.values():
         for repo, path in org.repos.items():
             for checkout in _checkouts(path):
-                if os.path.commonpath([real, checkout]) == checkout:
+                if _within(real, checkout):
                     claims[checkout].append((org, repo))
     if not claims:
         return None, []
@@ -287,8 +291,9 @@ def check_new_repo(env, org_name, name, root, hint=""):
     """The org `org_name`, after checking it may list `root` as repo `name`.
 
     The org must exist, `name` must be valid and free in it, and no listed
-    repo's checkouts may overlap `root`'s, as `resolve` reads them; `root`
-    need not exist yet.
+    repo's checkouts may overlap `root`'s, as `resolve` reads them. A `root`
+    that does not exist yet also refuses any listed path at or under it,
+    since that path's checkouts can only appear once `root` does.
     `hint` is appended to an invalid name's error. OrgError otherwise.
     """
     known = load_all(orgs_dir(env))
@@ -298,9 +303,11 @@ def check_new_repo(env, org_name, name, root, hint=""):
         raise OrgError("%s: repos.%s is already %s"
                        % (org.file, name, org.repos[name]))
     checkouts = _checkouts(root)
+    unborn = os.path.realpath(root) if not os.path.lexists(root) else None
     for other in known.values():
         for repo, path in other.repos.items():
-            if checkouts & _checkouts(path):
+            if checkouts & _checkouts(path) or (
+                    unborn and _within(os.path.realpath(path), unborn)):
                 raise OrgError("%s: repos.%s already lists a checkout of %s"
                                % (other.file, repo, root))
     return org
@@ -310,7 +317,7 @@ def add_repo(env, org_name, path, name=None):
     """List the repository holding `path` in org `org_name`; (name, root).
 
     The root `worktrees.find_repository` gives is stored, under `name` or else
-    the root's basename, once `check_new_repo` allows it; see `_edit_repos`.
+    the root's basename, once `check_add_repo` allows it; see `_edited`.
     """
     path = os.path.abspath(os.path.expanduser(path))
     try:
@@ -320,11 +327,20 @@ def add_repo(env, org_name, path, name=None):
     hint = ""
     if name is None:
         name, hint = os.path.basename(root), "; choose one with --name"
+    _replace(*check_add_repo(env, org_name, name, root, hint))
+    return name, root
+
+
+def check_add_repo(env, org_name, name, root, hint=""):
+    """The (file, text) `add_repo` would write to list `root` as repo `name`.
+
+    Every refusal `add_repo` makes for that pair is made here, as an OrgError,
+    and nothing is written; `root` need not exist yet. See `check_new_repo`.
+    """
     org = check_new_repo(env, org_name, name, root, hint)
     entry = "%s: %s" % (name, _quote(root))
-    _edit_repos(org, lambda lines, block: _add_line(lines, block, entry),
-                {**org.repos, name: os.path.normpath(root)})
-    return name, root
+    return _edited(org, lambda lines, block: _add_line(lines, block, entry),
+                   {**org.repos, name: os.path.normpath(root)})
 
 
 def remove_repo(env, org_name, repo_name):
@@ -335,8 +351,9 @@ def remove_repo(env, org_name, repo_name):
             org.file, repo_name, ", ".join(org.repos) or "none"))
     expected = {name: path for name, path in org.repos.items()
                 if name != repo_name}
-    _edit_repos(org, lambda lines, block: _remove_line(lines, block, repo_name),
-                expected)
+    _replace(*_edited(
+        org, lambda lines, block: _remove_line(lines, block, repo_name),
+        expected))
 
 
 def _quote(path):
@@ -398,12 +415,12 @@ def _remove_line(lines, block, name):
             return
 
 
-def _edit_repos(org, edit, expected):
-    """Apply `edit(lines, block)` to `org`'s file, keeping every other line.
+def _edited(org, edit, expected):
+    """`org`'s file after `edit(lines, block)`, keeping every other line.
 
-    The result is written only when it loads as `org` with repos `expected`;
-    any other reading is an OrgError and leaves the file as it was. A
-    symlinked file has its target replaced.
+    Returns (real path, text) for `_replace`, only when the text loads as `org`
+    with repos `expected`; any other reading is an OrgError. The real path is
+    a symlinked file's target.
     """
     real = os.path.realpath(org.file)
     try:
@@ -420,7 +437,7 @@ def _edit_repos(org, edit, expected):
     if written != dataclasses.replace(org, repos=expected):
         raise OrgError("%s: could not edit repos safely; edit the file by hand"
                        % org.file)
-    _replace(real, text)
+    return real, text
 
 
 def _replace(file, text):
