@@ -24,6 +24,7 @@ from .model import (
     TMUX_MOUNT,
     USER,
     WORKSPACE,
+    is_launcher_env_name,
     workspace_key,
 )
 from .secrets import SECRET_FIFO_DIR, SECRET_INJECT_SHELL, partition_secret_env
@@ -471,12 +472,15 @@ def tmux_secret_env_error(defn):
 
     The launcher sets `TMUX_LAUNCHER_ENV` on a `tmux-socket` tong, but the FIFO
     wrapper exports secrets after docker's `-e` values, so a secret reference would
-    override the launcher's value.
+    override the launcher's value. Names `is_launcher_env_name` covers are left to
+    validation, which refuses them on every tong.
     """
     env = defn.get("env")
     if not mounts_word(defn, TMUX_MOUNT) or not isinstance(env, dict):
         return None
-    owned = [name for name in TMUX_LAUNCHER_ENV if name in partition_secret_env(env)[1]]
+    secret = partition_secret_env(env)[1]
+    owned = [name for name in TMUX_LAUNCHER_ENV
+             if name in secret and not is_launcher_env_name(name)]
     if not owned:
         return None
     return ("env %s: the launcher sets %s on a tong that mounts '%s', so the "
