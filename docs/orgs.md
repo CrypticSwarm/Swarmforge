@@ -77,7 +77,8 @@ swarmforge org repo add acme ~/code/acme/api/main  # prints: api: /home/me/code/
 swarmforge org repo remove acme api                # the checkout is left alone
 ```
 
-`add` takes any directory in the repository and lists its root, named for its directory unless `--name` picks another; a root any org already lists is refused.
+`add` takes any directory in the repository and lists its root, named for its directory unless `--name` picks another; a repo whose checkouts overlap one any org already lists is refused.
+`swarmforge clone --org acme URL [PATH]` clones and lists the new layout root in one step, named for `PATH`; to pick another name, pick another `PATH`.
 
 ## Which org applies
 
