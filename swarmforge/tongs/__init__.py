@@ -71,6 +71,7 @@ from .discovery import (
     load_tong_file,
     load_yaml,
     merge_tongs,
+    split_run_tongs,
 )
 from .mcp import (
     MCP_DEFAULT_PATH,
@@ -204,6 +205,7 @@ __all__ = [
     "load_tong_file",
     "load_yaml",
     "merge_tongs",
+    "split_run_tongs",
     "MCP_DEFAULT_PATH",
     "alias_collisions",
     "anvil_env",

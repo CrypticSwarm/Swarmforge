@@ -147,6 +147,14 @@ class DiscoveryTests(unittest.TestCase):
 
 
 class MergeTests(unittest.TestCase):
+    def test_run_tongs_split_from_the_started_ones(self):
+        merged = tongs.merge_tongs([(tongs.REPO, {
+            "db": {"lifecycle": "shared"}, "pulumi": {"lifecycle": "run"},
+            "odd": ["not", "a", "mapping"]})])
+        started, runnable = tongs.split_run_tongs(merged)
+        self.assertEqual(sorted(started), ["db", "odd"])
+        self.assertEqual(runnable, {"pulumi": merged["pulumi"]})
+
     def test_empty_discovery_is_inert(self):
         # Where the passthrough invariant starts: nothing discovered, nothing merged.
         self.assertEqual(tongs.merge_tongs([]), {})

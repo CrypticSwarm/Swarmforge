@@ -11,7 +11,7 @@ import os
 
 from swarmforge.yamlite import definition_files, parse_document
 
-from .model import TRUSTED_LAYERS, WORKSPACE, warn
+from .model import TRUSTED_LAYERS, WORKSPACE, is_run_tong, warn
 
 
 def load_yaml(text):
@@ -99,3 +99,15 @@ def merge_tongs(layers):
 
             merged[name] = {"source": layer, "definition": defn}
     return merged
+
+
+def split_run_tongs(merged):
+    """`(started, runnable)`: a merged set split by `is_run_tong`.
+
+    `started` holds the tongs an anvil launch starts, `runnable` the `run`
+    tongs, which only `swarmforge run` starts.
+    """
+    started, runnable = {}, {}
+    for name, entry in merged.items():
+        (runnable if is_run_tong(entry["definition"]) else started)[name] = entry
+    return started, runnable

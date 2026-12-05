@@ -162,9 +162,8 @@ def discover_tongs(layer_dirs):
     `run` tongs are dropped here, before the approval gate and validation, since
     a launch never starts one: a broken or unapproved one cannot stop it either.
     """
-    merged = tongs.merge_tongs(tongs.discover(layer_dirs))
-    return {name: entry for name, entry in merged.items()
-            if not tongs.is_run_tong(entry["definition"])}
+    started, _ = tongs.split_run_tongs(tongs.merge_tongs(tongs.discover(layer_dirs)))
+    return started
 
 
 _TERMINATION_SIGNALS = (signal.SIGHUP, signal.SIGTERM)
