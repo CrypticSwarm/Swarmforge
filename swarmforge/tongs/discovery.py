@@ -9,16 +9,14 @@ is what keeps a checkout with no tong definitions inert.
 
 import os
 
-from swarmforge.yamlite import parse_map
+from swarmforge.yamlite import definition_files, parse_document
 
 from .model import TRUSTED_LAYERS, WORKSPACE, warn
 
 
 def load_yaml(text):
     """Parse a plain-YAML tong document into a dict (empty dict if blank)."""
-    lines = text.split("\n")
-    data, _ = parse_map(lines, 0, 0)
-    return data
+    return parse_document(text)
 
 
 def load_tong_file(path):
@@ -38,13 +36,7 @@ def load_tong_dir(path):
     out = {}
     if not path or not os.path.isdir(path):
         return out
-    for filename in sorted(os.listdir(path)):
-        if not (filename.endswith(".yaml") or filename.endswith(".yml")):
-            continue
-        full = os.path.join(path, filename)
-        if not os.path.isfile(full):
-            continue
-        name = filename.rsplit(".", 1)[0]
+    for name, full in definition_files(path):
         try:
             out[name] = load_tong_file(full)
         except (ValueError, OSError) as exc:
