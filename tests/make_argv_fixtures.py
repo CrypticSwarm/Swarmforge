@@ -18,9 +18,13 @@ A mismatch means the make interface changed. Fix the recipe, or -- for
 a deliberate change -- update the recording in the same diff: print the
 normalized argv from the failing test and paste it here. Nothing
 rewrites this file automatically.
+
+`make_assignments` reads a makefile's assignments, for tests that hold
+its defaults to the Python stating the same values.
 """
 
 import os
+import re
 import sys
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -32,6 +36,28 @@ if REPO_ROOT not in sys.path:
 from swarmforge import names  # noqa: E402  (needs the path above)
 
 PROJECT_SUBDIR = "proj"
+
+MAKEFILE = os.path.join(REPO_ROOT, "Makefile")
+
+MAKE_ASSIGNMENT = re.compile(
+    r"^([A-Za-z_][A-Za-z0-9_]*)[ \t]*(?:\?|\+|!|:{1,3})?=[ \t]*(.*?)[ \t]*$",
+    re.MULTILINE)
+
+# Make reads a backslash-newline and the next line's indent as one space.
+CONTINUATION = re.compile(r"[ \t]*\\\n[ \t]*")
+
+
+def make_assignments(path):
+    """Every value the makefile at `path` assigns each variable, in file order.
+
+    Only top-level lines count: a recipe line starts with a tab.
+    """
+    with open(path, encoding="utf-8") as handle:
+        text = CONTINUATION.sub(" ", handle.read())
+    found = {}
+    for variable, value in MAKE_ASSIGNMENT.findall(text):
+        found.setdefault(variable, []).append(value)
+    return found
 
 
 def normalize(argv, tmp):

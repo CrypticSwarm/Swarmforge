@@ -82,11 +82,10 @@ def writable_directory(path):
 def tong_checks(report, settings, workspace):
     """Check effective definitions and provider executables without fetching secrets."""
     layers = [
-        ("user", str(Path(settings["user_assets"]) / "tongs")),
-        ("org", str(Path(settings["org_assets"]) / "tongs")
-         if settings["org_assets"] else ""),
+        ("user", orgs.tongs_dir(settings["user_assets"])),
+        ("org", orgs.tongs_dir(settings["org_assets"])),
         ("repo", settings["repo_tongs"]),
-        ("workspace", str(Path(workspace) / ".swarmforge/tongs")),
+        ("workspace", orgs.tongs_dir(orgs.assets_dir(workspace))),
     ]
     diagnostics = io.StringIO()
     try:

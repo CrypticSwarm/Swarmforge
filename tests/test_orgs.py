@@ -5,10 +5,11 @@ import os
 import unittest
 from unittest import mock
 
-from git_fixtures import git, quiet
+from git_fixtures import LayoutCase, git, quiet
+from make_argv_fixtures import MAKEFILE, make_assignments
 from org_fixtures import OrgCase
 
-from swarmforge import orgs, worktrees
+from swarmforge import orgs, tongs, worktrees
 
 
 class LoadTests(OrgCase):
@@ -229,6 +230,135 @@ class ResolveTests(OrgCase):
         self.assertIsNone(orgs.resolve(self.main, env))
         with self.assertRaisesRegex(orgs.OrgError, r"known: none"):
             orgs.resolve(self.main, env, "acme")
+
+
+class LayerDirTests(unittest.TestCase):
+    def test_the_defaults_hang_off_their_roots(self):
+        self.assertEqual(orgs.org_assets_dir("/org", {}), "/org/.swarmforge")
+        self.assertEqual(orgs.repo_tongs_dir("/sf", {}), "/sf/tongs")
+        with mock.patch.dict(os.environ, HOME="/home/me"):
+            self.assertEqual(orgs.user_assets_dir({}), "/home/me/.swarmforge")
+
+    def test_no_org_root_is_no_org_assets_dir(self):
+        self.assertEqual(orgs.org_assets_dir(None, {}), "")
+
+    def test_the_environment_wins(self):
+        env = {orgs.ORG_ASSETS_ENV: "/elsewhere", orgs.REPO_TONGS_ENV: "/elsewhere"}
+        self.assertEqual(orgs.org_assets_dir("/org", env), "/elsewhere")
+        self.assertEqual(orgs.org_assets_dir(None, env), "/elsewhere")
+        self.assertEqual(orgs.repo_tongs_dir("/sf", env), "/elsewhere")
+
+    def test_an_empty_environment_value_is_unset(self):
+        env = {orgs.ORG_ASSETS_ENV: "", orgs.REPO_TONGS_ENV: ""}
+        self.assertEqual(orgs.org_assets_dir("/org", env), "/org/.swarmforge")
+        self.assertEqual(orgs.org_assets_dir(None, env), "")
+        self.assertEqual(orgs.repo_tongs_dir("/sf", env), "/sf/tongs")
+
+    def test_the_os_environment_is_read_when_none_is_given(self):
+        with mock.patch.dict(os.environ, {orgs.REPO_TONGS_ENV: "/env"}):
+            self.assertEqual(orgs.repo_tongs_dir("/sf"), "/env")
+
+
+class TongLayerDirTests(LayoutCase):
+    def setUp(self):
+        super().setUp()
+        home = mock.patch.dict(os.environ, HOME=self.path("home"))
+        home.start()
+        self.addCleanup(home.stop)
+        self.workspace_tongs = self.path("ws", ".swarmforge", "tongs")
+
+    def make(self, *parts):
+        os.makedirs(self.path(*parts))
+        return self.path(*parts)
+
+    def test_every_present_layer_in_the_order_tongs_merges_them(self):
+        user = self.make("home", ".swarmforge", "tongs")
+        org = self.make("org", ".swarmforge", "tongs")
+        repo = self.make("sf", "tongs")
+        found = orgs.tong_layer_dirs(
+            {}, self.path("org"), self.path("sf"), self.path("ws"))
+        self.assertEqual(found, [
+            ("user", user), ("org", org), ("repo", repo),
+            ("workspace", self.workspace_tongs)])
+        self.assertEqual(tuple(layer for layer, _ in found), tongs.LAYERS)
+
+    def test_missing_directories_leave_only_the_workspace(self):
+        self.make("org", ".swarmforge")
+        found = orgs.tong_layer_dirs(
+            {}, self.path("org"), self.path("sf"), self.path("ws"))
+        self.assertEqual(found, [("workspace", self.workspace_tongs)])
+
+    def test_no_org_root_drops_the_org_layer(self):
+        self.make("home", ".swarmforge", "tongs")
+        found = orgs.tong_layer_dirs({}, None, self.path("sf"), self.path("ws"))
+        self.assertEqual([layer for layer, _ in found], ["user", "workspace"])
+
+    def test_the_environment_moves_each_trusted_layer(self):
+        user = self.make("u", "tongs")
+        org = self.make("o", "tongs")
+        repo = self.make("r")
+        self.make("home", ".swarmforge", "tongs")
+        env = {orgs.USER_ASSETS_ENV: self.path("u"),
+               orgs.ORG_ASSETS_ENV: self.path("o"),
+               orgs.REPO_TONGS_ENV: repo}
+        found = orgs.tong_layer_dirs(env, None, self.path("sf"), self.path("ws"))
+        self.assertEqual(found, [
+            ("user", user), ("org", org), ("repo", repo),
+            ("workspace", self.workspace_tongs)])
+
+    def test_an_empty_environment_value_keeps_the_default(self):
+        user = self.make("home", ".swarmforge", "tongs")
+        org = self.make("org", ".swarmforge", "tongs")
+        repo = self.make("sf", "tongs")
+        env = dict.fromkeys(
+            (orgs.USER_ASSETS_ENV, orgs.ORG_ASSETS_ENV, orgs.REPO_TONGS_ENV), "")
+        found = orgs.tong_layer_dirs(
+            env, self.path("org"), self.path("sf"), self.path("ws"))
+        self.assertEqual(found, [
+            ("user", user), ("org", org), ("repo", repo),
+            ("workspace", self.workspace_tongs)])
+
+
+class MakefileLayerDefaults(unittest.TestCase):
+    """The Makefile's `?=` defaults and layer args spell the Python values.
+
+    A direct `make run_*` launch reads the Makefile's; anything launched from
+    Python reads these, and with the defaults both find the same tongs (make
+    keeps an empty environment value that Python treats as unset).
+    """
+
+    def setUp(self):
+        self.assigned = make_assignments(MAKEFILE)
+
+    def test_each_root_defaults_as_the_python_does(self):
+        org_root = "$(SWARMFORGE_ORG_CONFIG_ROOT)"
+        self.assertEqual(self.assigned[orgs.USER_ASSETS_ENV],
+                         [orgs.assets_dir("$(HOME)")])
+        self.assertEqual(
+            self.assigned[orgs.ORG_ASSETS_ENV],
+            ["$(if $(strip %s),%s,)" % (org_root, orgs.assets_dir(org_root))])
+        self.assertEqual(self.assigned[orgs.REPO_TONGS_ENV],
+                         [orgs.tongs_dir("$(SWARMFORGE_DIR)")])
+
+    def test_each_trusted_layer_is_filtered_and_passed_as_the_python_does(self):
+        args = self.assigned["TONGS_LAYER_ARGS"][0]
+        for flag, variable, directory in (
+                ("--user-tongs", orgs.USER_ASSETS_ENV,
+                 orgs.tongs_dir("$(%s)" % orgs.USER_ASSETS_ENV)),
+                ("--org-tongs", orgs.ORG_ASSETS_ENV,
+                 orgs.tongs_dir("$(%s)" % orgs.ORG_ASSETS_ENV)),
+                ("--repo-tongs", orgs.REPO_TONGS_ENV,
+                 "$(%s)" % orgs.REPO_TONGS_ENV)):
+            with self.subTest(flag=flag):
+                self.assertIn(
+                    '$(if $(and $(strip $(%s)),$(wildcard %s)),%s "%s",)'
+                    % (variable, directory, flag, directory), args)
+
+    def test_the_workspace_layer_is_passed_the_python_tongs_dir(self):
+        with open(MAKEFILE, encoding="utf-8") as handle:
+            self.assertIn('--workspace-tongs "%s"'
+                          % orgs.tongs_dir(orgs.assets_dir("$$workspace_dir")),
+                          handle.read())
 
 
 class EditCase(OrgCase):
