@@ -2,11 +2,17 @@
 
 The subset is nested maps of scalars plus flat lists -- enough for agent
 frontmatter and for tong definitions, and small enough that both the host
-launcher and the harness image can read it without a third-party package.
+launcher and the harness image can read it without a third-party package. It
+also lists the definition files in a directory, one entry per file.
 
 This is a leaf module: it imports nothing else from the package, so either side
 of the container boundary can depend on it without dragging the rest along.
 """
+
+import os
+
+# A definition file is named for what it defines, with one of these suffixes.
+DEFINITION_SUFFIXES = (".yaml", ".yml")
 
 
 def parse_scalar(text):
@@ -77,7 +83,12 @@ def is_comment_or_blank(line):
     return not stripped or stripped.startswith("#")
 
 
-def parse_map(lines, index, indent):
+def parse_map(lines, index, indent, unique=False):
+    """Parse the map at `indent` from `lines[index]`, returning it and the next index.
+
+    A repeated key overwrites the earlier one, unless `unique` is set: then it
+    raises ValueError, at any depth.
+    """
     out = {}
     while index < len(lines):
         line = lines[index]
@@ -94,6 +105,8 @@ def parse_map(lines, index, indent):
         if not sep:
             raise ValueError("expected 'key: value' at line: %r" % line)
         key = key.strip()
+        if unique and key in out:
+            raise ValueError("duplicate key %r at line: %r" % (key, line))
         rest = strip_inline_comment(rest).strip()
         index += 1
         if rest:
@@ -109,7 +122,8 @@ def parse_map(lines, index, indent):
                 if lines[peek].strip().startswith("- "):
                     out[key], index = parse_list(lines, peek, next_indent)
                 else:
-                    out[key], index = parse_map(lines, peek, next_indent)
+                    out[key], index = parse_map(lines, peek, next_indent,
+                                                unique)
                 continue
         out[key] = None
     return out, index
@@ -129,3 +143,23 @@ def parse_list(lines, index, indent):
         out.append(parse_scalar(strip_inline_comment(line.strip()[2:])))
         index += 1
     return out, index
+
+
+def parse_document(text, unique=False):
+    """Parse a whole document as a top-level map ({} when blank); see parse_map."""
+    return parse_map(text.split("\n"), 0, 0, unique)[0]
+
+
+def definition_files(directory):
+    """(stem, path) for each definition file directly in `directory`, sorted.
+
+    Only regular files with a `DEFINITION_SUFFIXES` suffix count; listing
+    errors propagate.
+    """
+    found = []
+    for filename in sorted(os.listdir(directory)):
+        path = os.path.join(directory, filename)
+        for suffix in DEFINITION_SUFFIXES:
+            if filename.endswith(suffix) and os.path.isfile(path):
+                found.append((filename[: -len(suffix)], path))
+    return found
