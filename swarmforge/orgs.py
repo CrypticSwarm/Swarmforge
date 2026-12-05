@@ -20,8 +20,9 @@ exist. Every other harness setting is a string, passed verbatim.
 Only the user layer and the listed repos are read, never the workspace: a
 repository that could name its org would be handed that org's trusted tongs.
 
-`add_repo` and `remove_repo` change one `repos` entry and keep every other
-line of the file as written, since these files are edited by hand.
+`create` writes a new file and never overwrites one. `add_repo` and
+`remove_repo` change one `repos` entry and keep every other line of the file
+as written, since these files are edited by hand.
 """
 
 import collections
@@ -94,6 +95,23 @@ def _path(file, key, value):
         raise OrgError("%s: %s must be absolute or start with ~, not %r"
                        % (file, key, value))
     return os.path.normpath(expanded)
+
+
+def shared_data_dir(home, harness_name):
+    """The data dir a harness uses for every org without its own, under `home`.
+
+    Each harness.mk defaults its `data_dir` variable to this with `$(HOME)`.
+    """
+    return "%s/.local/share/%s" % (home, harness_name)
+
+
+def org_data_dir(harness_name, org_name):
+    """The conventional data dir of `harness_name` for org `org_name`.
+
+    It is the shared one with `-<org>` appended, so per-org dirs already in
+    that layout are picked up as they are.
+    """
+    return os.path.expanduser(shared_data_dir("~", harness_name)) + "-" + org_name
 
 
 def _map(file, key, value):
@@ -290,27 +308,35 @@ def resolve(cwd, env, name=None):
 def check_new_repo(env, org_name, name, root, hint=""):
     """The org `org_name`, after checking it may list `root` as repo `name`.
 
-    The org must exist, `name` must be valid and free in it, and no listed
-    repo's checkouts may overlap `root`'s, as `resolve` reads them. A `root`
+    The org must exist and `_check_repo` allow it beside every org.
+    """
+    known = load_all(orgs_dir(env))
+    org = _require_org(env, known, org_name)
+    _check_repo(org, known.values(), name, root, hint)
+    return org
+
+
+def _check_repo(org, listing, name, root, hint):
+    """Refuse listing `root` as repo `name` in `org`, beside the orgs `listing`.
+
+    `name` must be valid and free in `org`, and no repo listed in `listing`
+    may have checkouts overlapping `root`'s, as `resolve` reads them. A `root`
     that does not exist yet also refuses any listed path at or under it,
     since that path's checkouts can only appear once `root` does.
     `hint` is appended to an invalid name's error. OrgError otherwise.
     """
-    known = load_all(orgs_dir(env))
-    org = _require_org(env, known, org_name)
     _require_name(org.file, "repo name", name, hint)
     if name in org.repos:
         raise OrgError("%s: repos.%s is already %s"
                        % (org.file, name, org.repos[name]))
     checkouts = _checkouts(root)
     unborn = os.path.realpath(root) if not os.path.lexists(root) else None
-    for other in known.values():
+    for other in listing:
         for repo, path in other.repos.items():
             if checkouts & _checkouts(path) or (
                     unborn and _within(os.path.realpath(path), unborn)):
                 raise OrgError("%s: repos.%s already lists a checkout of %s"
                                % (other.file, repo, root))
-    return org
 
 
 def add_repo(env, org_name, path, name=None):
@@ -319,16 +345,25 @@ def add_repo(env, org_name, path, name=None):
     The root `worktrees.find_repository` gives is stored, under `name` or else
     the root's basename, once `check_add_repo` allows it; see `_edited`.
     """
-    path = os.path.abspath(os.path.expanduser(path))
+    name, root, hint = _repository(path, name, "--name")
+    _replace(*check_add_repo(env, org_name, name, root, hint))
+    return name, root
+
+
+def _repository(path, name, naming):
+    """(name, root, hint) for listing the repository holding `path`.
+
+    `root` is `worktrees.find_repository`'s. `name` defaults to its basename,
+    with a `hint` to pick another with `naming` should that be invalid.
+    """
+    path = _absolute(path)
     try:
         root = worktrees.find_repository(path).root
     except (worktrees.GitError, worktrees.LayoutError):
         raise OrgError("%s is not inside a git repository" % path) from None
-    hint = ""
-    if name is None:
-        name, hint = os.path.basename(root), "; choose one with --name"
-    _replace(*check_add_repo(env, org_name, name, root, hint))
-    return name, root
+    if name is not None:
+        return name, root, ""
+    return os.path.basename(root), root, "; choose one with " + naming
 
 
 def check_add_repo(env, org_name, name, root, hint=""):
@@ -354,6 +389,80 @@ def remove_repo(env, org_name, repo_name):
     _replace(*_edited(
         org, lambda lines, block: _remove_line(lines, block, repo_name),
         expected))
+
+
+def create(env, name, root=None, data_dirs=(), repos=()):
+    """Write org `name` as a new file and return its path.
+
+    `root`, when given, must be an existing directory. Each (harness, dir) in
+    `data_dirs` sets that harness's `data_dir`, `org_data_dir`'s when dir is
+    None, once per harness. Each (name, path) in `repos` lists the repository
+    holding path as `add_repo` would, the name defaulting to its root's
+    basename, beside every org and the repos before it. Paths are stored
+    absolute with `~` expanded. Only once all of that passes are missing data
+    dirs made and the file written; an existing `.yaml` or `.yml` is refused.
+    """
+    directory = orgs_dir(env)
+    file = os.path.join(directory, name + ".yaml")
+    _require_name(file, "org name", name)
+    for suffix in yamlite.DEFINITION_SUFFIXES:
+        existing = os.path.join(directory, name + suffix)
+        if os.path.lexists(existing):
+            raise OrgError("%s: org %s already exists" % (existing, name))
+    org = Org(name, file, root=root and _existing_directory(root))
+    for harness_name, data_dir in data_dirs:
+        if harness_name in org.harnesses:
+            raise OrgError("%s: harnesses.%s.data_dir is given twice"
+                           % (file, harness_name))
+        data_dir = _absolute(data_dir or org_data_dir(harness_name, name))
+        if os.path.lexists(data_dir) and not os.path.isdir(data_dir):
+            raise OrgError("%s is not a directory" % data_dir)
+        org.harnesses[harness_name] = _harness_settings(
+            file, harness_name, {"data_dir": data_dir})
+    listing = list(load_all(directory).values()) + [org]
+    for repo_name, path in repos:
+        repo_name, repo_root, hint = _repository(path, repo_name, "--repo NAME=PATH")
+        _check_repo(org, listing, repo_name, repo_root, hint)
+        org.repos[repo_name] = os.path.normpath(repo_root)
+    text = _text(org)
+    if not _loads_as(org, text):
+        raise OrgError("%s: could not write the org safely" % file)
+    try:
+        for settings in org.harnesses.values():
+            os.makedirs(settings["data_dir"], exist_ok=True)
+        os.makedirs(directory, exist_ok=True)
+        with open(file, "x", encoding="utf-8") as handle:
+            handle.write(text)
+    except OSError as exc:
+        raise OrgError("%s: %s" % (file, exc))
+    return file
+
+
+def _absolute(path):
+    return os.path.abspath(os.path.expanduser(path))
+
+
+def _existing_directory(path):
+    path = _absolute(path)
+    if not os.path.isdir(path):
+        raise OrgError("%s is not a directory" % path)
+    return path
+
+
+def _text(org):
+    """`org` as file text, every value quoted; only the keys `create` sets."""
+    lines = ["root: " + _quote(org.root)] if org.root else []
+    if org.harnesses:
+        lines.append("harnesses:")
+        for harness_name, settings in org.harnesses.items():
+            lines.append("  %s:" % harness_name)
+            lines += ["    %s: %s" % (key, _quote(value))
+                      for key, value in settings.items()]
+    if org.repos:
+        lines.append("repos:")
+        lines += ["  %s: %s" % (repo, _quote(path))
+                  for repo, path in org.repos.items()]
+    return "".join(line + "\n" for line in lines)
 
 
 def _quote(path):
@@ -430,14 +539,18 @@ def _edited(org, edit, expected):
         raise OrgError("%s: %s" % (org.file, exc))
     edit(lines, _repos_block(org.file, lines))
     text = "\n".join(lines)
-    try:
-        written = _parse(org.name, org.file, text)
-    except OrgError:
-        written = None
-    if written != dataclasses.replace(org, repos=expected):
+    if not _loads_as(dataclasses.replace(org, repos=expected), text):
         raise OrgError("%s: could not edit repos safely; edit the file by hand"
                        % org.file)
     return real, text
+
+
+def _loads_as(org, text):
+    """Whether `text` loads as exactly `org`, checked before any write."""
+    try:
+        return _parse(org.name, org.file, text) == org
+    except OrgError:
+        return False
 
 
 def _replace(file, text):

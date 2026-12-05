@@ -45,7 +45,7 @@ if REPO_ROOT not in sys.path:
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
-from swarmforge import harness
+from swarmforge import harness, orgs
 from swarmforge.harness import execute, init
 from swarmforge.harness.spec import (
     HarnessSpec,
@@ -944,7 +944,7 @@ class OrgSettingsMakeInterface(unittest.TestCase):
                 variable = spec.org_settings["data_dir"]
                 self.assertEqual(
                     harness_mk_assignments(name).get(variable),
-                    ["$(HOME)/.local/share/%s" % name])
+                    [orgs.shared_data_dir("$(HOME)", name)])
 
     def test_the_args_default_to_empty(self):
         """An org's args are the harness's only extra flags, so a launch
