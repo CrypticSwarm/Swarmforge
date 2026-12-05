@@ -27,7 +27,7 @@ repos:                                 # name: repository root
 Every key is optional.
 Paths may start with `~` and need not exist; `$HOME` is not expanded, so a path starting with it is refused as relative.
 Org and repo names are letters, digits, and `-`, starting with a letter or digit.
-Every org file is loaded on each launch, and one invalid file fails every launch until it is fixed.
+Every org file is loaded on each launch and `tmux open`, and one invalid file fails both until it is fixed.
 A file is refused for:
 
 - a key other than the four above, or a key repeated within one mapping;
@@ -69,6 +69,8 @@ The file always holds the full path.
 List the repository root: for an ordinary clone its checkout, and for a [`swarmforge clone`](cli.md) layout the layout root.
 Every worktree git lists for that repository then belongs to the org too, including ones added outside the root.
 Listing a worktree instead, such as `~/code/acme/api/main`, covers only that worktree.
+
+[`swarmforge tmux open`](cli.md#opening-a-repo-in-tmux) names a listed repo's session `<org>-<repo>`, such as `acme-api`, and `swarmforge tmux open --org acme` opens a session for each repo the org lists.
 
 ## Which org applies
 
