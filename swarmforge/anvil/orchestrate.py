@@ -11,12 +11,14 @@ config hash still matches; a `session` tong lives and dies with the anvil, on a
 per-session network torn down with it. Reachability is spliced into the anvil
 argv before it runs: `port` env vars, and for `mcp` tongs the generated
 per-harness config. `exec_anvil` is the degenerate case -- no tongs, so the anvil
-argv is exec'd verbatim.
+argv is exec'd verbatim. `run_tong` runs a `run` tong instead of an anvil:
+one container in the foreground, removed when it exits.
 """
 
 import contextlib
 import json
 import os
+import posixpath
 import shutil
 import stat
 import tempfile
@@ -29,7 +31,7 @@ from swarmforge.harness.spec import provided
 
 from .errors import OrchestrationError
 from .readiness import explain_unready, wait_ready
-from .secretchan import SecretChannel, make_secret_resolver
+from .secretchan import DELIVERY_TIMEOUT_S, SecretChannel, make_secret_resolver
 
 
 def _workspace_git_dir_specs(defn, workspace, warn=None):
@@ -558,6 +560,109 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
                 docker.network_rm(network)
             if mcp_dir:
                 shutil.rmtree(mcp_dir, ignore_errors=True)
+
+
+def _workspace_workdir(defn, workspace, cwd):
+    """`cwd`'s place under the tong's first `workspace` mount, or None.
+
+    `<workspace>/infra` maps to `<destination>/infra`, symlinks resolved on
+    both sides. None when the tong mounts no workspace or `cwd` lies outside
+    it, so the image's own working directory applies.
+    """
+    if not workspace or not cwd:
+        return None
+    placements = tongs.workspace_mount_placements(defn)
+    if not placements:
+        return None
+    root = os.path.realpath(workspace)
+    here = os.path.realpath(cwd)
+    if here != root and not gitguard.is_inside(here, root):
+        return None
+    destination = placements[0][0]
+    relative = os.path.relpath(here, root)
+    return destination if relative == os.curdir else posixpath.join(destination, relative)
+
+
+def _await_running(docker, container, client_running, poll=0.05):
+    """Wait while `container` is still `created` and its attached client is up.
+
+    Bounded by the secret delivery timeout. Raises `OrchestrationError`
+    unless the container ends up running.
+    """
+    deadline = time.monotonic() + DELIVERY_TIMEOUT_S
+    status = docker.container_status(container)
+    while status == "created" and client_running() and time.monotonic() < deadline:
+        time.sleep(poll)
+        status = docker.container_status(container)
+    if status != "running":
+        raise OrchestrationError(
+            "tong container did not start (status: %s), so its secrets were not "
+            "delivered" % (status or "gone"))
+
+
+def run_tong(name, defn, args, *, docker, resolver, workspace, cwd, volume_scope,
+             stdin_isatty, launch_id, make_channel=SecretChannel,
+             teardown_guard=contextlib.nullcontext):
+    """Run one validated `run` tong attached to this terminal; return its exit code.
+
+    Non-empty `args` replace the tong's `command:` (the image CMD) and keep its
+    entrypoint, as `docker run IMAGE ARGS` does; with secrets they are what the
+    FIFO wrapper execs after the entrypoint. The container is created with `-i`
+    (plus `-t` when `stdin_isatty`), labelled with `launch_id` (required, so
+    the name is never shared), named uniquely for it, and given no network
+    alias: it joins the first of `networks:` at creation and the rest before
+    it starts, or docker's default bridge without any. A tong mounting
+    `workspace` starts in `cwd`'s place under that mount (see
+    `_workspace_workdir`).
+
+    The client is started with `docker start --attach --interactive`; any
+    secret env is delivered through `make_channel` once the container is
+    running, while the wrapper blocks on its FIFO, so no output is lost; a
+    failed delivery removes the container first, so the client sees its
+    stream end and restores the terminal. Signals are handled as in
+    `DockerCLI._wait_foreground`. The container is removed on every way out,
+    under `teardown_guard()`. Raises `OrchestrationError`,
+    `DockerError` or `SecretResolutionError` like `run_with_tongs`.
+    """
+    if not launch_id:
+        raise ValueError("run_tong needs a non-empty launch_id")
+    if args:
+        defn = dict(defn, command=list(args))
+    plan = tongs.plan_tong_secrets(defn.get("env"), resolver)
+    secrets = plan["secrets"]
+    git_dir_specs = _tong_git_dir_specs(name, defn, workspace)
+    # The line above has already refused a malformed `mounts:` entry.
+    workdir = _workspace_workdir(defn, workspace, cwd)
+    secret_wiring, payload = (
+        _secret_wrapper(docker, defn, secrets) if secrets else ({}, None))
+    networks = list(defn.get("networks") or [])
+    container = tongs.run_container_name(name, launch_id)
+    argv = _tong_argv(
+        name, defn,
+        container_name=container, network=networks[0] if networks else None,
+        alias=None, env=plan["env"], workspace=workspace,
+        extra_mount_specs=git_dir_specs, volume_scope=volume_scope,
+        attach="it" if stdin_isatty else "i", launch_id=launch_id, workdir=workdir,
+        **secret_wiring,
+    )
+
+    def deliver(client_running):
+        try:
+            _await_running(docker, container, client_running)
+            make_channel(docker, container).deliver(payload)
+        except BaseException:
+            with teardown_guard():
+                docker.rm_force(container)
+            raise
+
+    try:
+        docker.create(argv)
+        for network in networks[1:]:
+            docker.network_connect(network, container)
+        return docker.start_attached(container, on_start=deliver if secrets else None)
+    finally:
+        with teardown_guard():
+            docker.rm_force(container)
 
 
 def exec_anvil(anvil_cmd):

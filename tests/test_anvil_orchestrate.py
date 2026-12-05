@@ -145,6 +145,8 @@ class FakeDocker:
         self.inspected_images = []
         self.anvil_argv = None
         self.anvil_extra_networks = None
+        self.wait_error = None
+        self.statuses = {}
 
     def rm_force(self, container):
         self.calls.append(("rm_force", container))
@@ -153,6 +155,29 @@ class FakeDocker:
         self.run_argvs.append(argv)
         container = argv[argv.index("--name") + 1] if "--name" in argv else None
         self.calls.append(("run_detached", container))
+
+    def create(self, argv):
+        self.run_argvs.append(argv)
+        self.calls.append(("create", argv[argv.index("--name") + 1]))
+
+    def start_attached(self, container, on_start=None):
+        self.calls.append(("start_attached", container))
+        if on_start is not None:
+            on_start(lambda: True)
+        self.calls.append(("wait", container))
+        if self.wait_error is not None:
+            raise self.wait_error
+        return self._anvil_rc
+
+    def exec_stdin(self, container, command, payload, timeout=None):
+        self.calls.append(("exec_stdin", container))
+        return 0, ""
+
+    def container_status(self, container):
+        """The next of `statuses[container]`, the last one repeating; `running` by default."""
+        statuses = self.statuses.get(container, ["running"])
+        self.calls.append(("container_status", container))
+        return statuses.pop(0) if len(statuses) > 1 else statuses[0]
 
     def image_exec_config(self, image):
         self.inspected_images.append(image)
@@ -1427,6 +1452,202 @@ class WorktreeTongMountTests(unittest.TestCase):
         mounted = self._mounted(["workspace:ro"])
         self.assertIn("%s:/workspace:ro" % self.worktree, mounted)
         self.assertIn("%s:%s:ro" % (self.common, self.common), mounted)
+
+
+RUN_TOOL = {"lifecycle": "run", "image": "tool", "entrypoint": ["/bin/tool"],
+            "command": ["--help"]}
+
+
+class RunTongTests(unittest.TestCase):
+    """run_tong: one `run` tong in the foreground, removed on every way out."""
+
+    def _run(self, docker, defn=RUN_TOOL, args=(), workspace=None, cwd=None,
+             stdin_isatty=False, deliver_error=None, make_channel=None, launch_id="ab12"):
+        @contextlib.contextmanager
+        def guard():
+            docker.calls.append("guard-enter")
+            yield
+            docker.calls.append("guard-exit")
+
+        class Channel:
+            def __init__(self, _docker, container):
+                self.container = container
+
+            def deliver(self, payload):
+                docker.calls.append(("deliver", self.container, payload))
+                if deliver_error is not None:
+                    raise deliver_error
+
+        return launcher.run_tong(
+            "tool", defn, list(args), docker=docker,
+            resolver=launcher.make_secret_resolver(ECHO_PROVIDERS),
+            workspace=workspace, cwd=cwd, volume_scope=None,
+            stdin_isatty=stdin_isatty, launch_id=launch_id,
+            make_channel=make_channel or Channel, teardown_guard=guard,
+        )
+
+    CONTAINER = "swarmforge-run-tool-ab12"
+
+    def test_creates_attachable_starts_and_removes_passing_the_exit_code_through(self):
+        docker = FakeDocker(anvil_rc=3)
+        self.assertEqual(self._run(docker), 3)
+        c = self.CONTAINER
+        self.assertEqual(docker.calls, [("create", c), ("start_attached", c), ("wait", c),
+                                        "guard-enter", ("rm_force", c), "guard-exit"])
+        (argv,) = docker.run_argvs
+        self.assertEqual(argv[:5], ["docker", "create", "-i", "--name", c])
+        self.assertIn("%s=tool" % tongs.LABEL_TONG_NAME, argv)
+        self.assertIn("%s=ab12" % tongs.LABEL_RUN_LAUNCH, argv)
+        for absent in ("-t", "--network", "--network-alias", "-w"):
+            self.assertNotIn(absent, argv)
+        self.assertEqual(argv[-2:], ["tool", "--help"])
+
+    def test_a_terminal_gets_a_tty(self):
+        docker = FakeDocker()
+        self._run(docker, stdin_isatty=True)
+        self.assertEqual(docker.run_argvs[0][:3], ["docker", "create", "-it"])
+
+    def test_args_replace_the_command_and_keep_the_entrypoint(self):
+        docker = FakeDocker()
+        self._run(docker, args=["plan", "-x"])
+        argv = docker.run_argvs[0]
+        self.assertEqual(argv[argv.index("--entrypoint") + 1], "/bin/tool")
+        self.assertEqual(argv[-3:], ["tool", "plan", "-x"])
+
+    def test_secrets_are_delivered_after_the_start_and_args_reach_the_wrapper(self):
+        docker = FakeDocker(image_config=(["app"], ["serve"]))
+        defn = {"lifecycle": "run", "image": "tool", "env": {"TOKEN": "${secret:echo:s3cr3t}"}}
+        self._run(docker, defn=defn, args=["plan"])
+        c = self.CONTAINER
+        self.assertEqual([call[0] for call in docker.calls if isinstance(call, tuple)],
+                         ["create", "start_attached", "container_status", "deliver",
+                          "wait", "rm_force"])
+        self.assertIn("s3cr3t", docker.calls[3][2])
+        argv = docker.run_argvs[0]
+        self.assertNotIn("s3cr3t", " ".join(argv))
+        self.assertEqual(argv[argv.index("--entrypoint") + 1], "/bin/sh")
+        self.assertEqual(argv[-2:], ["app", "plan"])
+        self.assertIn(("rm_force", c), docker.calls)
+
+    def test_args_keep_the_image_entrypoint_when_none_is_declared(self):
+        docker = FakeDocker()
+        self._run(docker, defn={"lifecycle": "run", "image": "tool", "command": ["--help"]},
+                  args=["plan"])
+        argv = docker.run_argvs[0]
+        self.assertNotIn("--entrypoint", argv)
+        self.assertEqual(argv[-2:], ["tool", "plan"])
+
+    def _deliver_after(self, statuses):
+        c = self.CONTAINER
+        docker = FakeDocker()
+        docker.statuses[c] = list(statuses)
+        defn = dict(RUN_TOOL, env={"TOKEN": "${secret:echo:x}"})
+        self._run(docker, defn=defn, make_channel=launcher.SecretChannel)
+        return [call for call in docker.calls if call[0] in ("container_status", "exec_stdin")]
+
+    def test_delivery_waits_for_a_created_container_to_run(self):
+        c = self.CONTAINER
+        self.assertEqual(self._deliver_after(["created", "running"]),
+                         [("container_status", c), ("container_status", c), ("exec_stdin", c)])
+
+    def test_an_exited_container_fails_without_delivery(self):
+        with self.assertRaisesRegex(launcher.OrchestrationError, "status: exited"):
+            self._deliver_after(["exited"])
+
+    def test_secret_wrapper_keeps_the_command_without_args(self):
+        docker = FakeDocker(image_config=(["app"], ["serve"]))
+        defn = {"lifecycle": "run", "image": "tool", "env": {"TOKEN": "${secret:echo:x}"}}
+        self._run(docker, defn=defn)
+        self.assertEqual(docker.run_argvs[0][-2:], ["app", "serve"])
+
+    def test_failed_delivery_removes_the_container_and_reraises(self):
+        docker = FakeDocker()
+        defn = dict(RUN_TOOL, env={"TOKEN": "${secret:echo:x}"})
+        with self.assertRaises(launcher.OrchestrationError):
+            self._run(docker, defn=defn, deliver_error=launcher.OrchestrationError("no"))
+        self.assertNotIn(("wait", self.CONTAINER), docker.calls)
+        # Removed before re-raising, so the attached client sees its stream end.
+        self.assertEqual(docker.calls[4:7], ["guard-enter", ("rm_force", self.CONTAINER),
+                                             "guard-exit"])
+        self.assertEqual(docker.calls[-2:], [("rm_force", self.CONTAINER), "guard-exit"])
+
+    def test_failed_create_or_connect_still_removes_the_container(self):
+        def fail(*_args, **_kwargs):
+            raise launcher.DockerError("boom")
+
+        for step in ("create", "network_connect"):
+            docker = FakeDocker()
+            setattr(docker, step, fail)
+            with self.assertRaises(launcher.DockerError):
+                self._run(docker, defn=dict(RUN_TOOL, networks=["a", "b"]))
+            self.assertEqual(docker.calls[-3:], ["guard-enter", ("rm_force", self.CONTAINER),
+                                                 "guard-exit"])
+
+    def test_an_empty_launch_id_is_refused(self):
+        docker = FakeDocker()
+        with self.assertRaises(ValueError):
+            self._run(docker, launch_id="")
+        self.assertEqual(docker.calls, [])
+
+    def test_interrupts_remove_the_container(self):
+        for error in (KeyboardInterrupt(), launcher.TerminationSignal(signal.SIGTERM)):
+            docker = FakeDocker()
+            docker.wait_error = error
+            with self.assertRaises(type(error)):
+                self._run(docker)
+            self.assertEqual(docker.calls[-2:], [("rm_force", self.CONTAINER), "guard-exit"])
+
+    def test_first_network_at_create_and_the_rest_connected_before_start(self):
+        docker = FakeDocker()
+        self._run(docker, defn=dict(RUN_TOOL, networks=["a", "b"]))
+        argv = docker.run_argvs[0]
+        self.assertEqual(argv[argv.index("--network") + 1], "a")
+        self.assertEqual(docker.calls[1], ("network_connect", "b", self.CONTAINER, ()))
+
+    def test_refused_definition_creates_nothing(self):
+        docker = FakeDocker()
+        with self.assertRaises(launcher.OrchestrationError):
+            self._run(docker, defn=dict(RUN_TOOL, mounts=["tmux-socket"]))
+        self.assertEqual(docker.calls, [])
+
+    def _workdir(self, cwd_of, mounts=("workspace",)):
+        """The `-w` a workspace tong gets for the cwd `cwd_of(tmp, workspace)` picks."""
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        workspace = os.path.join(tmp, "ws")
+        os.makedirs(os.path.join(workspace, "infra", "net"))
+        os.makedirs(os.path.join(tmp, "ws-other"))
+        docker = FakeDocker()
+        with mock.patch.object(launcher.orchestrate.gitguard, "build_mounts",
+                               return_value=["/g/.git:/g/.git"]):
+            self._run(docker, defn=dict(RUN_TOOL, mounts=list(mounts)),
+                      workspace=workspace, cwd=cwd_of(tmp, workspace))
+        argv = docker.run_argvs[0]
+        self.assertTrue(any(spec.startswith("/g/.git:/g/.git") for spec in argv))
+        return argv[argv.index("-w") + 1] if "-w" in argv else None
+
+    def test_cwd_maps_under_the_workspace_mount(self):
+        self.assertEqual(self._workdir(lambda tmp, ws: ws), "/workspace")
+        self.assertEqual(self._workdir(lambda tmp, ws: os.path.join(ws, "infra", "net")),
+                         "/workspace/infra/net")
+        self.assertEqual(self._workdir(lambda tmp, ws: os.path.join(ws, "infra"),
+                                       mounts=("workspace:/src:ro",)), "/src/infra")
+
+    def test_cwd_outside_the_workspace_sets_no_workdir(self):
+        self.assertIsNone(self._workdir(lambda tmp, ws: os.path.join(tmp, "ws-other")))
+        self.assertIsNone(self._workdir(lambda tmp, ws: tmp))
+
+    def test_cwd_through_a_symlink_resolves_before_mapping(self):
+        def linked(tmp, ws):
+            os.symlink(os.path.join(ws, "infra"), os.path.join(tmp, "link"))
+            return os.path.join(tmp, "link", "net")
+
+        def escaping(tmp, ws):
+            os.symlink(os.path.join(tmp, "ws-other"), os.path.join(ws, "out"))
+            return os.path.join(ws, "out")
+
+        self.assertEqual(self._workdir(linked), "/workspace/infra/net")
+        self.assertIsNone(self._workdir(escaping))
 
 
 if __name__ == "__main__":
