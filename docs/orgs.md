@@ -36,6 +36,24 @@ A file is refused for:
 - the same path under two repo names;
 - the same org name in both a `.yaml` and a `.yml` file.
 
+## Creating an org
+
+`swarmforge org add` writes a new org file and prints its path; it never overwrites one:
+
+```bash
+swarmforge org add --name acme --path ~/code/acme/org-config/main \
+  --data-dir claude --data-dir opencode=~/data/opencode-acme \
+  --repo ~/code/acme/api --repo infra=~/src/acme-infra
+```
+
+- `--path`, optional, is the org's `root`, an existing directory; without it the org has no `root`.
+- `--data-dir HARNESS` gives that harness the [conventional](orgs.md#data-dirs) `~/.local/share/<harness>-<org>`, and `HARNESS=DIR` any other dir; it is made if missing.
+- `--repo` lists a repository as [`org repo add`](orgs.md#repos) does, named for its root's directory unless `NAME=` comes first; the first `=` splits, so a name never holds one.
+- Paths are stored absolute, `~` expanded even after `=`.
+
+Anything `org repo add` or loading would refuse is refused before any file or dir is made.
+Other keys, such as `gitconfig` or a harness's `profile`, are added to the file by hand.
+
 ## What each key sets
 
 | Key | Make variable | What it sets |

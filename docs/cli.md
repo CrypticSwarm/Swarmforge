@@ -63,8 +63,9 @@ swarmforge launch opencode -- -n          # make options go after --
 When the directory belongs to an [org](orgs.md#which-org-applies), it adds [that org's variables](orgs.md#what-each-key-sets).
 The `oc` alias that `install.sh` adds is `swarmforge launch opencode`, so make options need `--` there too: `oc -- -n`, while `oc PROFILE=x` works as before.
 
-## Editing an org
+## Creating and editing an org
 
+`swarmforge org add --name NAME [--path ORG_ROOT] [--data-dir HARNESS[=DIR]]... [--repo [NAME=]PATH]...` writes a new [org file](orgs.md#creating-an-org) and prints its path.
 `swarmforge org repo add ORG PATH [--name NAME]` and `swarmforge org repo remove ORG NAME` change the repos an [org](orgs.md#repos) lists.
 
 ## Running a harness from a worktree
