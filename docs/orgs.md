@@ -36,6 +36,24 @@ A file is refused for:
 - the same path under two repo names;
 - the same org name in both a `.yaml` and a `.yml` file.
 
+## Creating an org
+
+`swarmforge org add` writes a new org file and prints its path; it never overwrites one:
+
+```bash
+swarmforge org add --name acme --path ~/code/acme/org-config/main \
+  --data-dir claude --data-dir opencode=~/data/opencode-acme \
+  --repo ~/code/acme/api --repo infra=~/src/acme-infra
+```
+
+- `--path`, optional, is the org's `root`, an existing directory; without it the org has no `root`.
+- `--data-dir HARNESS` gives that harness the [conventional](orgs.md#data-dirs) `~/.local/share/<harness>-<org>`, and `HARNESS=DIR` any other dir; it is made if missing.
+- `--repo` lists a repository as [`org repo add`](orgs.md#repos) does, named for its root's directory unless `NAME=` comes first; the first `=` splits, so a name never holds one.
+- Paths are stored absolute, `~` expanded even after `=`.
+
+Anything `org repo add` or loading would refuse is refused before any file or dir is made.
+Other keys, such as `gitconfig` or a harness's `profile`, are added to the file by hand.
+
 ## What each key sets
 
 | Key | Make variable | What it sets |
@@ -70,6 +88,19 @@ List the repository root: for an ordinary clone its checkout, and for a [`swarmf
 Every worktree git lists for that repository then belongs to the org too, including ones added outside the root.
 Listing a worktree instead, such as `~/code/acme/api/main`, covers only that worktree.
 
+`swarmforge org repo add` and `remove` change one entry and keep the rest of the file, comments included, as written:
+
+```bash
+cd ~/code/acme/api/main
+swarmforge org repo add --org acme         # prints: api: /home/me/code/acme/api
+swarmforge org repo remove                 # prints: api: /home/me/code/acme/api
+swarmforge org repo remove --org acme api  # by name, from anywhere
+```
+
+`add` takes any directory in the repository, `.` by default, and lists its root, named for its directory unless `--name` picks another; a repo whose checkouts overlap one any org already lists is refused.
+`remove` leaves the checkout alone. Given `NAME` it needs `--org`; without `NAME` it drops the repo with a checkout holding the current directory, from whichever org lists it (`--org` restricts it to one; `SWARMFORGE_ORG` does not), and prints it.
+`swarmforge clone --org acme URL [PATH]` clones and lists the new layout root in one step, named for `PATH`; to pick another name, pick another `PATH`.
+
 [`swarmforge tmux open`](cli.md#opening-a-repo-in-tmux) names a listed repo's session `<org>-<repo>`, such as `acme-api`, and `swarmforge tmux open --org acme` opens a session for each repo the org lists.
 
 ## Which org applies
@@ -91,6 +122,18 @@ swarmforge launch opencode PROFILE=review  # overrides the org's profile
 ```
 
 ## Checking it
+
+Three read-only commands print plain text to stdout:
+
+```bash
+swarmforge org list          # acme  /home/me/code/acme/org-config/main  claude,opencode  2 repos
+swarmforge org show acme     # the file, each setting, and each repo as NAME  PATH
+swarmforge org which [PATH]  # the org PATH (default .) gets, and the repo checkout that matched
+```
+
+- `list` prints one line per org, sorted by name: the name, `root`, the harnesses with settings of their own, and the repo count; `-` marks none.
+- `show` marks a repo `(missing)` when its path does not exist and `(not a repository)` when it is no repository's root or worktree; neither is an error.
+- `which` honours `SWARMFORGE_ORG` as a launch does; when no org or no repo applies, it says why and still exits 0.
 
 [`swarmforge doctor`](installation.md#guided-setup-and-doctor) shows the org a launch from the project would use.
 

@@ -14,7 +14,11 @@ REPO_ROOT = os.path.dirname(HERE)
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
+from git_fixtures import quiet
+from org_fixtures import OrgCase
+
 from swarmforge import cli
+from swarmforge import orgs
 from swarmforge import worktrees
 
 
@@ -114,6 +118,65 @@ class OutputTests(CloneCase):
         self.assertEqual(self.main(["clone", "/"]), 1)
         self.assertEqual(self.out.getvalue(), "")
         self.assertIn("swarmforge: ", self.err.getvalue())
+
+
+class OrgTests(OrgCase):
+    """Real clones of a local remote, listed in orgs in a scratch user layer."""
+
+    def setUp(self):
+        super().setUp()
+        self.url = "file://" + self.origin()
+        self.acme = self.write("acme.yaml", "root: /r\n")
+        self.out = io.StringIO()
+        self.err = io.StringIO()
+
+    def main(self, *argv):
+        with quiet():
+            return cli.main(["clone", self.url] + list(argv), out=self.out, err=self.err)
+
+    def test_the_clone_is_listed_under_its_root_named_for_path(self):
+        dest = self.path("code", "svc")
+        self.assertEqual(self.main(dest, "--org", "acme"), 0)
+        self.assertEqual(self.out.getvalue(), os.path.join(dest, "main") + "\n")
+        self.assertEqual(orgs.load("acme", self.acme).repos, {"svc": dest})
+        self.assertEqual(worktrees.find_repository(os.path.join(dest, "main")).root, dest)
+
+    def test_refusals_come_before_anything_is_cloned(self):
+        self.write("other.yaml", "repos:\n  web: %s\n  old: %s\n"
+                   % (self.path("taken"), self.path("svc3", "main")))
+        self.write("acme.yaml", "repos:\n  svc: /elsewhere\n")
+        self.write("inline.yaml", "repos: ~\n")
+        cases = [
+            ("nope", self.path("api"), r"no org 'nope'"),
+            ("acme", self.path("svc"), r"repos\.svc is already /elsewhere"),
+            ("acme", self.path("taken"), r"repos\.web already lists a checkout"),
+            ("acme", self.path("svc3"), r"repos\.old already lists a checkout"),
+            ("acme", self.path("my.repo"), r"repo name 'my\.repo' .*choose another PATH"),
+            ("acme", self.path("it's \"q\"", "api"), "both quote kinds"),
+            ("inline", self.path("api"), "repos has an inline value"),
+        ]
+        for org, dest, message in cases:
+            with self.subTest(org=org, dest=dest):
+                self.err = io.StringIO()
+                self.assertEqual(self.main(dest, "--org", org), 1)
+                self.assertRegex(self.err.getvalue(), message)
+                self.assertFalse(os.path.lexists(dest))
+
+    def test_a_listing_that_fails_after_cloning_keeps_the_clone(self):
+        dest = self.path("svc")
+        with mock.patch.object(orgs, "_replace",
+                               side_effect=orgs.OrgError("acme.yaml: busy")):
+            self.assertEqual(self.main(dest, "--org", "acme"), 1)
+        self.assertEqual(self.err.getvalue(), "swarmforge: %s was cloned but not "
+                         "listed in org acme: acme.yaml: busy\n" % dest)
+        self.assertTrue(os.path.isdir(os.path.join(dest, "main")))
+
+    def test_without_org_no_org_file_is_touched(self):
+        dest = self.path("svc")
+        self.assertEqual(self.main(dest), 0)
+        self.assertEqual(self.out.getvalue(), os.path.join(dest, "main") + "\n")
+        with open(self.acme, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "root: /r\n")
 
 
 if __name__ == "__main__":

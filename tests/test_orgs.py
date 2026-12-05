@@ -5,24 +5,10 @@ import os
 import unittest
 from unittest import mock
 
-from git_fixtures import LayoutCase, quiet
+from git_fixtures import git, quiet
+from org_fixtures import OrgCase
 
 from swarmforge import orgs, worktrees
-
-
-class OrgCase(LayoutCase):
-    """A user layer in the scratch directory, with orgs written into it."""
-
-    def setUp(self):
-        super().setUp()
-        self.env = {orgs.USER_ASSETS_ENV: self.path("assets")}
-        os.makedirs(orgs.orgs_dir(self.env))
-
-    def write(self, name, text):
-        file = os.path.join(orgs.orgs_dir(self.env), name)
-        with open(file, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        return file
 
 
 class LoadTests(OrgCase):
@@ -169,6 +155,27 @@ class ResolveTests(OrgCase):
             with self.subTest(cwd=cwd):
                 self.assertEqual(self.resolve(cwd), ("acme", "api"))
 
+    def test_the_checkout_holding_cwd_is_named(self):
+        env = dict(self.env, SWARMFORGE_ORG="acme")
+        self.assertEqual(orgs.resolve(self.path("api", "main", "sub"), env).checkout,
+                         self.main)
+        self.assertEqual(orgs.resolve(self.feature, env).checkout, self.feature)
+        self.assertIsNone(orgs.resolve(self.path("elsewhere"), env).checkout)
+
+    def test_only_a_repository_root_or_worktree_is_a_checkout(self):
+        for path, expected in ((self.path("link"), True), (self.main, True),
+                               (self.feature, True), (self.path("api", "main", "sub"), False),
+                               (self.path("planted"), False), (self.path("web"), False),
+                               (self.path("nowhere"), False)):
+            with self.subTest(path=path):
+                self.assertIs(orgs.is_checkout(path), expected)
+
+    def test_what_picked_the_org_is_named(self):
+        self.assertEqual(orgs.picked_by("acme", {orgs.ORG_ENV: "x"}), "picked by --org")
+        self.assertEqual(orgs.picked_by(None, {orgs.ORG_ENV: "x"}),
+                         "picked by SWARMFORGE_ORG")
+        self.assertIsNone(orgs.picked_by(None, {orgs.ORG_ENV: ""}))
+
     def test_a_listed_plain_directory_matches(self):
         self.assertEqual(self.resolve(self.path("web")), ("other", "web"))
 
@@ -197,6 +204,9 @@ class ResolveTests(OrgCase):
     def test_an_unknown_name_lists_the_known_ones(self):
         with self.assertRaisesRegex(orgs.OrgError, r"no org 'nope' \(known: acme, other\)"):
             self.resolve(self.main, SWARMFORGE_ORG="nope")
+        self.assertEqual(orgs.get(self.env, "other"), self.loaded["other"])
+        with self.assertRaisesRegex(orgs.OrgError, r"no org 'nope' \(known: acme, other\)"):
+            orgs.get(self.env, "nope")
 
     def test_a_repo_in_two_orgs_is_refused_naming_both(self):
         third = self.write("third.yaml", "repos:\n  site: %s/\n" % self.path("web"))
@@ -219,6 +229,253 @@ class ResolveTests(OrgCase):
         self.assertIsNone(orgs.resolve(self.main, env))
         with self.assertRaisesRegex(orgs.OrgError, r"known: none"):
             orgs.resolve(self.main, env, "acme")
+
+
+class EditCase(OrgCase):
+    """An `api` repository with a subdirectory, and helpers for org file text."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = self.origin(name="api")
+        os.mkdir(self.path("api", "sub"))
+
+    def read(self, file):
+        with open(file, encoding="utf-8") as handle:
+            return handle.read()
+
+    def assertRefused(self, call, message, *files):
+        before = [self.read(file) for file in files]
+        with self.assertRaisesRegex(orgs.OrgError, message):
+            call()
+        self.assertEqual([self.read(file) for file in files], before)
+
+
+class AddRepoTests(EditCase):
+    def test_the_entry_goes_after_the_block_keeping_every_other_line(self):
+        file = self.write("acme.yaml", (
+            "# acme\n"
+            "root: /r   # config\n"
+            "repos:   # name: root\n"
+            "    web: /w   # site\n"
+            "    # trailing comment\n"
+            "\n"
+            "gitconfig: /g\n"))
+        os.chmod(file, 0o600)
+        self.assertEqual(orgs.add_repo(self.env, "acme", self.path("api", "sub")),
+                         ("api", self.root))
+        self.assertEqual(self.read(file), (
+            "# acme\n"
+            "root: /r   # config\n"
+            "repos:   # name: root\n"
+            "    web: /w   # site\n"
+            '    api: "%s"\n'
+            "    # trailing comment\n"
+            "\n"
+            "gitconfig: /g\n") % self.root)
+        self.assertEqual(os.stat(file).st_mode & 0o777, 0o600)
+        self.assertEqual(os.listdir(orgs.orgs_dir(self.env)), ["acme.yaml"])
+
+    def test_a_missing_block_is_appended(self):
+        file = self.write("acme.yaml", "root: /r")
+        orgs.add_repo(self.env, "acme", self.root, name="svc")
+        self.assertEqual(self.read(file),
+                         'root: /r\nrepos:\n  svc: "%s"\n' % self.root)
+
+    def test_an_empty_block_gets_the_entry_before_its_comments(self):
+        file = self.write("acme.yaml", "repos:\n# later\nroot: /r\n")
+        orgs.add_repo(self.env, "acme", self.root)
+        self.assertEqual(self.read(file),
+                         'repos:\n  api: "%s"\n# later\nroot: /r\n' % self.root)
+
+    def test_a_path_with_double_quotes_is_single_quoted(self):
+        root = self.origin(name='say"hi')
+        file = self.write("acme.yaml", "")
+        orgs.add_repo(self.env, "acme", root, name="hi")
+        self.assertEqual(self.read(file), "repos:\n  hi: '%s'\n" % root)
+        self.assertEqual(orgs.load("acme", file).repos, {"hi": root})
+
+    def test_a_symlinked_file_has_its_target_edited(self):
+        target = self.path("acme-org.yaml")
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write("root: /r\n")
+        link = os.path.join(orgs.orgs_dir(self.env), "acme.yaml")
+        os.symlink(target, link)
+        orgs.add_repo(self.env, "acme", self.root)
+        self.assertTrue(os.path.islink(link))
+        self.assertIn("api: ", self.read(target))
+
+    def test_refusals_leave_every_file_unchanged(self):
+        acme = self.write("acme.yaml", "repos:\n  web: /w\n")
+        other = self.write("other.yaml", "repos:\n  svc: %s/\n" % self.root)
+        os.makedirs(self.path("plain"))
+        dotted = self.origin(name="my.repo")
+        both = self.origin(name="it's \"q\"")
+        cases = [
+            (self.root, "web", "acme", r"acme\.yaml: repos\.web is already /w"),
+            (self.root, None, "acme", r"other\.yaml: repos\.svc already lists"),
+            (self.path("plain"), None, "acme", "plain is not inside a git repository"),
+            (self.path("nowhere"), None, "acme", "not inside a git repository"),
+            (dotted, None, "acme", r"repo name 'my\.repo' must be .*--name"),
+            (dotted, "a.b", "acme", r"repo name 'a\.b' must be [^;]*$"),
+            (both, "q", "acme", "both quote kinds"),
+            (self.root, None, "nope", r"no org 'nope' \(known: acme, other\)"),
+        ]
+        for path, name, org, message in cases:
+            with self.subTest(path=path, name=name, org=org):
+                self.assertRefused(
+                    lambda: orgs.add_repo(self.env, org, path, name=name),
+                    message, acme, other)
+
+    def test_a_root_sharing_a_checkout_with_a_listed_repo_is_refused(self):
+        git(self.root, "worktree", "add", "-q", self.path("api-wt"), "topic")
+        for org in ("acme", "other"):
+            with self.subTest(org=org):
+                self.write("acme.yaml", "")
+                file = self.write(org + ".yaml", "repos:\n  wt: %s\n" % self.path("api-wt"))
+                self.assertRefused(lambda: orgs.add_repo(self.env, "acme", self.root),
+                                   r"%s\.yaml: repos\.wt already lists a checkout" % org, file)
+                os.remove(file)
+
+    def test_an_inline_repos_value_is_refused(self):
+        file = self.write("acme.yaml", "repos: ~   # none yet\n")
+        self.assertRefused(lambda: orgs.add_repo(self.env, "acme", self.root),
+                           "repos has an inline value; edit the file by hand", file)
+
+    def test_an_edit_that_misreads_the_file_is_not_written(self):
+        file = self.write("acme.yaml", "repos:\n  web: /w\n")
+        with mock.patch.object(orgs, "_add_line", lambda lines, block, entry: None):
+            self.assertRefused(lambda: orgs.add_repo(self.env, "acme", self.root),
+                               "could not edit repos safely", file)
+
+
+class RemoveRepoTests(EditCase):
+    TEXT = ("root: /r\n"
+            "repos:\n"
+            "    # the API\n"
+            "    api: /a\n"
+            "    web: /w   # site\n"
+            "# end\n")
+
+    def test_only_the_entry_goes(self):
+        file = self.write("acme.yaml", self.TEXT)
+        os.makedirs(self.path("a"))
+        orgs.remove_repo(self.env, "acme", "api")
+        self.assertEqual(self.read(file), self.TEXT.replace("    api: /a\n", ""))
+        self.assertTrue(os.path.isdir(self.path("a")))
+
+    def test_a_comment_indented_under_the_entry_stays(self):
+        file = self.write("acme.yaml", "repos:\n  api: /a\n      # web: site\n  web: /w\n")
+        orgs.remove_repo(self.env, "acme", "api")
+        self.assertEqual(self.read(file), "repos:\n      # web: site\n  web: /w\n")
+
+    def test_an_emptied_block_keeps_its_key(self):
+        file = self.write("acme.yaml", "repos:\n  api: /a\n# end\n")
+        orgs.remove_repo(self.env, "acme", "api")
+        self.assertEqual(self.read(file), "repos:\n# end\n")
+        self.assertEqual(orgs.load("acme", file).repos, {})
+
+    def test_unknown_names_list_the_valid_ones(self):
+        file = self.write("acme.yaml", self.TEXT)
+        self.assertRefused(lambda: orgs.remove_repo(self.env, "acme", "nope"),
+                           r"no repo 'nope' \(known: api, web\)", file)
+        self.assertRefused(lambda: orgs.remove_repo(self.env, "nope", "api"),
+                           r"no org 'nope' \(known: acme\)", file)
+
+
+class CreateTests(EditCase):
+    """`HOME` is a scratch directory, so data dirs land inside the test's tree."""
+
+    def setUp(self):
+        super().setUp()
+        self.home = self.path("home")
+        os.mkdir(self.home)
+        home = mock.patch.dict(os.environ, HOME=self.home)
+        home.start()
+        self.addCleanup(home.stop)
+
+    def tree(self):
+        return {os.path.join(top, name) for top, dirs, files in os.walk(self.tmp)
+                for name in dirs + files if ".git" not in top.split(os.sep)}
+
+    def test_the_file_loads_as_the_org_it_was_given(self):
+        os.mkdir(self.path("home", "config"))
+        web = self.origin(name="web")
+        file = orgs.create(self.env, "acme", root="~/config",
+                           data_dirs=[("claude", None), ("opencode", "~/oc")],
+                           repos=[(None, self.path("api", "sub")), ("site", web)])
+        self.assertEqual(file, os.path.join(orgs.orgs_dir(self.env), "acme.yaml"))
+        self.assertEqual(self.read(file), (
+            'root: "{home}/config"\n'
+            "harnesses:\n"
+            "  claude:\n"
+            '    data_dir: "{home}/.local/share/claude-acme"\n'
+            "  opencode:\n"
+            '    data_dir: "{home}/oc"\n'
+            "repos:\n"
+            '  api: "{api}"\n'
+            '  site: "{web}"\n').format(home=self.home, api=self.root, web=web))
+        self.assertEqual(orgs.load("acme", file), orgs.Org(
+            "acme", file, root=self.path("home", "config"),
+            harnesses={"claude": {"data_dir": org_dir(self.home, "claude-acme")},
+                       "opencode": {"data_dir": self.path("home", "oc")}},
+            repos={"api": self.root, "site": web}))
+        self.assertTrue(os.path.isdir(org_dir(self.home, "claude-acme")))
+        self.assertTrue(os.path.isdir(self.path("home", "oc")))
+
+    def test_an_existing_data_dir_and_a_bare_name_are_kept(self):
+        os.makedirs(org_dir(self.home, "codex-solo", "keep"))
+        file = orgs.create(self.env, "solo", data_dirs=[("codex", None)])
+        self.assertTrue(os.path.isdir(org_dir(self.home, "codex-solo", "keep")))
+        self.assertEqual(orgs.load("solo", file).harnesses,
+                         {"codex": {"data_dir": org_dir(self.home, "codex-solo")}})
+        self.assertEqual(self.read(orgs.create(self.env, "bare")), "")
+
+    def test_refusals_create_nothing_and_overwrite_nothing(self):
+        existing = self.write("taken.yml", "root: /r\n")
+        self.write("other.yaml", "repos:\n  svc: %s/\n" % self.root)
+        os.makedirs(self.path("plain"))
+        with open(self.path("home", "file"), "w"):
+            pass
+        os.symlink(self.path("nowhere"), self.path("home", "dangling"))
+        dotted = self.origin(name="my.repo")
+        both = self.path("it's \"q\"")
+        os.mkdir(both)
+        cases = [
+            (dict(name="a.b"), r"org name 'a\.b' must be"),
+            (dict(name="taken"), r"taken\.yml: org taken already exists"),
+            (dict(root="~/nowhere"), "home/nowhere is not a directory"),
+            (dict(root=self.path("home", "file")), "file is not a directory"),
+            (dict(root=both), "both quote kinds"),
+            (dict(data_dirs=[("vim", None)]), r"harnesses\.vim: unknown harness \(known: claude"),
+            (dict(data_dirs=[("grok", None), ("grok", "/g")]), r"harnesses\.grok\.data_dir is given twice"),
+            (dict(data_dirs=[("grok", "~/file")]), "home/file is not a directory"),
+            (dict(data_dirs=[("claude", None), ("grok", "~/dangling")]),
+             "home/dangling is not a directory"),
+            (dict(repos=[(None, self.path("plain"))]), "plain is not inside a git repository"),
+            (dict(repos=[(None, dotted)]), r"'my\.repo' must be .*--repo NAME=PATH"),
+            (dict(repos=[("a", dotted), ("a", self.root)]), r"repos\.a is already"),
+            (dict(repos=[("a", dotted), ("b", dotted + "/")]), r"new\.yaml: repos\.a already lists"),
+            (dict(repos=[("api", self.path("api", "sub"))]), r"other\.yaml: repos\.svc already lists"),
+        ]
+        before = self.tree()
+        for arguments, message in cases:
+            arguments = dict({"data_dirs": [("claude", None)], "name": "new"}, **arguments)
+            with self.subTest(**arguments):
+                with self.assertRaisesRegex(orgs.OrgError, message):
+                    orgs.create(self.env, **arguments)
+                self.assertEqual(self.tree(), before)
+        self.assertEqual(self.read(existing), "root: /r\n")
+
+    def test_a_file_that_would_load_differently_is_not_written(self):
+        with mock.patch.object(orgs, "_text", lambda org: ""):
+            with self.assertRaisesRegex(orgs.OrgError, "could not write the org safely"):
+                orgs.create(self.env, "acme", data_dirs=[("claude", None)])
+        self.assertEqual(os.listdir(orgs.orgs_dir(self.env)), [])
+        self.assertFalse(os.path.exists(org_dir(self.home, "claude-acme")))
+
+
+def org_dir(home, *parts):
+    return os.path.normpath(os.path.join(home, ".local", "share", *parts))
 
 
 if __name__ == "__main__":
