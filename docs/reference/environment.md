@@ -57,7 +57,7 @@ The roots the four skill, command, and agent layers resolve against; [Asset laye
 | Variable | Default | What it points at |
 | --- | --- | --- |
 | `SWARMFORGE_ORG_CONFIG_ROOT` | empty | A checked-out org config repo. Every org default derives from it and stays empty while it is. |
-| `SWARMFORGE_USER_ASSETS_DIR` | `$(HOME)/.swarmforge` | The user `.swarmforge` root: `agents/`, `tongs/`, [`approvals.json`](../tongs/approval.md), [`secret-providers.yaml`](../tongs/secrets.md). |
+| `SWARMFORGE_USER_ASSETS_DIR` | `$(HOME)/.swarmforge` | The user `.swarmforge` root: `agents/`, `tongs/`, [`orgs/`](../orgs.md), [`approvals.json`](../tongs/approval.md), [`secret-providers.yaml`](../tongs/secrets.md). |
 | `SWARMFORGE_ORG_ASSETS_DIR` | `$(SWARMFORGE_ORG_CONFIG_ROOT)/.swarmforge` | The same for the org layer. |
 | `SWARMFORGE_REPO_AGENTS_DIR` | `$(SWARMFORGE_DIR)/agents` | The repo layer's agents, pointed at directly so the rest of the checkout is never mounted. |
 | `SWARMFORGE_USER_DOTAGENTS_DIR` | `$(HOME)/.agents` | The user layer's portable `skills/` and `commands/`. |
@@ -148,6 +148,8 @@ What each target runs is in [Testing](../development/testing.md).
 | `PATH` | Only to warn when `~/.local/bin` is not on it. |
 
 The launcher reads `SWARMFORGE_USER_ASSETS_DIR` from its own environment too, as the fallback root for `approvals.json` and `secret-providers.yaml` when a call passes neither `--approvals` nor `--providers`. It also reads `TMUX`, `TMUX_PANE`, and `TMUX_TMPDIR`, which only a [`tmux-socket`](../tongs/definitions.md#mounts) tong uses; `make` passes them through unchanged.
+
+`swarmforge launch`, `doctor`, and `setup` read `SWARMFORGE_ORG`, which names the [org](../orgs.md) to use, and look for org files in `orgs/` under `SWARMFORGE_USER_ASSETS_DIR`.
 
 [`swarmforge clone` and `swarmforge init`](../cli.md) drop `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, and `GIT_NAMESPACE` from the environment they hand git, since `git -C` does not override them.
 

@@ -122,7 +122,8 @@ The four harness images share the same Debian base and toolchain (Node.js, Pytho
 
 ## Multiple aliases (work/personal)
 
-Define multiple aliases that point at the same Swarmforge checkout but use different storage roots and git identities (for example: work keys vs personal keys):
+An [org file](orgs.md) sets the data dirs and git identity per org and is picked from the directory you launch in, so one `oc` replaces the aliases below.
+Without one, define multiple aliases that point at the same Swarmforge checkout but use different storage roots and git identities (for example: work keys vs personal keys):
 
 ```bash
 alias ocd='make -C PATH_TO_SWARMFORGE run_opencode PROJECT_DIR=$(pwd) DATA_DIR=$HOME/.local/share/opencode-work GITCONFIG_FILE=$HOME/.gitconfig-agent'
