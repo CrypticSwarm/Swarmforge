@@ -28,10 +28,10 @@ class TmuxCommandCase(unittest.TestCase):
 
         def open_session(path, name=None):
             self.calls.append(("open", path, name))
-            return name or "repo"
+            return tmux.Session("$1", name or "repo")
 
-        def attach(session):
-            self.calls.append(("attach", session))
+        def attach(session_id):
+            self.calls.append(("attach", session_id))
 
         for name, fake in (("open_session", open_session), ("attach", attach)):
             patch = mock.patch.object(tmux, name, fake)
@@ -45,7 +45,7 @@ class TmuxCommandCase(unittest.TestCase):
 class OpenTests(TmuxCommandCase):
     def test_path_defaults_to_the_current_directory_and_attaches(self):
         self.assertEqual(self.main(["tmux", "open"]), 0)
-        self.assertEqual(self.calls, [("open", ".", None), ("attach", "repo")])
+        self.assertEqual(self.calls, [("open", ".", None), ("attach", "$1")])
         self.assertEqual(self.out.getvalue(), "")
 
     def test_path_and_name_are_passed_through(self):

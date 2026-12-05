@@ -44,7 +44,8 @@ swarmforge tmux open --detach ~/code/notes   # set it up, print the session name
 
 `tmux open` gives a repo one tmux session with a window per worktree, then switches your terminal to it (`switch-client` inside tmux, `attach-session` outside).
 `PATH` is any directory inside the repo and defaults to `.`, so an alias that `cd`s into a repo composes with it: `cdnotes && swarmforge tmux open`.
-The session is named for the repo's root directory, so `repo/`, `repo/.git`, and every worktree under it open the same session; `--name` picks another.
+The session is named for the repo's root directory, so `repo/`, `repo/.git`, and every worktree under it open the same session; `--name` picks another for a new session.
+The session and its windows are tagged with the paths they belong to, so a re-run finds them even after you rename them; a session by that name that belongs to another repo is refused, so give this one another with `--name`.
 
 The first window, `Repo`, is the root itself; the default branch's worktree comes next, then the rest in the order `git worktree list` gives them.
 A window is named for its worktree's path under the root, title-cased: `repo/onboarding-tui` opens as `Onboarding Tui` and `repo/release/1.0` as `Release 1 0`; a name already taken gets a number.
