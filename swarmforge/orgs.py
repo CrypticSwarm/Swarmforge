@@ -16,15 +16,20 @@ Every key is optional and any other is refused. A harness accepts the keys its
 spec's `org_settings` declares; `data_dir`, like `root`, `gitconfig` and every
 repo, is a path: `~` expands and a relative path is refused. Paths need not
 exist.
+
+Only the user layer and the listed repos are read, never the workspace: a
+repository that could name its org would be handed that org's trusted tongs.
 """
 
+import collections
 import dataclasses
 import os
 import re
 
-from swarmforge import harness, yamlite
+from swarmforge import harness, worktrees, yamlite
 
 USER_ASSETS_ENV = "SWARMFORGE_USER_ASSETS_DIR"
+ORG_ENV = "SWARMFORGE_ORG"
 
 KEYS = ("root", "gitconfig", "harnesses", "repos")
 PATH_SETTINGS = frozenset({"data_dir"})
@@ -34,7 +39,7 @@ NAME_RULE = "letters, digits and '-', starting with a letter or digit"
 
 
 class OrgError(ValueError):
-    """An org definition is invalid or cannot be chosen; str(exc) names the file."""
+    """An org is invalid or unknown; str(exc) names the file, directory or path."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -47,6 +52,9 @@ class Org:
     gitconfig: str = None
     harnesses: dict = dataclasses.field(default_factory=dict)
     repos: dict = dataclasses.field(default_factory=dict)
+
+
+Resolution = collections.namedtuple("Resolution", "org repo")
 
 
 def valid_name(text):
@@ -165,3 +173,61 @@ def load_all(directory):
                            % (path, name, orgs[name].file))
         orgs[name] = load(name, path)
     return orgs
+
+
+def _checkouts(listed):
+    """A repo's checkouts, as `resolve` defines them, as real paths."""
+    real = os.path.realpath(listed)
+    try:
+        repository = worktrees.find_repository(listed)
+    except (worktrees.GitError, worktrees.LayoutError):
+        return {real}
+    if os.path.realpath(repository.root) != real:
+        return {real}
+    return {real} | {os.path.realpath(entry.path) for entry in repository.worktrees}
+
+
+def _innermost(candidates, cwd):
+    """The longest checkout holding `cwd`, and the (org, repo) pairs claiming it."""
+    real = os.path.realpath(cwd)
+    claims = collections.defaultdict(list)
+    for org in candidates.values():
+        for repo, path in org.repos.items():
+            for checkout in _checkouts(path):
+                if os.path.commonpath([real, checkout]) == checkout:
+                    claims[checkout].append((org, repo))
+    if not claims:
+        return None, []
+    checkout = max(claims, key=len)
+    return checkout, claims[checkout]
+
+
+def resolve(cwd, env, name=None):
+    """The org for a command run in `cwd`, as a Resolution, or None.
+
+    `name`, else `SWARMFORGE_ORG` in `env`, picks the org outright; an unknown
+    name is an OrgError. Otherwise `cwd` belongs to the org with a repo
+    checkout holding it: a repo's checkouts are its listed path and, when that
+    path is a repository root, the worktrees git lists for it. The innermost
+    checkout wins, and one claimed by more than one repo is an OrgError. `repo` names
+    the repo whose checkout holds `cwd`, also for an org picked by name, and
+    is None when none does. Only paths are compared; nothing in `cwd` is run
+    or read.
+    """
+    directory = orgs_dir(env)
+    known = load_all(directory)
+    name = name or env.get(ORG_ENV)
+    if name and name not in known:
+        raise OrgError("%s: no org %r (known: %s)"
+                       % (directory, name, ", ".join(known) or "none"))
+    candidates = {name: known[name]} if name else known
+    if not candidates:
+        return None
+    checkout, claims = _innermost(candidates, cwd)
+    if len(claims) > 1:
+        raise OrgError("%s is a checkout of more than one repo: %s" % (
+            checkout, ", ".join("repos.%s in %s" % (repo, org.file)
+                                for org, repo in claims)))
+    if claims:
+        return Resolution(*claims[0])
+    return Resolution(known[name], None) if name else None
