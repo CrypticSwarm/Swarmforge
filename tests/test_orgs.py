@@ -33,6 +33,7 @@ class LoadTests(OrgCase):
             "harnesses:\n"
             "  claude:\n"
             "    data_dir: ~/.local/share/claude-acme\n"
+            "    args: --model opus --effort high\n"
             "  opencode:\n"
             "    data_dir: /data/opencode-acme/\n"
             "    profile: work\n"
@@ -46,7 +47,8 @@ class LoadTests(OrgCase):
             root="/home/me/acme/config",
             gitconfig="/etc/gitconfig-acme",
             harnesses={
-                "claude": {"data_dir": "/home/me/.local/share/claude-acme"},
+                "claude": {"data_dir": "/home/me/.local/share/claude-acme",
+                           "args": "--model opus --effort high"},
                 "opencode": {"data_dir": "/data/opencode-acme",
                              "profile": "work"},
             },
@@ -88,6 +90,8 @@ class LoadTests(OrgCase):
              "harnesses.claude.profile: not a claude setting"),
             ("acme.yaml", "harnesses:\n  opencode:\n    profile: 2024\n",
              "harnesses.opencode.profile must be a string"),
+            ("acme.yaml", "harnesses:\n  codex:\n    args: [--model, o3]\n",
+             "harnesses.codex.args must be a string"),
             ("acme.yaml", "harnesses:\n  claude: /x\n",
              "harnesses.claude must be a mapping"),
             ("acme.yaml", "root: acme/config\n", "root must be absolute"),
@@ -119,14 +123,15 @@ class LoadTests(OrgCase):
 class MakeVariablesTests(unittest.TestCase):
     def test_paths_and_the_launched_harness_settings_map_to_variables(self):
         org = orgs.Org("acme", "/o/acme.yaml", root="/r", gitconfig="/g",
-                       harnesses={"claude": {"data_dir": "/c"},
+                       harnesses={"claude": {"data_dir": "/c",
+                                             "args": "--model opus"},
                                   "opencode": {"data_dir": "/d", "profile": "work"}})
         self.assertEqual(orgs.make_variables(org, "opencode"), {
             "SWARMFORGE_ORG_CONFIG_ROOT": "/r", "GITCONFIG_FILE": "/g",
             "DATA_DIR": "/d", "PROFILE": "work"})
         self.assertEqual(orgs.make_variables(org, "claude"), {
             "SWARMFORGE_ORG_CONFIG_ROOT": "/r", "GITCONFIG_FILE": "/g",
-            "CLAUDE_DATA_DIR": "/c"})
+            "CLAUDE_DATA_DIR": "/c", "CLAUDE_ARGS": "--model opus"})
 
     def test_an_empty_org_sets_nothing(self):
         self.assertEqual(orgs.make_variables(orgs.Org("solo", "/o"), "codex"), {})

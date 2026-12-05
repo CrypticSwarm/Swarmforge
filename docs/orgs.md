@@ -15,6 +15,7 @@ gitconfig: ~/.gitconfig-acme           # commit identity
 harnesses:                             # per harness, for this org
   claude:
     data_dir: ~/.local/share/claude-acme
+    args: --model opus
   opencode:
     data_dir: ~/.local/share/opencode-acme
     profile: work
@@ -31,7 +32,7 @@ A file is refused for:
 
 - a key other than the four above, or a key repeated within one mapping;
 - a harness that does not exist, or a setting that harness does not declare;
-- a relative path, or a non-string `profile` (quote it);
+- a relative path, or a non-string `profile` or `args` (quote it);
 - the same path under two repo names;
 - the same org name in both a `.yaml` and a `.yml` file.
 
@@ -46,9 +47,12 @@ A file is refused for:
 | `harnesses.grok.data_dir` | `GROK_DATA_DIR` | Grok Build CLI's container home and login. |
 | `harnesses.opencode.data_dir` | `DATA_DIR` | OpenCode's data dir and login. |
 | `harnesses.opencode.profile` | `PROFILE` | OpenCode's `--profile`. |
+| `harnesses.<harness>.args` | `CLAUDE_ARGS`, `CODEX_ARGS`, `GROK_ARGS`, `OPENCODE_ARGS` | Extra flags for the harness binary. |
 | `repos` | none | Which directories belong to the org; see below. |
 
 A launch passes only the launched harness's own settings, and a key the file leaves out sets nothing, so its variable keeps its default.
+`args` lands in the run recipe as the variable does, so the shell parses its quoting and metacharacters.
+The YAML reader strips a matching outer pair of quotes, so wrap a value that holds quotes whole in the other style: `args: '--name "a b"'`.
 [Environment variables](reference/environment.md) has each variable's default.
 
 ### Data dirs
@@ -77,7 +81,7 @@ Listing a worktree instead, such as `~/code/acme/api/main`, covers only that wor
 An unknown name in the first two is an error.
 Only the files in `orgs/` and the repos they list are read; nothing in the workspace can name its org, since that would hand a repository the org's trusted tongs.
 
-A variable already set in the environment, even to an empty value, beats the org's, and make arguments given to `swarmforge launch` come after both:
+A variable already set in the environment, even to an empty value, beats the org's, and make arguments given to `swarmforge launch` come after both; either replaces the org's value rather than adding to it:
 
 ```bash
 GITCONFIG_FILE=$HOME/.gitconfig-personal oc  # the org's other settings still apply
