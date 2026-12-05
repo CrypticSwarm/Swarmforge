@@ -261,9 +261,7 @@ def main(argv):
         return exec_anvil(anvil_cmd)
 
     # Validate before touching docker: a bad definition must not fail mid-orchestration.
-    errors = []
-    for name in sorted(merged):
-        errors.extend(tongs.validate_tong(name, merged[name]["definition"]))
+    errors = tongs.validate_tongs(merged)
     if errors:
         for error in errors:
             tongs.warn(error)

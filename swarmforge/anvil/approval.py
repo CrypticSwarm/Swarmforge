@@ -73,7 +73,10 @@ def _prompt_yes_no(question, out, inp):
 
 
 def gate_workspace_tongs(merged, workspace, approvals_path, prompt=True, out=None, inp=None):
-    """Gate every workspace-sourced tong on first-run approval.
+    """Gate the workspace-sourced tongs in `merged`, the tongs about to start.
+
+    `merged` is all or part of a merged set; only the tongs in it are gated, so
+    an unapproved tong left out of it cannot stop the start.
 
     The user/org/repo layers are trusted and skip the gate; only the workspace
     layer (any repo you happened to clone) is gated. For each workspace tong that

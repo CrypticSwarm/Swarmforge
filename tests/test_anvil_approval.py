@@ -267,6 +267,16 @@ class GateTests(unittest.TestCase):
         self.assertNotIn("\x9b", out)
         self.assertIn("Approve workspace tong 'gh\\x1b[8m'? [y/N]: ", out)
 
+    def test_an_unapproved_tong_outside_the_subset_is_not_gated(self):
+        approved = _merged("gh", WORKSPACE_TONG)
+        tongs.save_approvals(
+            self.approvals, tongs.record_approval({}, self.ws, "gh", WORKSPACE_TONG)
+        )
+        merged = dict(approved, **_merged("other", dict(WORKSPACE_TONG, image="x")))
+        with self.assertRaises(launcher.ApprovalDenied):
+            self._gate(merged, prompt=False)
+        self.assertEqual(self._gate(approved, prompt=False), "")
+
     def test_missing_workspace_path_fails_closed(self):
         merged = _merged("gh", WORKSPACE_TONG)
         with self.assertRaises(launcher.ApprovalDenied):

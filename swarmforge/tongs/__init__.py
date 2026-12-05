@@ -174,7 +174,7 @@ from .secrets import (
     secret_provider_command,
     substitute_secrets,
 )
-from .validate import DNS_NAME_MAX_LEN, validate_tong
+from .validate import DNS_NAME_MAX_LEN, validate_tong, validate_tongs
 
 __all__ = [
     "config_hash",
@@ -300,4 +300,5 @@ __all__ = [
     "substitute_secrets",
     "DNS_NAME_MAX_LEN",
     "validate_tong",
+    "validate_tongs",
 ]

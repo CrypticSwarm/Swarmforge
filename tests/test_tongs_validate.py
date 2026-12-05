@@ -448,5 +448,31 @@ class RunLifecycleTests(unittest.TestCase):
                              "missing required 'interface' mapping")
 
 
+
+class ValidateTongsTests(unittest.TestCase):
+    BROKEN = {"lifecycle": "forever"}
+
+    def _entries(self, **definitions):
+        return {name: {"source": tongs.REPO, "definition": defn}
+                for name, defn in definitions.items()}
+
+    def test_errors_are_grouped_by_tong_in_name_order(self):
+        errors = tongs.validate_tongs(self._entries(zed=self.BROKEN, abe=self.BROKEN))
+        self.assertTrue(errors)
+        names = [error.split(":", 1)[0] for error in errors]
+        self.assertEqual(names, sorted(names))
+        self.assertEqual(set(names), {"abe", "zed"})
+
+    def test_valid_entries_have_no_errors(self):
+        self.assertEqual(tongs.validate_tongs({}), [])
+        self.assertEqual(tongs.validate_tongs(self._entries(github=def_of(GITHUB_TONG))), [])
+
+    def test_a_broken_definition_outside_the_subset_is_not_checked(self):
+        merged = self._entries(github=def_of(GITHUB_TONG), broken=self.BROKEN)
+        self.assertTrue(tongs.validate_tongs(merged))
+        subset = {"github": merged["github"]}
+        self.assertEqual(tongs.validate_tongs(subset), [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

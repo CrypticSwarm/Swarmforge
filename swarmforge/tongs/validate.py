@@ -1,4 +1,4 @@
-"""Schema validation for one tong definition.
+"""Schema validation for tong definitions.
 
 Permissive about unknown keys (forward compatibility) and strict about the
 fields the launcher dispatches on, so a malformed definition becomes a list of
@@ -190,4 +190,17 @@ def validate_tong(name, defn):
         except ValueError as exc:
             err("resources.gpus: %s" % exc)
 
+    return errors
+
+
+def validate_tongs(entries):
+    """Validate each definition in `entries`, a `{name: {"definition": ...}}` mapping.
+
+    Returns every error, grouped by tong in name order (empty list == all valid).
+    Only the given entries are checked, so a caller validating the tongs it is
+    about to start is not blocked by a broken definition it left out.
+    """
+    errors = []
+    for name in sorted(entries):
+        errors.extend(validate_tong(name, entries[name]["definition"]))
     return errors
