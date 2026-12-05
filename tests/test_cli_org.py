@@ -14,6 +14,8 @@ REPO_ROOT = os.path.dirname(HERE)
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
+from org_fixtures import OrgCase
+
 from swarmforge import cli
 from swarmforge import orgs
 
@@ -33,13 +35,69 @@ class OrgCommandCase(unittest.TestCase):
         def remove_repo(env, org, name):
             self.calls.append(("remove", env is os.environ, org, name))
 
-        for name, fake in (("add_repo", add_repo), ("remove_repo", remove_repo)):
+        def create(env, name, **settings):
+            self.calls.append(("create", env is os.environ, name, settings))
+            return "/orgs/%s.yaml" % name
+
+        for name, fake in (("add_repo", add_repo), ("remove_repo", remove_repo),
+                           ("create", create)):
             patch = mock.patch.object(orgs, name, fake)
             patch.start()
             self.addCleanup(patch.stop)
 
     def main(self, argv):
         return cli.main(argv, out=self.out, err=self.err)
+
+
+class AddTests(OrgCommandCase):
+    def test_settings_are_split_at_the_first_equals_and_the_file_printed(self):
+        self.assertEqual(self.main([
+            "org", "add", "--name", "acme", "--path", "~/cfg",
+            "--data-dir", "claude", "--data-dir", "opencode=~/a=b",
+            "--repo", "api", "--repo", "web=~/w=x"]), 0)
+        self.assertEqual(self.main(["org", "add", "--name", "solo"]), 0)
+        self.assertEqual(self.calls, [
+            ("create", True, "acme", {
+                "root": "~/cfg",
+                "data_dirs": [("claude", None), ("opencode", "~/a=b")],
+                "repos": [(None, "api"), ("web", "~/w=x")]}),
+            ("create", True, "solo", {"root": None, "data_dirs": [], "repos": []})])
+        self.assertEqual(self.out.getvalue(), "/orgs/acme.yaml\n/orgs/solo.yaml\n")
+
+    def test_missing_or_empty_settings_are_usage_errors(self):
+        for extra in (["--name", ""], ["--path", ""], ["--data-dir", "claude="],
+                      ["--data-dir", "=/d"], ["--repo", "api="], ["--repo", "=api"],
+                      ["--repo", ""]):
+            with self.subTest(extra=extra):
+                self.err = io.StringIO()
+                argv = ["org", "add"] + (extra if extra[0] == "--name"
+                                         else ["--name", "acme"] + extra)
+                self.assertEqual(self.main(argv), 2)
+                self.assertIn("usage: swarmforge org add", self.err.getvalue())
+        self.assertEqual(self.main(["org", "add"]), 2)
+        self.assertEqual(self.calls, [])
+
+
+class AddFileTests(OrgCase):
+    def main(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, HOME=self.path("home")):
+            code = cli.main(["org", "add", "--name", "acme"] + list(argv),
+                            out=out, err=err)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_the_created_file_is_printed_and_never_overwritten(self):
+        repo = self.origin(name="api")
+        code, out, _ = self.main("--data-dir", "grok", "--repo", "svc=" + repo)
+        self.assertEqual(code, 0)
+        file = out.strip()
+        self.assertEqual(orgs.load("acme", file), orgs.Org(
+            "acme", file, repos={"svc": repo}, harnesses={
+                "grok": {"data_dir": self.path("home", ".local", "share", "grok-acme")}}))
+        code, out, err = self.main("--path", self.tmp)
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("acme.yaml: org acme already exists", err)
+        self.assertIsNone(orgs.load("acme", file).root)
 
 
 class RepoTests(OrgCommandCase):

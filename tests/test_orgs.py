@@ -358,5 +358,101 @@ class RemoveRepoTests(EditCase):
                            r"no org 'nope' \(known: acme\)", file)
 
 
+class CreateTests(EditCase):
+    """`HOME` is a scratch directory, so data dirs land inside the test's tree."""
+
+    def setUp(self):
+        super().setUp()
+        self.home = self.path("home")
+        os.mkdir(self.home)
+        home = mock.patch.dict(os.environ, HOME=self.home)
+        home.start()
+        self.addCleanup(home.stop)
+
+    def tree(self):
+        return {os.path.join(top, name) for top, dirs, files in os.walk(self.tmp)
+                for name in dirs + files if ".git" not in top.split(os.sep)}
+
+    def test_the_file_loads_as_the_org_it_was_given(self):
+        os.mkdir(self.path("home", "config"))
+        web = self.origin(name="web")
+        file = orgs.create(self.env, "acme", root="~/config",
+                           data_dirs=[("claude", None), ("opencode", "~/oc")],
+                           repos=[(None, self.path("api", "sub")), ("site", web)])
+        self.assertEqual(file, os.path.join(orgs.orgs_dir(self.env), "acme.yaml"))
+        self.assertEqual(self.read(file), (
+            'root: "{home}/config"\n'
+            "harnesses:\n"
+            "  claude:\n"
+            '    data_dir: "{home}/.local/share/claude-acme"\n'
+            "  opencode:\n"
+            '    data_dir: "{home}/oc"\n'
+            "repos:\n"
+            '  api: "{api}"\n'
+            '  site: "{web}"\n').format(home=self.home, api=self.root, web=web))
+        self.assertEqual(orgs.load("acme", file), orgs.Org(
+            "acme", file, root=self.path("home", "config"),
+            harnesses={"claude": {"data_dir": org_dir(self.home, "claude-acme")},
+                       "opencode": {"data_dir": self.path("home", "oc")}},
+            repos={"api": self.root, "site": web}))
+        self.assertTrue(os.path.isdir(org_dir(self.home, "claude-acme")))
+        self.assertTrue(os.path.isdir(self.path("home", "oc")))
+
+    def test_an_existing_data_dir_and_a_bare_name_are_kept(self):
+        os.makedirs(org_dir(self.home, "codex-solo", "keep"))
+        file = orgs.create(self.env, "solo", data_dirs=[("codex", None)])
+        self.assertTrue(os.path.isdir(org_dir(self.home, "codex-solo", "keep")))
+        self.assertEqual(orgs.load("solo", file).harnesses,
+                         {"codex": {"data_dir": org_dir(self.home, "codex-solo")}})
+        self.assertEqual(self.read(orgs.create(self.env, "bare")), "")
+
+    def test_refusals_create_nothing_and_overwrite_nothing(self):
+        existing = self.write("taken.yml", "root: /r\n")
+        self.write("other.yaml", "repos:\n  svc: %s/\n" % self.root)
+        os.makedirs(self.path("plain"))
+        with open(self.path("home", "file"), "w"):
+            pass
+        os.symlink(self.path("nowhere"), self.path("home", "dangling"))
+        dotted = self.origin(name="my.repo")
+        both = self.path("it's \"q\"")
+        os.mkdir(both)
+        cases = [
+            (dict(name="a.b"), r"org name 'a\.b' must be"),
+            (dict(name="taken"), r"taken\.yml: org taken already exists"),
+            (dict(root="~/nowhere"), "home/nowhere is not a directory"),
+            (dict(root=self.path("home", "file")), "file is not a directory"),
+            (dict(root=both), "both quote kinds"),
+            (dict(data_dirs=[("vim", None)]), r"harnesses\.vim: unknown harness \(known: claude"),
+            (dict(data_dirs=[("grok", None), ("grok", "/g")]), r"harnesses\.grok\.data_dir is given twice"),
+            (dict(data_dirs=[("grok", "~/file")]), "home/file is not a directory"),
+            (dict(data_dirs=[("claude", None), ("grok", "~/dangling")]),
+             "home/dangling is not a directory"),
+            (dict(repos=[(None, self.path("plain"))]), "plain is not inside a git repository"),
+            (dict(repos=[(None, dotted)]), r"'my\.repo' must be .*--repo NAME=PATH"),
+            (dict(repos=[("a", dotted), ("a", self.root)]), r"repos\.a is already"),
+            (dict(repos=[("a", dotted), ("b", dotted + "/")]), r"new\.yaml: repos\.a already lists"),
+            (dict(repos=[("api", self.path("api", "sub"))]), r"other\.yaml: repos\.svc already lists"),
+        ]
+        before = self.tree()
+        for arguments, message in cases:
+            arguments = dict({"data_dirs": [("claude", None)], "name": "new"}, **arguments)
+            with self.subTest(**arguments):
+                with self.assertRaisesRegex(orgs.OrgError, message):
+                    orgs.create(self.env, **arguments)
+                self.assertEqual(self.tree(), before)
+        self.assertEqual(self.read(existing), "root: /r\n")
+
+    def test_a_file_that_would_load_differently_is_not_written(self):
+        with mock.patch.object(orgs, "_text", lambda org: ""):
+            with self.assertRaisesRegex(orgs.OrgError, "could not write the org safely"):
+                orgs.create(self.env, "acme", data_dirs=[("claude", None)])
+        self.assertEqual(os.listdir(orgs.orgs_dir(self.env)), [])
+        self.assertFalse(os.path.exists(org_dir(self.home, "claude-acme")))
+
+
+def org_dir(home, *parts):
+    return os.path.normpath(os.path.join(home, ".local", "share", *parts))
+
+
 if __name__ == "__main__":
     unittest.main()
