@@ -9,7 +9,7 @@ import sys
 
 from .discovery import discover, merge_tongs
 from .model import LAYERS, printable
-from .validate import validate_tong
+from .validate import validate_tongs
 
 
 def _layer_dirs_from_argv(paths):
@@ -28,11 +28,9 @@ def main(argv):
     merged = merge_tongs(discover(_layer_dirs_from_argv(paths)))
 
     if command == "validate":
-        problems = 0
-        for name in sorted(merged):
-            for error in validate_tong(name, merged[name]["definition"]):
-                print(printable(error))
-                problems += 1
+        problems = validate_tongs(merged)
+        for error in problems:
+            print(printable(error))
         if not problems:
             print("ok: %d tong(s) valid" % len(merged))
         return 1 if problems else 0
