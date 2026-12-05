@@ -6,7 +6,8 @@ subcommand is adding a module and an entry here.
 
 Exit codes: 2 for a usage error (argparse's own), 1 for a layout, git, tmux
 or org failure reported as one line rather than a traceback, 130 for an
-interrupt, 0 otherwise.
+interrupt, 0 otherwise; `run` exits with the tong's status, 128 + n for a
+signal.
 """
 
 import argparse
@@ -16,13 +17,14 @@ import sys
 
 from swarmforge import command, orgs, worktrees
 
-from . import clone, doctor, init, launch, org, setup, tmux
+from . import clone, doctor, init, launch, org, run, setup, tmux
 
 COMMANDS = {
     "clone": clone,
     "init": init,
     "launch": launch,
     "org": org,
+    "run": run,
     "doctor": doctor,
     "setup": setup,
     "tmux": tmux,
@@ -39,7 +41,8 @@ def build_parser(checkout=None):
     parser = argparse.ArgumentParser(
         prog="swarmforge",
         description="Set up Swarmforge, check readiness, manage worktree "
-                    "repositories, open them in tmux, and launch harnesses.",
+                    "repositories, open them in tmux, launch harnesses, "
+                    "and run tongs.",
     )
     subparsers = parser.add_subparsers(dest="command", metavar="COMMAND",
                                        required=True)

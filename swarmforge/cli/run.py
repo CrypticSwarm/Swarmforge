@@ -1,0 +1,115 @@
+"""Run a tong as a one-off container attached to this terminal.
+
+    swarmforge run [--org NAME] [--no-prompt] [TONG [ARGS...]]
+
+TONG is looked up in the tongs a launch from here sees: the user, org,
+Swarmforge repo and workspace layers, merged. Only a `lifecycle: run` tong
+runs. Everything after TONG goes to it, replacing its command as with
+`docker run IMAGE ARGS`, so a `--` before ARGS is optional. With no TONG, it
+lists the runnable tongs and the layer each comes from.
+
+The org is picked as `launch` picks it. A workspace tong asks for approval
+first, as at a launch, and `--no-prompt` refuses an unapproved one instead;
+ARGS are not part of what is approved. Exits with the tong's status.
+"""
+
+import argparse
+import os
+import sys
+import uuid
+
+from swarmforge import orgs, tongs, worktrees
+from swarmforge.anvil import (
+    ApprovalDenied,
+    DockerCLI,
+    default_approvals_path,
+    default_providers_path,
+    gate_workspace_tongs,
+    make_secret_resolver,
+    run_tong,
+    run_trapped,
+)
+
+from .args import configure_org
+
+
+def configure(parser):
+    """The org, the approval posture, the tong, and its arguments."""
+    configure_org(parser, "Org whose tongs to use")
+    parser.add_argument(
+        "--no-prompt", action="store_true",
+        help="Refuse an unapproved workspace tong instead of asking")
+    parser.add_argument("tong", nargs="?", metavar="TONG",
+                        help="Tong to run; omit it to list the runnable ones")
+    parser.add_argument("args", nargs=argparse.REMAINDER, metavar="ARGS",
+                        help="Arguments for the tong")
+
+
+def top_level(cwd):
+    """`cwd`'s checkout top level, as `git rev-parse --show-toplevel`; else `cwd`."""
+    try:
+        return worktrees.git(cwd, "rev-parse", "--show-toplevel",
+                             capture=True, quiet=True)
+    except worktrees.GitError:
+        return cwd
+
+
+def layer_dirs(cwd, env, checkout, org=None):
+    """`(workspace, [(layer, directory), ...])` for a launch from `cwd`.
+
+    The workspace is `cwd`'s top level; the org is resolved as `launch` does.
+    """
+    workspace = top_level(cwd)
+    root = orgs.org_root(orgs.resolve(cwd, env, name=org), env)
+    return workspace, orgs.tong_layer_dirs(env, root, checkout, workspace)
+
+
+def exit_status(rc):
+    """`rc` as a shell reports it: a client killed by signal n gives 128 + n."""
+    return 128 - rc if rc < 0 else rc
+
+
+def run(options):
+    """List the runnable tongs, or validate, gate and run the named one."""
+    env = os.environ
+    cwd = os.getcwd()
+    workspace, layers = layer_dirs(cwd, env, options.checkout, options.org)
+    _, runnable = tongs.split_run_tongs(tongs.merge_tongs(tongs.discover(layers)))
+    if options.tong is None:
+        for name in sorted(runnable):
+            print("%s\t%s" % (tongs.printable(name), runnable[name]["source"]))
+        return 0
+
+    entry = runnable.get(options.tong)
+    if entry is None:
+        tongs.warn("%r is not a runnable tong; runnable: %s"
+                   % (options.tong, ", ".join(sorted(runnable)) or "none"))
+        return 1
+    selected = {options.tong: entry}
+    # Validated first: the approval summary assumes a well-formed definition.
+    errors = tongs.validate_tongs(selected)
+    for error in errors:
+        tongs.warn(error)
+    if errors:
+        return 1
+    try:
+        gate_workspace_tongs(selected, workspace, default_approvals_path(),
+                             prompt=not options.no_prompt)
+    except ApprovalDenied as exc:
+        tongs.warn(str(exc))
+        return 1
+    try:
+        providers = tongs.load_secret_providers(default_providers_path())
+    except ValueError as exc:
+        tongs.warn(str(exc))
+        return 1
+
+    volume_scope = tongs.volume_scope(
+        entry["source"], org_tongs_dir=dict(layers).get(tongs.ORG),
+        workspace=workspace)
+    return run_trapped(lambda teardown_guard: exit_status(run_tong(
+        options.tong, entry["definition"], options.args, docker=DockerCLI(),
+        resolver=make_secret_resolver(providers), workspace=workspace,
+        cwd=cwd, volume_scope=volume_scope, stdin_isatty=sys.stdin.isatty(),
+        launch_id=uuid.uuid4().hex, teardown_guard=teardown_guard,
+    )))
