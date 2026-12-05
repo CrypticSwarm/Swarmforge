@@ -452,6 +452,18 @@ class MountSpecTests(unittest.TestCase):
             tongs.tong_mount_specs({"mounts": [123]}, "/ws")
 
 
+class MountLifecycleTests(unittest.TestCase):
+    """Which mount words each lifecycle may bind."""
+
+    def test_run_tong_may_not_mount_the_tmux_socket(self):
+        error = tongs.mount_lifecycle_error("tmux-socket:ro", tongs.TMUX_MOUNT, "run")
+        self.assertIn("'run' tong may not mount the tmux socket", error)
+
+    def test_run_tong_may_mount_its_workspace_volumes_and_the_docker_socket(self):
+        for word in (tongs.WORKSPACE_MOUNT, tongs.VOLUME_MOUNT, tongs.SOCKET_MOUNT):
+            self.assertIsNone(tongs.mount_lifecycle_error(word, word, "run"), word)
+
+
 class TmuxSocketTests(unittest.TestCase):
     """Resolving the launcher's `$TMUX`/`$TMUX_PANE` into the directory to bind and the tong's env."""
 

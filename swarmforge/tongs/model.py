@@ -19,7 +19,9 @@ USER, ORG, REPO, WORKSPACE = "user", "org", "repo", "workspace"
 LAYERS = (USER, ORG, REPO, WORKSPACE)
 TRUSTED_LAYERS = frozenset({USER, ORG, REPO})
 
-LIFECYCLES = frozenset({"session", "shared"})
+# A one-off foreground tool rather than a sidecar.
+RUN_LIFECYCLE = "run"
+LIFECYCLES = frozenset({"session", "shared", RUN_LIFECYCLE})
 INTERFACE_KINDS = frozenset({"mcp", "port", "volume", "none"})
 READINESS_MODES = frozenset({"tcp", "healthcheck", "none"})
 TRANSPORTS = frozenset({"http"})  # http only in v1 (stdio defeats the purpose)
@@ -45,6 +47,11 @@ SESSION_HANDLE_ENV = "SWARMFORGE_SESSION_HANDLE"
 def workspace_key(workspace):
     """The key a checkout's approvals and volumes are stored under: its path, symlinks resolved."""
     return os.path.realpath(workspace)
+
+
+def is_run_tong(defn):
+    """True if a definition declares `lifecycle: run`."""
+    return isinstance(defn, dict) and defn.get("lifecycle") == RUN_LIFECYCLE
 
 
 def warn(message):

@@ -90,6 +90,16 @@ class SessionNetworkTests(unittest.TestCase):
         self.assertEqual(plan["session_aliases"], [("github-creds", ["github"])])
         self.assertEqual(plan["shared_connect"], [("ollama", ["ollama"])])
 
+    def test_run_tong_is_neither_aliased_nor_connected(self):
+        run = {"lifecycle": "run", "image": "x", "interface": {"kind": "port", "port": 80}}
+        merged = {
+            "github-creds": {"source": tongs.REPO, "definition": def_of(GITHUB_TONG)},
+            "tool": {"source": tongs.REPO, "definition": run},
+        }
+        plan = tongs.plan_network(merged, "opencode-net", "wt")
+        self.assertEqual(plan["session_aliases"], [("github-creds", ["github"])])
+        self.assertEqual(plan["shared_connect"], [])
+
     def test_portless_session_tongs_force_a_network_but_get_no_alias(self):
         merged = {
             "watcher": {"source": tongs.REPO, "definition": def_of(NONE_TONG)},

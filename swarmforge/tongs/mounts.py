@@ -18,6 +18,7 @@ from swarmforge.names import canonical_path, name_hint
 from .model import (
     ORG,
     REPO,
+    RUN_LIFECYCLE,
     SESSION_HANDLE_ENV,
     SOCKET_MOUNT,
     TMUX_MOUNT,
@@ -266,14 +267,18 @@ def mount_lifecycle_error(mount, word, lifecycle):
     """Why a mount is refused for the tong's lifecycle, or None if it is fine.
 
     A `shared` container is reused by later sessions, so a `SESSION_ONLY_MOUNTS`
-    word would carry one session's binding into the next. A missing or unknown
-    lifecycle is left to validation.
+    word would carry one session's binding into the next. A `run` tong may not
+    mount the tmux socket: it serves no anvil session for the grant to name. A
+    missing or unknown lifecycle is left to validation.
     """
     if word in SESSION_ONLY_MOUNTS and lifecycle == "shared":
         what = SESSION_ONLY_MOUNTS[word]
         return ("mount %r: a 'shared' tong may not mount the %s; its container is "
                 "reused across sessions, so it would carry one session's %s into "
                 "the next" % (mount, what, what))
+    if word == TMUX_MOUNT and lifecycle == RUN_LIFECYCLE:
+        return ("mount %r: a 'run' tong may not mount the %s; it serves no anvil "
+                "session for the grant to name" % (mount, SESSION_ONLY_MOUNTS[word]))
     return None
 
 
