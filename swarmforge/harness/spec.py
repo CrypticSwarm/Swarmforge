@@ -3,6 +3,7 @@
 import dataclasses
 import os
 import shutil
+import types
 
 
 @dataclasses.dataclass(frozen=True)
@@ -200,6 +201,9 @@ class HarnessSpec:
     # Container paths outside the home to hand to the anvil uid.
     extra_chown_paths: tuple
 
+    # Per-org setting key -> the harness.mk variable it sets; "data_dir" always.
+    org_settings: object = dataclasses.field(hash=False)
+
     # Hook `(dest_dir, emitted, home)` run after every agent file is written.
     finalize_agents: object = finalize_agents
 
@@ -223,3 +227,8 @@ class HarnessSpec:
 
     # Hook `(ctx, argv, env) -> (argv, env)` run last, as the anvil user.
     pre_exec: object = pre_exec
+
+    def __post_init__(self):
+        """Freeze `org_settings` into a read-only mapping."""
+        object.__setattr__(
+            self, "org_settings", types.MappingProxyType(dict(self.org_settings)))

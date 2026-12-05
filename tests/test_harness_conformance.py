@@ -9,8 +9,9 @@ start.
 
 What is checked is the whole span a harness is driven through: the descriptor
 it declares, a container root phase run over staged layers, the MCP fragment
-it shapes and how that fragment reaches it, the exec that starts it, and the
-`docker run` argv its make target records.
+it shapes and how that fragment reaches it, the exec that starts it, the
+`docker run` argv its make target records, and the make variables its org
+settings name.
 
 Nothing here may write outside the temporary directory: the harnesses that pin
 a destination under /run/swarmforge have that destination, the paths they hand
@@ -25,11 +26,13 @@ import dataclasses
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
@@ -116,6 +119,22 @@ def command_document(layer):
 def specs():
     """Every registered harness name paired with the spec it declares."""
     return [(name, harness.get(name).SPEC) for name in harness.names()]
+
+
+HARNESS_PACKAGE_DIR = os.path.dirname(os.path.abspath(harness.__file__))
+
+MAKE_ASSIGNMENT = re.compile(
+    r"^([A-Za-z_][A-Za-z0-9_]*)[ \t]*(?:\?|\+|!|:{1,3})?=[ \t]*(.*?)[ \t]*$",
+    re.MULTILINE)
+
+
+def harness_mk_assignments(name):
+    """Every value harness.mk assigns each variable, in file order."""
+    text = read_file(os.path.join(HARNESS_PACKAGE_DIR, name, "harness.mk"))
+    found = {}
+    for variable, value in MAKE_ASSIGNMENT.findall(text):
+        found.setdefault(variable, []).append(value)
+    return found
 
 
 class DescriptorContract(unittest.TestCase):
@@ -280,6 +299,33 @@ class DescriptorContract(unittest.TestCase):
                     self.assertTrue(
                         callable(getattr(spec, field)),
                         "%s.%s is not callable" % (name, field))
+
+    def test_org_settings_map_setting_names_to_make_variables(self):
+        """Keys are what an org file spells and values are passed to make as
+        `VAR=value`: a key no org file can spell is unreachable, and a value
+        that is not a make variable name sets nothing."""
+        for name, spec in specs():
+            with self.subTest(harness=name):
+                self.assertIsInstance(spec.org_settings, Mapping)
+                hash(spec)
+                for key, variable in spec.org_settings.items():
+                    self.assertTrue(
+                        isinstance(key, str) and key.isidentifier()
+                        and key.islower(),
+                        "%s accepts an org key no file spells: %r"
+                        % (name, key))
+                    self.assertTrue(
+                        isinstance(variable, str) and variable.isidentifier()
+                        and variable.isupper(),
+                        "%s sets a name that is no make variable: %r"
+                        % (name, variable))
+
+    def test_every_harness_accepts_an_org_data_dir(self):
+        """Whether two orgs share a login is decided per harness, so every
+        harness has to let an org choose its own data dir."""
+        for name, spec in specs():
+            with self.subTest(harness=name):
+                self.assertIn("data_dir", spec.org_settings)
 
 
 class ContainerRun(unittest.TestCase):
@@ -842,7 +888,7 @@ class RegistryLayout(unittest.TestCase):
     """
 
     def setUp(self):
-        self.package_dir = os.path.dirname(os.path.abspath(harness.__file__))
+        self.package_dir = HARNESS_PACKAGE_DIR
 
     def harness_dirs(self):
         return sorted(
@@ -865,6 +911,38 @@ class RegistryLayout(unittest.TestCase):
                     path = os.path.join(self.package_dir, name, filename)
                     self.assertTrue(
                         os.path.isfile(path), "%s has no %s" % (name, filename))
+
+
+class OrgSettingsMakeInterface(unittest.TestCase):
+    """The org settings a spec declares are variables its harness.mk reads.
+
+    A setting is delivered as a `VAR=value` override on the run target: a
+    variable harness.mk never defines is an override make accepts and nothing
+    reads, so the org's choice silently falls back to the shared default.
+    """
+
+    def test_every_org_setting_names_a_variable_the_harness_mk_assigns_once(self):
+        """Make keeps a variable's last assignment, so a second one would
+        quietly replace the default the next test reads."""
+        for name, spec in specs():
+            assigned = harness_mk_assignments(name)
+            for key, variable in spec.org_settings.items():
+                with self.subTest(harness=name, setting=key):
+                    self.assertEqual(
+                        len(assigned.get(variable, [])), 1,
+                        "%s's %s sets %s, which harness.mk must assign once"
+                        % (name, key, variable))
+
+    def test_the_data_dir_defaults_to_the_shared_layout(self):
+        """The data dir defaults to `$(HOME)/.local/share/<name>`, so a
+        per-org dir can be derived from the shared default by one rule for
+        every harness."""
+        for name, spec in specs():
+            with self.subTest(harness=name):
+                variable = spec.org_settings["data_dir"]
+                self.assertEqual(
+                    harness_mk_assignments(name).get(variable),
+                    ["$(HOME)/.local/share/%s" % name])
 
 
 if __name__ == "__main__":

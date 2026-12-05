@@ -73,6 +73,7 @@ def fake_spec(**overrides):
         mcp_merge=Waiver("nothing merges the fragment into a config file"),
         agent_emitter=Waiver("no emitter is defined"),
         extra_chown_paths=(),
+        org_settings={"data_dir": "FAKE_DATA_DIR"},
     )
     fields.update(overrides)
     return HarnessSpec(**fields)

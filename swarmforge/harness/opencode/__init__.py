@@ -58,4 +58,5 @@ SPEC = HarnessSpec(
     mcp_merge="json-replace-mcp",
     agent_emitter=agent_emitter,
     extra_chown_paths=(),
+    org_settings={"data_dir": "DATA_DIR", "profile": "PROFILE"},
 )
