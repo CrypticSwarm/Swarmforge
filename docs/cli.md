@@ -66,7 +66,7 @@ The `oc` alias that `install.sh` adds is `swarmforge launch opencode`, so make o
 ## Creating and editing an org
 
 `swarmforge org add --name NAME [--path ORG_ROOT] [--data-dir HARNESS[=DIR]]... [--repo [NAME=]PATH]...` writes a new [org file](orgs.md#creating-an-org) and prints its path.
-`swarmforge org repo add ORG PATH [--name NAME]` and `swarmforge org repo remove ORG NAME` change the repos an [org](orgs.md#repos) lists.
+`swarmforge org repo add --org ORG [PATH] [--name NAME]` and `swarmforge org repo remove [--org ORG] [NAME]` change the repos an [org](orgs.md#repos) lists; both default to the repo holding the current directory.
 `swarmforge org list`, `swarmforge org show NAME`, and `swarmforge org which [PATH]` print what the org files hold and which org a directory gets; see [Checking it](orgs.md#checking-it).
 
 ## Running a harness from a worktree
