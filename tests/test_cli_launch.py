@@ -29,6 +29,7 @@ class LaunchCase(LayoutCase):
             "harnesses:\n"
             "  claude:\n"
             "    data_dir: /org/claude\n"
+            "    args: --model opus\n"
             "  opencode:\n"
             "    data_dir: /org/opencode\n"
             "    profile: work\n"
@@ -75,13 +76,20 @@ class ArgvTests(LaunchCase):
             "opencode", self.repo, "SWARMFORGE_ORG_CONFIG_ROOT=/org/root",
             "GITCONFIG_FILE=/org/git$$config", "DATA_DIR=/org/opencode",
             "PROFILE=work"))
-        self.assertEqual(self.launch("claude")[1][-1], "CLAUDE_DATA_DIR=/org/claude")
+        self.assertEqual(self.launch("claude")[1][-2:], [
+            "CLAUDE_DATA_DIR=/org/claude", "CLAUDE_ARGS=--model opus"])
 
     def test_a_variable_the_environment_sets_is_left_out(self):
         os.environ.update(DATA_DIR="/mine", GITCONFIG_FILE="")
         self.assertEqual(self.launch("opencode")[1], self.argv(
             "opencode", self.repo, "SWARMFORGE_ORG_CONFIG_ROOT=/org/root",
             "PROFILE=work"))
+
+    def test_the_environment_replaces_the_org_args(self):
+        os.environ["CLAUDE_ARGS"] = "--model sonnet"
+        self.assertEqual(self.launch("claude")[1], self.argv(
+            "claude", self.repo, "SWARMFORGE_ORG_CONFIG_ROOT=/org/root",
+            "GITCONFIG_FILE=/org/git$$config", "CLAUDE_DATA_DIR=/org/claude"))
 
     def test_dollars_are_doubled_in_every_value(self):
         project = self.path("a$b")

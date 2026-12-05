@@ -201,7 +201,7 @@ class HarnessSpec:
     # Container paths outside the home to hand to the anvil uid.
     extra_chown_paths: tuple
 
-    # Per-org setting key -> the harness.mk variable it sets; "data_dir" always.
+    # Per-org setting key -> the harness.mk variable it sets.
     org_settings: object = dataclasses.field(hash=False)
 
     # Hook `(dest_dir, emitted, home)` run after every agent file is written.

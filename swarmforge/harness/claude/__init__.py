@@ -364,7 +364,7 @@ SPEC = HarnessSpec(
     ),
     agent_emitter=agent_emitter,
     extra_chown_paths=("/run/swarmforge/claude-config",),
-    org_settings={"data_dir": "CLAUDE_DATA_DIR"},
+    org_settings={"data_dir": "CLAUDE_DATA_DIR", "args": "CLAUDE_ARGS"},
     finalize_config=finalize_config,
     link_state=link_state,
     root_setup=root_setup,

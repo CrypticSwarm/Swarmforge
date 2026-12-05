@@ -320,12 +320,14 @@ class DescriptorContract(unittest.TestCase):
                         "%s sets a name that is no make variable: %r"
                         % (name, variable))
 
-    def test_every_harness_accepts_an_org_data_dir(self):
-        """Whether two orgs share a login is decided per harness, so every
-        harness has to let an org choose its own data dir."""
+    def test_every_harness_accepts_an_org_data_dir_and_args(self):
+        """Whether two orgs share a login, and which flags such as a model
+        they launch with, are decided per harness, so every harness has to
+        let an org choose both."""
         for name, spec in specs():
-            with self.subTest(harness=name):
-                self.assertIn("data_dir", spec.org_settings)
+            for key in ("data_dir", "args"):
+                with self.subTest(harness=name, setting=key):
+                    self.assertIn(key, spec.org_settings)
 
 
 class ContainerRun(unittest.TestCase):
@@ -943,6 +945,14 @@ class OrgSettingsMakeInterface(unittest.TestCase):
                 self.assertEqual(
                     harness_mk_assignments(name).get(variable),
                     ["$(HOME)/.local/share/%s" % name])
+
+    def test_the_args_default_to_empty(self):
+        """An org's args are the harness's only extra flags, so a launch
+        without them passes the binary nothing extra."""
+        for name, spec in specs():
+            with self.subTest(harness=name):
+                variable = spec.org_settings["args"]
+                self.assertEqual(harness_mk_assignments(name).get(variable), [""])
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ An org is one YAML file, `$SWARMFORGE_USER_ASSETS_DIR/orgs/<name>.yaml` (or
 Every key is optional and any other is refused. A harness accepts the keys its
 spec's `org_settings` declares; `data_dir`, like `root`, `gitconfig` and every
 repo, is a path: `~` expands and a relative path is refused. Paths need not
-exist.
+exist. Every other harness setting is a string, passed verbatim.
 
 Only the user layer and the listed repos are read, never the workspace: a
 repository that could name its org would be handed that org's trusted tongs.
