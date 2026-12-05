@@ -4,7 +4,7 @@
 
 - [Installation](installation.md) — prerequisites, the install script, pinning an OpenCode release, several aliases against one checkout.
 - [Windows (WSL)](windows.md) — Ubuntu under WSL 2 with Docker Desktop, set up to run the installation steps.
-- [swarmforge CLI](cli.md) — `swarmforge clone` and `swarmforge init`, the worktree layout they create, and `swarmforge tmux open`.
+- [swarmforge CLI](cli.md) — `swarmforge clone` and `swarmforge init`, the worktree layout they create, `swarmforge tmux open`, and `swarmforge run`.
 - [Orgs](orgs.md) — one file per org setting its config repo, git identity, and per-harness settings, and which org a launch picks.
 - [Git repos and worktrees](git-guard.md) — the read-only git mounts every session gets, what they stop, and what they do not.
 
@@ -24,7 +24,7 @@
 
 ## Tongs
 
-- [Tongs](tongs/README.md) — what a sidecar tong is, running one, and where definitions live.
+- [Tongs](tongs/README.md) — what a sidecar tong is, running one, the `run` tongs you start by hand, and where definitions live.
 - [Definition format](tongs/definitions.md)
 - [Secret providers](tongs/secrets.md)
 - [First-run approval](tongs/approval.md)

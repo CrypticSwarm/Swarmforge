@@ -3,7 +3,7 @@
 ```yaml
 # ~/.swarmforge/tongs/github-creds.yaml
 description: Holds GitHub credentials, exposes push/PR operations as MCP
-lifecycle: session            # session | shared (required)
+lifecycle: session            # session | shared | run (required)
 image: ghcr.io/example/github-tong@sha256:...   # required; pinned digest recommended
 env:
   GITHUB_TOKEN: ${secret:op:op://Work/github/token}  # resolved on the host launcher
@@ -26,7 +26,7 @@ networks:                     # optional extra pre-existing networks to also joi
 # command: [...]              # optional argv override of the image CMD
 ```
 
-Required fields: `lifecycle`, `image`, and `interface` (with a valid `kind`). Unknown keys are tolerated for forward compatibility.
+Required fields: `lifecycle`, `image`, and `interface` (with a valid `kind`); a [`run` tong](definitions.md#run-tongs) may leave out `interface`. Unknown keys are tolerated for forward compatibility.
 
 `env` may not set any `SWARMFORGE_*` name, as a plain value or a secret reference: the launcher owns that namespace and sets [its values](../reference/environment.md#inside-the-container) on tongs and the anvil.
 
@@ -72,7 +72,7 @@ A `tcp` probe dials the tong's alias from a throwaway container of the anvil ima
 
 Mounts are opt-in **magic words**, never raw host paths. Only four are recognized, each spelled as shown below with the optional access mode (`ro`/`rw`) last:
 
-- `workspace[:/target][:mode]` — bind-mounts the session workspace, at `/workspace` unless an absolute `target` says otherwise (e.g. `workspace:ro`, `workspace:/code`, `workspace:/code:ro`). A custom target lets an image that expects its sources elsewhere be used unmodified (it does not set the working directory — the process still starts in the image's own `WORKDIR`). A target is refused unless it is an absolute path free of whitespace, and refused if it resolves to `/`, overlaps another of the tong's mounts, or overlaps a path the tong's own wiring occupies — the secret-delivery tmpfs at `/run/swarmforge` and the `/bin/sh` its wrapper execs (for a tong with secret references), the docker socket (for a tong that mounts it), or `/run/swarmforge-tmux` (for a tong that mounts the tmux socket). The workspace bind is paired with the same git-dir mounts the anvil gets from `swarmforge/gitguard.py`: read-only guards over the config and hooks the host's git obeys, and — when the workspace is a linked worktree or another checkout whose git dir lives outside it — that git dir at its own absolute path, which is where the checkout's `.git` pointer file says to look (without it, git inside the tong fails with "not a git repository"). The one mount the anvil gets and a tong does not is the restated worktree registration — a tong keeps the host's copy, so `git worktree list` inside one names the checkout by its host path (the [git guard](../git-guard.md) has the rest). When every `workspace` mount is `ro`, the ride-along git-dir mounts are forced read-only too.
+- `workspace[:/target][:mode]` — bind-mounts the session workspace, at `/workspace` unless an absolute `target` says otherwise (e.g. `workspace:ro`, `workspace:/code`, `workspace:/code:ro`). A custom target lets an image that expects its sources elsewhere be used unmodified (it does not set the working directory — the process still starts in the image's own `WORKDIR` — except in a [`run` tong](definitions.md#run-tongs)). A target is refused unless it is an absolute path free of whitespace, and refused if it resolves to `/`, overlaps another of the tong's mounts, or overlaps a path the tong's own wiring occupies — the secret-delivery tmpfs at `/run/swarmforge` and the `/bin/sh` its wrapper execs (for a tong with secret references), the docker socket (for a tong that mounts it), or `/run/swarmforge-tmux` (for a tong that mounts the tmux socket). The workspace bind is paired with the same git-dir mounts the anvil gets from `swarmforge/gitguard.py`: read-only guards over the config and hooks the host's git obeys, and — when the workspace is a linked worktree or another checkout whose git dir lives outside it — that git dir at its own absolute path, which is where the checkout's `.git` pointer file says to look (without it, git inside the tong fails with "not a git repository"). The one mount the anvil gets and a tong does not is the restated worktree registration — a tong keeps the host's copy, so `git worktree list` inside one names the checkout by its host path (the [git guard](../git-guard.md) has the rest). When every `workspace` mount is `ro`, the ride-along git-dir mounts are forced read-only too.
 - `docker-socket[:mode]` — bind-mounts the host docker socket onto the same path inside the container (so it takes no target). This is full host docker control and is always called out explicitly in the workspace approval prompt; it is the grant a broker tong needs.
 - `volume:<name>:/target[:mode]` — mounts a docker **named volume** at `target`, for state the tong keeps between containers (a model store, a cache). The name comes first and is at most 64 letters, digits, `.` and `-`, starting with a letter or digit; the target is required and held to the same rules as a `workspace` target, may not overlap the git dir that a `workspace` mount brings along, and a tong mounts each volume only once. Docker creates the volume on first use and seeds a new, empty one with whatever the image has at `target`. Only that first seeding happens: a later image's files at `target` never replace what the volume holds, so point `target` at a data directory, not at files the image ships. The launcher never removes a volume; remove one by hand with `docker volume rm <volume>` (`docker volume ls --filter name=swarmforge-volume-` lists them). A `volume:` mount is private to its tong; it is unrelated to `interface.kind: volume`, which would share a volume with the anvil and is not wired up yet.
 - `tmux-socket[:ro]` — binds the directory holding the launcher's tmux socket at `/run/swarmforge-tmux`. Through it the tong reaches every tmux server you run there (the launcher's, and any you started with `-L`) and can run any command on the host as you: as strong a grant as the docker socket, and the approval prompt calls it out the same way. It is always read-only (`tmux-socket:rw` is refused), which only stops the tong replacing the sockets; it limits nothing done through a server. It takes no target, and binding the directory rather than the socket survives a tmux server restart. It is `session`-only (see [Lifecycle](README.md#lifecycle)). The launcher must run in a tmux pane whose socket sits in tmux's own `tmux-<uid>` directory under `$TMUX_TMPDIR` or `/tmp`; a socket at a custom `-S` path is refused, since binding its directory could expose any host directory. That directory must be as tmux leaves it: reached through no symlink, owned by you, mode `0700`, and holding the socket `$TMUX` names, with every directory above it owned by root or you and not writable by group or others unless sticky (as `/tmp` is), so no other user can swap it before docker binds it. Any failure stops the launch before anything starts. The check runs on the launcher's filesystem, so a remote `DOCKER_HOST` is not supported for this mount. The tong gets `TMUX`, `TMUX_PANE`, `SWARMFORGE_SESSION_HANDLE`, and `SWARMFORGE_WORKSPACE_HOST_PATH` ([environment reference](../reference/environment.md#inside-the-container)), and its process must run as your host uid or as root to connect.
@@ -81,7 +81,7 @@ Mounts are opt-in **magic words**, never raw host paths. Only four are recognize
 
 The docker volume is named `swarmforge-volume-[<hint>-]<digest>_<name>`. The hint is the tong's filename made docker-safe and cut to 32 characters, only for reading. The digest, a 128-bit SHA-256 prefix over the tong's exact filename and its scope, is the identity, so two tongs share a volume only with the same filename and scope. The scope depends on the tong's layer:
 
-- **org** — the org's tongs directory. This applies to both lifecycles.
+- **org** — the org's tongs directory, whatever the lifecycle.
 - **workspace** — the checkout's top-level path, with symlinks resolved. A clone or worktree at another path gets its own volume; a later checkout at the same path, even of a different repository, inherits it, as it does the approvals. Deleting a checkout leaves its volumes behind. A workspace tong that mounts a volume may not be `shared`: its container would be reused by other checkouts, still mounting this one's volume.
 - **user** and **repo** — this machine, across every checkout, so anything such a tong copies from one workspace is visible in the others. A repo tong and the same-named user tong it replaces use one volume.
 
@@ -123,3 +123,30 @@ resources:
 ```
 
 The anvil gets `SWARMFORGE_TONG_MODELS_HOST=models` and `SWARMFORGE_TONG_MODELS_PORT=8000`, and the store lives in the volume `swarmforge-volume-models-<digest>_store`.
+
+## Run tongs
+
+A `lifecycle: run` tong is a tool you run by hand with [`swarmforge run`](../cli.md#running-a-tong), not a sidecar.
+Package installs are the common case: the install scripts they run, a compromised dependency's included, see only the tong's mounts — here the checkout and the npm cache — not your home directory, SSH keys, cloud credentials, or browser profiles.
+
+```yaml
+# ~/.swarmforge/tongs/npm.yaml
+lifecycle: run
+image: node@sha256:7cac8c49096be811e6fd4b965ace0998580f863837b09ad882cc236c461ac48a  # node:26 (26.14.0, Debian trixie)
+entrypoint: [npm]             # ARGS then replace command:, as in docker
+mounts:
+  - workspace
+  - volume:cache:/root/.npm   # the image runs as root
+```
+
+No anvil reaches it, so the definition is narrower:
+
+- `interface` is optional and, if present, must be `kind: none`.
+- `readiness` and `interface.aliases` are refused.
+- `networks` is optional. Without it the tong is on docker's default bridge, which gives it outbound access; with it the tong joins every network listed, under no alias.
+- `workspace`, `volume:`, and `docker-socket` mounts are allowed, and volumes are named and scoped [as above](definitions.md#volume-naming-and-scope). `tmux-socket` is refused: there is no anvil session for the grant to name.
+
+The arguments after the tong's name replace `command:` (or the image CMD when it declares none) and keep the entrypoint, as `docker run IMAGE ARGS` does; with none, `command:` applies. So `swarmforge run npm install` needs an image whose entrypoint is `npm`, or `entrypoint: [npm]` in the definition.
+
+A tong that mounts `workspace` starts in the current directory's place under the first such mount: run from `<workspace>/web`, it starts in `/workspace/web`.
+No field sets the container's user, so under rootful docker on Linux what the tong writes there, `node_modules` here, is owned by the image's user: root in the official `node` images.

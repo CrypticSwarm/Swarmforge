@@ -1,7 +1,7 @@
 # swarmforge CLI
 
 `swarmforge`, the command [`install.sh`](../README.md) puts on your `PATH`, checks
-setup, creates git repos laid out for worktrees, opens them in tmux, and launches harnesses.
+setup, creates git repos laid out for worktrees, opens them in tmux, launches harnesses, and runs tool tongs.
 
 - `swarmforge doctor` reports readiness without changing the host; add `--json` for structured output.
 - `swarmforge setup` guides installation with confirmation before each action.
@@ -69,6 +69,37 @@ swarmforge launch opencode -- -n          # make options go after --
 `launch HARNESS` runs `make run_HARNESS PROJECT_DIR=$(pwd)` against this checkout's Makefile, replacing itself with make.
 When the directory belongs to an [org](orgs.md#which-org-applies), it adds [that org's variables](orgs.md#what-each-key-sets).
 The `oc` alias that `install.sh` adds is `swarmforge launch opencode`, so make options need `--` there too: `oc -- -n`, while `oc PROFILE=x` works as before.
+
+## Running a tong
+
+```bash
+swarmforge run                            # list the runnable tongs and their layers
+swarmforge run npm install
+swarmforge run npm ci
+swarmforge run --org acme npm run build
+cd web && swarmforge run npm install      # installs into /workspace/web
+swarmforge run npm ls --json < /dev/null > deps.json
+```
+
+`run [--org NAME] [--no-prompt] [TONG [ARGS...]]` runs a [`lifecycle: run` tong](tongs/definitions.md#run-tongs) as a one-off container attached to your terminal, and removes it when it exits.
+TONG is looked up in the tongs a launch from the current directory sees: the user, org, repo, and workspace [layers](tongs/README.md#where-definitions-live), merged, with the org picked as `launch` picks it or named by `--org`.
+With no TONG it lists the runnable tongs, each with the layer it comes from.
+Only TONG is validated, so a broken definition elsewhere does not stop it.
+
+Options go before TONG; everything after it goes to the tong, so `--` is optional.
+ARGS and the working directory are mapped as [Run tongs](tongs/definitions.md#run-tongs) describes, with the workspace being the checkout holding the current directory, or the current directory itself outside a checkout.
+A workspace tong asks for [approval](tongs/approval.md) as at a launch, and `--no-prompt` refuses an unapproved one instead.
+Secrets are resolved on the host, where your provider CLI can prompt, and delivered as they are to a sidecar ([Secret providers](tongs/secrets.md)).
+
+The container gets `-it` when stdin is a terminal and `-i` otherwise, so input can be piped in.
+With a terminal on stdin the tong's stderr is merged into its stdout with CRLF line endings, so to capture its output cleanly give stdin a non-terminal, such as `< /dev/null`.
+`run` exits with the tong's status, or 128 + n when signal n ends the run; it exits 1 when it refuses or fails around the run: TONG not runnable or invalid, not approved, a bad provider table, or a docker or secret error.
+
+Each run's container is named `swarmforge-run-<tong>-<id>`, with `<tong>` made docker-safe, and labelled `swarmforge.tong.name` with the exact name and `swarmforge.run.launch=<id>`.
+It is removed on every way out except those that [skip teardown](tongs/README.md#quick-start-run-a-tong).
+`docker ps -a --filter label=swarmforge.run.launch` lists every run's container, live ones included, so remove with `docker rm -f` only those whose run is gone.
+
+`run` is meant for you at a terminal, not for agents.
 
 ## Creating and editing an org
 

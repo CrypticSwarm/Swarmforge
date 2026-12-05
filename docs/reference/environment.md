@@ -149,7 +149,8 @@ What each target runs is in [Testing](../development/testing.md).
 
 The launcher reads `SWARMFORGE_USER_ASSETS_DIR` from its own environment too, as the fallback root for `approvals.json` and `secret-providers.yaml` when a call passes neither `--approvals` nor `--providers`. It also reads `TMUX`, `TMUX_PANE`, and `TMUX_TMPDIR`, which only a [`tmux-socket`](../tongs/definitions.md#mounts) tong uses; `make` passes them through unchanged.
 
-`swarmforge launch`, `doctor`, and `setup` read `SWARMFORGE_ORG`, which names the [org](../orgs.md) to use, and look for org files in `orgs/` under `SWARMFORGE_USER_ASSETS_DIR`, which is also where `swarmforge org repo` edits them.
+`swarmforge launch`, `run`, `doctor`, and `setup` read `SWARMFORGE_ORG`, which names the [org](../orgs.md) to use, and look for org files in `orgs/` under `SWARMFORGE_USER_ASSETS_DIR`, which is also where `swarmforge org repo` edits them.
+`swarmforge run` reads the tong layer variables, `SWARMFORGE_USER_ASSETS_DIR`, `SWARMFORGE_ORG_CONFIG_ROOT`, `SWARMFORGE_ORG_ASSETS_DIR`, and `SWARMFORGE_REPO_TONGS_DIR`, from its environment, with the defaults a launch gives them.
 
 [`swarmforge clone` and `swarmforge init`](../cli.md) drop `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, and `GIT_NAMESPACE` from the environment they hand git, since `git -C` does not override them.
 

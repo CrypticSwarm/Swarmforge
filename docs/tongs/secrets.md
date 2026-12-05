@@ -17,7 +17,7 @@ Each value is an argv template; the literal token `{ref}` in any element is repl
 A missing file means no providers are configured, so any secret reference fails loudly rather than resolving to an empty value.
 
 Reference a secret from a tong's `env:` as `${secret:<provider>:<ref>}`, for example `${secret:op:op://Work/github/token}`.
-Because the launcher runs in your terminal before the anvil starts, interactive unlocks (`op signin`, biometric prompts) work for free.
+Because the launcher runs in your terminal before any tong starts, interactive unlocks (`op signin`, biometric prompts) work for free.
 
 **Several values from one call.** `${secret:<provider>:<ref>#<key>}` takes the string `<key>` member of a provider that prints a JSON object; the key follows the last `#`, so a ref may itself contain `#` only when a key is selected, and a plain ref containing `#` is reached through an `overrides` entry under a `#`-free name. `overrides` and `{ref}` see the ref without its `#<key>`. A launch runs each provider command once per `<provider>:<ref>` and reuses its output, so values minted together stay together:
 
