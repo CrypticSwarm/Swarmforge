@@ -240,11 +240,33 @@ class ValidationTests(unittest.TestCase):
 
     def test_tmux_launcher_env_as_a_secret_rejected(self):
         # A FIFO-delivered secret is exported after `-e`, so it would beat the launcher.
-        for name in ("TMUX", "TMUX_PANE", "SWARMFORGE_SESSION_HANDLE"):
+        for name in ("TMUX", "TMUX_PANE"):
             defn = self._base(mounts=["tmux-socket"], env={name: "${secret:op:r}"})
             errors = tongs.validate_tong("t", defn)
             self.assertTrue(
                 any("the launcher sets" in e and name in e for e in errors), (name, errors))
+
+    def test_swarmforge_env_rejected_plain_or_secret(self):
+        for env in ({"SWARMFORGE_WORKSPACE_HOST_PATH": "/"},
+                    {"SWARMFORGE_WORKSPACE_HOST_PATH": "${secret:op:r}"},
+                    {"SWARMFORGE_TONG_GITHUB_HOST": "evil"}):
+            name = next(iter(env))
+            errors = tongs.validate_tong("t", self._base(mounts=["docker-socket"], env=env))
+            self.assertEqual(
+                errors, ["t: env %r: the launcher owns the SWARMFORGE_* names, so a "
+                         "definition may not set them" % name], env)
+
+    def test_session_handle_secret_on_tmux_tong_reported_once(self):
+        defn = self._base(mounts=["tmux-socket"],
+                          env={"SWARMFORGE_SESSION_HANDLE": "${secret:op:r}"})
+        errors = tongs.validate_tong("t", defn)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("the launcher owns", errors[0])
+
+    def test_non_swarmforge_env_accepted(self):
+        for env in ({"SWARMFORGE": "1"}, {"MY_SWARMFORGE_TOKEN": "${secret:op:r}"},
+                    {"LOG_LEVEL": "info"}):
+            self.assertEqual(tongs.validate_tong("t", self._base(env=env)), [], env)
 
     def test_tmux_launcher_env_accepted_unless_a_secret_on_a_tmux_tong(self):
         for mounts, env in ((["tmux-socket"], {"TMUX_PANE": "%1"}),

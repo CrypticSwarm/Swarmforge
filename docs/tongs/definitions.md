@@ -28,6 +28,8 @@ networks:                     # optional extra pre-existing networks to also joi
 
 Required fields: `lifecycle`, `image`, and `interface` (with a valid `kind`). Unknown keys are tolerated for forward compatibility.
 
+`env` may not set any `SWARMFORGE_*` name, as a plain value or a secret reference: the launcher owns that namespace and sets [its values](../reference/environment.md#inside-the-container) on tongs and the anvil.
+
 ## Interface kinds
 
 The `interface:` block drives what gets injected into the anvil, how readiness is checked, and what plumbing is wired up:

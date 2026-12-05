@@ -156,10 +156,10 @@ def tong_run_argv(
     FIFO instead.
     A `session` tong that mounts `docker-socket` (a broker) or `tmux-socket` also
     receives `SWARMFORGE_WORKSPACE_HOST_PATH` so the workers it spawns can be
-    given the session workspace; a tong that sets that name itself keeps its own
-    value. A `shared` tong does not get it -- its container is reused across
-    sessions, so a per-session workspace path would be stale (and a leak) for
-    later ones.
+    given the session workspace, over any value the definition sets (validation
+    refuses it there). A `shared` tong does not get it -- its container is reused
+    across sessions, so a per-session workspace path would be stale (and a leak)
+    for later ones.
 
     Only a `tmux-socket` tong uses `tmux_server` (from `resolve_tmux_server`) and
     `session_handle`, as its mount source and its `TMUX_LAUNCHER_ENV`. Those
@@ -211,7 +211,7 @@ def tong_run_argv(
                 effective_env[key] = launcher_env[key]
     has_socket = mounts_tmux or mounts_word(defn, SOCKET_MOUNT)
     if workspace and has_socket and defn.get("lifecycle") == "session":
-        effective_env.setdefault(WORKSPACE_HOST_ENV, workspace)
+        effective_env[WORKSPACE_HOST_ENV] = workspace
     for key in sorted(effective_env):
         argv += ["-e", "%s=%s" % (key, effective_env[key])]
     tmux_socket_dir = tmux_server.host_dir if tmux_server else None
