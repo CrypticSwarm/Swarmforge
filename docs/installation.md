@@ -21,7 +21,7 @@ python3 bin/swarmforge setup
 3. Optionally run the existing shell installer. It links the CLI and appends the `oc` alias.
 4. Optionally build each missing image through its existing Make target.
 5. Optionally start a temporary container to check the image, harness executable, and read-only project mount.
-6. Review the final report and launch command. Complete the harness's login in that session.
+6. Review the final report and the `swarmforge launch` command. Complete the harness's login in that session.
 
 Each action defaults to **no**. Setup requires an interactive terminal; EOF never
 consents to an action. It does not run a package manager, use `sudo`, edit Git

@@ -113,6 +113,8 @@ def run(options):
     doctor.display(report)
     print("\nResolve failed checks before launching." if report.exit_code else
           "\nNext: launch from your project and complete the harness login.")
+    org = ["--org", options.org] if options.org else []
     for name in selected:
-        print(shlex.join(doctor.make_command(checkout, project, "run_" + name)))
+        print(shlex.join(["cd", str(project)]) + " && "
+              + shlex.join([str(checkout / "bin/swarmforge"), "launch", name, *org]))
     return report.exit_code
