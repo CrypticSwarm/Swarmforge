@@ -175,7 +175,7 @@ class _TerminationTrap:
 
     Only the first signal is kept in `received`; later ones are dropped. It
     raises unless `deferred` is entering or leaving, when it is only recorded
-    for `main` to turn into the exit status. SIGINT is left alone.
+    for `run_trapped` to turn into the exit status. SIGINT is left alone.
     """
 
     def __init__(self):
@@ -232,6 +232,36 @@ def _termination_signals_raise():
         for signum, handler in previous.items():
             # None means a handler installed outside Python; the default is the best match.
             signal.signal(signum, signal.SIG_DFL if handler is None else handler)
+
+
+def run_trapped(start):
+    """Call `start(teardown_guard)` and map how it ends to an exit code.
+
+    SIGHUP/SIGTERM unwind `start` through its teardown (see
+    `_termination_signals_raise`); `teardown_guard` is the trap's `deferred`.
+    Its return value is the exit code; a trapped signal gives 128 + signum,
+    Ctrl-C gives 130 even if a signal followed, and an `OrchestrationError`,
+    `DockerError` or `SecretResolutionError` is reported in one line and gives
+    1, or the signal's code if one arrived first.
+    """
+    # Outermost, so a signal landing in an except clause is caught too.
+    try:
+        with _termination_signals_raise() as trap:
+            try:
+                rc = start(trap.deferred)
+            except (OrchestrationError, DockerError, SecretResolutionError) as exc:
+                # Nothing written after a hangup: the terminal may be gone.
+                if trap.received is not None:
+                    return 128 + trap.received
+                tongs.warn(str(exc))
+                return 1
+            except KeyboardInterrupt:
+                return 130
+            if trap.received is not None:
+                return 128 + trap.received
+            return rc
+    except TerminationSignal as exc:
+        return 128 + exc.signum
 
 
 def main(argv):
@@ -296,25 +326,7 @@ def main(argv):
         tongs.warn(str(exc))
         return 1
 
-    # Outermost, so a signal landing in an except clause is caught too.
-    try:
-        with _termination_signals_raise() as trap:
-            try:
-                rc = run_with_tongs(
-                    merged, anvil_cmd, opts, docker=DockerCLI(), providers=providers,
-                    teardown_guard=trap.deferred,
-                )
-            except (OrchestrationError, DockerError, SecretResolutionError) as exc:
-                # Nothing written after a hangup: the terminal may be gone.
-                if trap.received is not None:
-                    return 128 + trap.received
-                tongs.warn(str(exc))
-                return 1
-            except KeyboardInterrupt:
-                # 128 + SIGINT, even if a HUP/TERM followed.
-                return 130
-            if trap.received is not None:
-                return 128 + trap.received
-            return rc
-    except TerminationSignal as exc:
-        return 128 + exc.signum
+    return run_trapped(lambda teardown_guard: run_with_tongs(
+        merged, anvil_cmd, opts, docker=DockerCLI(), providers=providers,
+        teardown_guard=teardown_guard,
+    ))
