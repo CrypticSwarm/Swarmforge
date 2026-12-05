@@ -19,12 +19,17 @@ exist. Every other harness setting is a string, passed verbatim.
 
 Only the user layer and the listed repos are read, never the workspace: a
 repository that could name its org would be handed that org's trusted tongs.
+
+`add_repo` and `remove_repo` change one `repos` entry and keep every other
+line of the file as written, since these files are edited by hand.
 """
 
 import collections
 import dataclasses
 import os
 import re
+import stat
+import tempfile
 
 from swarmforge import harness, worktrees, yamlite
 
@@ -63,9 +68,10 @@ def valid_name(text):
     return isinstance(text, str) and bool(_NAME.fullmatch(text))
 
 
-def _require_name(file, label, text):
+def _require_name(file, label, text, hint=""):
     if not valid_name(text):
-        raise OrgError("%s: %s %r must be %s" % (file, label, text, NAME_RULE))
+        raise OrgError("%s: %s %r must be %s%s"
+                       % (file, label, text, NAME_RULE, hint))
 
 
 def user_assets_dir(env=None):
@@ -167,8 +173,16 @@ def load(name, file):
     _require_name(file, "org name", name)
     try:
         with open(file, encoding="utf-8") as handle:
-            data = yamlite.parse_document(handle.read(), unique=True)
+            text = handle.read()
     except (OSError, ValueError) as exc:
+        raise OrgError("%s: %s" % (file, exc))
+    return _parse(name, file, text)
+
+
+def _parse(name, file, text):
+    try:
+        data = yamlite.parse_document(text, unique=True)
+    except ValueError as exc:
         raise OrgError("%s: %s" % (file, exc))
     unknown = sorted(set(data) - set(KEYS))
     if unknown:
@@ -182,6 +196,14 @@ def load(name, file):
     }
     return Org(name, file, harnesses=harnesses,
                repos=_repos(file, data.get("repos")), **paths)
+
+
+def _require_org(env, known, name):
+    """The org `name` among `known`; OrgError listing the known ones."""
+    if name not in known:
+        raise OrgError("%s: no org %r (known: %s)"
+                       % (orgs_dir(env), name, ", ".join(known) or "none"))
+    return known[name]
 
 
 def load_all(directory):
@@ -244,12 +266,10 @@ def resolve(cwd, env, name=None):
     is None when none does. Only paths are compared; nothing in `cwd` is run
     or read.
     """
-    directory = orgs_dir(env)
-    known = load_all(directory)
+    known = load_all(orgs_dir(env))
     name = name or env.get(ORG_ENV)
-    if name and name not in known:
-        raise OrgError("%s: no org %r (known: %s)"
-                       % (directory, name, ", ".join(known) or "none"))
+    if name:
+        _require_org(env, known, name)
     candidates = {name: known[name]} if name else known
     if not candidates:
         return None
@@ -261,3 +281,164 @@ def resolve(cwd, env, name=None):
     if claims:
         return Resolution(*claims[0])
     return Resolution(known[name], None) if name else None
+
+
+def check_new_repo(env, org_name, name, root, hint=""):
+    """The org `org_name`, after checking it may list `root` as repo `name`.
+
+    The org must exist, `name` must be valid and free in it, and no listed
+    repo's checkouts may overlap `root`'s, as `resolve` reads them; `root`
+    need not exist yet.
+    `hint` is appended to an invalid name's error. OrgError otherwise.
+    """
+    known = load_all(orgs_dir(env))
+    org = _require_org(env, known, org_name)
+    _require_name(org.file, "repo name", name, hint)
+    if name in org.repos:
+        raise OrgError("%s: repos.%s is already %s"
+                       % (org.file, name, org.repos[name]))
+    checkouts = _checkouts(root)
+    for other in known.values():
+        for repo, path in other.repos.items():
+            if checkouts & _checkouts(path):
+                raise OrgError("%s: repos.%s already lists a checkout of %s"
+                               % (other.file, repo, root))
+    return org
+
+
+def add_repo(env, org_name, path, name=None):
+    """List the repository holding `path` in org `org_name`; (name, root).
+
+    The root `worktrees.find_repository` gives is stored, under `name` or else
+    the root's basename, once `check_new_repo` allows it; see `_edit_repos`.
+    """
+    path = os.path.abspath(os.path.expanduser(path))
+    try:
+        root = worktrees.find_repository(path).root
+    except (worktrees.GitError, worktrees.LayoutError):
+        raise OrgError("%s is not inside a git repository" % path) from None
+    hint = ""
+    if name is None:
+        name, hint = os.path.basename(root), "; choose one with --name"
+    org = check_new_repo(env, org_name, name, root, hint)
+    entry = "%s: %s" % (name, _quote(root))
+    _edit_repos(org, lambda lines, block: _add_line(lines, block, entry),
+                {**org.repos, name: os.path.normpath(root)})
+    return name, root
+
+
+def remove_repo(env, org_name, repo_name):
+    """Drop repo `repo_name` from org `org_name`; the checkout is not touched."""
+    org = _require_org(env, load_all(orgs_dir(env)), org_name)
+    if repo_name not in org.repos:
+        raise OrgError("%s: no repo %r (known: %s)" % (
+            org.file, repo_name, ", ".join(org.repos) or "none"))
+    expected = {name: path for name, path in org.repos.items()
+                if name != repo_name}
+    _edit_repos(org, lambda lines, block: _remove_line(lines, block, repo_name),
+                expected)
+
+
+def _quote(path):
+    """`path` as a quoted YAML scalar the reader gives back unchanged."""
+    if any(ord(char) < 32 or ord(char) == 127 for char in path):
+        raise OrgError("%r cannot be listed: it holds a control character"
+                       % path)
+    for quote in "\"'":
+        if quote not in path:
+            return quote + path + quote
+    raise OrgError("%s cannot be listed: it holds both quote kinds" % path)
+
+
+def _indent(line):
+    return len(line) - len(line.lstrip(" "))
+
+
+def _repos_block(file, lines):
+    """(start, end, indent) of the top-level `repos:` block, or None.
+
+    `lines[start]` is `repos:`, `end` follows its last structural line, and
+    `indent` is its children's, 2 when it has none. An inline value is refused.
+    """
+    for start, line in enumerate(lines):
+        key, sep, rest = line.partition(":")
+        if line[:1] in ("", " ", "#") or not sep or key.strip() != "repos":
+            continue
+        if yamlite.strip_inline_comment(rest).strip():
+            raise OrgError("%s: repos has an inline value; edit the file by hand"
+                           % file)
+        end, indent = start + 1, None
+        for index in range(start + 1, len(lines)):
+            if yamlite.is_comment_or_blank(lines[index]):
+                continue
+            if _indent(lines[index]) == 0:
+                break
+            end, indent = index + 1, indent or _indent(lines[index])
+        return start, end, indent or 2
+    return None
+
+
+def _add_line(lines, block, entry):
+    if block is None:
+        if lines[-1]:
+            lines.append("")
+        lines[-1:] = ["repos:", "  " + entry, ""]
+    else:
+        _, end, indent = block
+        lines.insert(end, " " * indent + entry)
+
+
+def _remove_line(lines, block, name):
+    start, end, indent = block
+    for index in range(start + 1, end):
+        line = lines[index]
+        if (_indent(line) == indent and not yamlite.is_comment_or_blank(line)
+                and line.partition(":")[0].strip() == name):
+            del lines[index]
+            return
+
+
+def _edit_repos(org, edit, expected):
+    """Apply `edit(lines, block)` to `org`'s file, keeping every other line.
+
+    The result is written only when it loads as `org` with repos `expected`;
+    any other reading is an OrgError and leaves the file as it was. A
+    symlinked file has its target replaced.
+    """
+    real = os.path.realpath(org.file)
+    try:
+        with open(real, encoding="utf-8", newline="") as handle:
+            lines = handle.read().split("\n")
+    except (OSError, ValueError) as exc:
+        raise OrgError("%s: %s" % (org.file, exc))
+    edit(lines, _repos_block(org.file, lines))
+    text = "\n".join(lines)
+    try:
+        written = _parse(org.name, org.file, text)
+    except OrgError:
+        written = None
+    if written != dataclasses.replace(org, repos=expected):
+        raise OrgError("%s: could not edit repos safely; edit the file by hand"
+                       % org.file)
+    _replace(real, text)
+
+
+def _replace(file, text):
+    """Write `text` over `file` through a temporary file beside it, keeping its mode."""
+    directory, base = os.path.split(file)
+    try:
+        mode = stat.S_IMODE(os.stat(file).st_mode)
+        fd, temp = tempfile.mkstemp(prefix="." + base + ".", suffix=".tmp",
+                                    dir=directory)
+    except OSError as exc:
+        raise OrgError("%s: %s" % (file, exc))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+        os.chmod(temp, mode)
+        os.replace(temp, file)
+    except OSError as exc:
+        raise OrgError("%s: %s" % (file, exc))
+    finally:
+        if os.path.lexists(temp):
+            os.unlink(temp)
