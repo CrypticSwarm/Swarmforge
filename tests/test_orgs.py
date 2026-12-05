@@ -5,24 +5,10 @@ import os
 import unittest
 from unittest import mock
 
-from git_fixtures import LayoutCase, git, quiet
+from git_fixtures import git, quiet
+from org_fixtures import OrgCase
 
 from swarmforge import orgs, worktrees
-
-
-class OrgCase(LayoutCase):
-    """A user layer in the scratch directory, with orgs written into it."""
-
-    def setUp(self):
-        super().setUp()
-        self.env = {orgs.USER_ASSETS_ENV: self.path("assets")}
-        os.makedirs(orgs.orgs_dir(self.env))
-
-    def write(self, name, text):
-        file = os.path.join(orgs.orgs_dir(self.env), name)
-        with open(file, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        return file
 
 
 class LoadTests(OrgCase):

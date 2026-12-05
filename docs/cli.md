@@ -20,6 +20,7 @@ swarmforge init newproject --branch main
 Both print the worktree they created and nothing else on stdout, so `cd "$(swarmforge clone URL)"` works, and both refuse a `PATH` that already exists.
 `PATH` defaults to the name git would pick for the URL, so a one-argument `swarmforge clone` lands in the same directory `git clone` would.
 `--branch` names the branch to check out instead of the remote's default, and for `init` the name to use instead of `init.defaultBranch`.
+`clone --org NAME` also lists the new repo in [org](orgs.md#repos) `NAME`, named for `PATH`; anything that would stop the listing is refused before cloning.
 
 The result is the repository with its branches checked out beside it:
 

@@ -1,11 +1,17 @@
 """Clone a remote into a bare repo with the default branch as a worktree.
 
-`swarmforge clone URL [PATH] [--branch NAME]` creates `PATH/`, fetches the
-remote into `PATH/.git`, and checks the branch out as the linked worktree
-`PATH/<branch>`. The worktree path is printed on success.
+`swarmforge clone URL [PATH] [--branch NAME] [--org NAME]` creates `PATH/`,
+fetches the remote into `PATH/.git`, and checks the branch out as the linked
+worktree `PATH/<branch>`. The worktree path is printed on success.
+
+`--org NAME` then lists the new repository in org NAME, named for `PATH`'s
+basename. Everything that could refuse that listing is checked before
+cloning, so a refusal leaves nothing on disk.
 """
 
-from swarmforge import worktrees
+import os
+
+from swarmforge import orgs, worktrees
 
 from .args import nonempty
 
@@ -20,9 +26,25 @@ def configure(parser):
     parser.add_argument(
         "--branch", metavar="NAME", type=nonempty,
         help="branch to check out, instead of the remote's default")
+    parser.add_argument(
+        "--org", metavar="NAME", type=nonempty,
+        help="org to list the new repository in, named for PATH")
 
 
 def run(options):
     dest = options.path or worktrees.guess_clone_dir(options.url)
-    print(worktrees.clone(options.url, dest, branch=options.branch))
+    # git reports resolved paths, so that is the root the org will store.
+    root = os.path.realpath(dest)
+    name = os.path.basename(root)
+    if options.org:
+        orgs.check_add_repo(os.environ, options.org, name, root,
+                            "; choose another PATH")
+    worktree = worktrees.clone(options.url, dest, branch=options.branch)
+    if options.org:
+        try:
+            orgs.add_repo(os.environ, options.org, root, name=name)
+        except orgs.OrgError as exc:
+            raise orgs.OrgError("%s was cloned but not listed in org %s: %s"
+                                % (root, options.org, exc)) from None
+    print(worktree)
     return 0

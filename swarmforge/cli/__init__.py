@@ -4,7 +4,7 @@
 and `python3 -m swarmforge.cli` is the same entry point. Two subcommands build
 the same layout, one from a remote and one empty, and a third opens it:
 
-    swarmforge clone URL [PATH] [--branch NAME]
+    swarmforge clone URL [PATH] [--branch NAME] [--org NAME]
     swarmforge init PATH [--branch NAME]
     swarmforge tmux open [PATH] [--name NAME] [--detach]
     swarmforge doctor [--project PATH] [--harness NAME] [--json]
