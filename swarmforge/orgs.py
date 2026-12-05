@@ -32,6 +32,7 @@ USER_ASSETS_ENV = "SWARMFORGE_USER_ASSETS_DIR"
 ORG_ENV = "SWARMFORGE_ORG"
 
 KEYS = ("root", "gitconfig", "harnesses", "repos")
+PATH_VARIABLES = {"root": "SWARMFORGE_ORG_CONFIG_ROOT", "gitconfig": "GITCONFIG_FILE"}
 PATH_SETTINGS = frozenset({"data_dir"})
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
@@ -116,6 +117,22 @@ def _harness_settings(file, name, settings):
         else:
             raise OrgError("%s: %s must be a string; quote it" % (file, key))
     return out
+
+
+def make_variables(org, name):
+    """The make variables `org` sets to launch harness `name`, by variable.
+
+    `root` and `gitconfig` go to `PATH_VARIABLES`; each of the harness's own
+    settings goes to the variable its spec's `org_settings` names. Absent keys
+    set nothing, and other harnesses' settings never appear.
+    """
+    variables = {variable: getattr(org, key)
+                 for key, variable in PATH_VARIABLES.items()
+                 if getattr(org, key) is not None}
+    declared = harness.get(name).SPEC.org_settings
+    for setting, value in org.harnesses.get(name, {}).items():
+        variables[declared[setting]] = value
+    return variables
 
 
 def _repos(file, repos):

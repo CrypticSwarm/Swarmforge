@@ -116,6 +116,22 @@ class LoadTests(OrgCase):
                 os.remove(file)
 
 
+class MakeVariablesTests(unittest.TestCase):
+    def test_paths_and_the_launched_harness_settings_map_to_variables(self):
+        org = orgs.Org("acme", "/o/acme.yaml", root="/r", gitconfig="/g",
+                       harnesses={"claude": {"data_dir": "/c"},
+                                  "opencode": {"data_dir": "/d", "profile": "work"}})
+        self.assertEqual(orgs.make_variables(org, "opencode"), {
+            "SWARMFORGE_ORG_CONFIG_ROOT": "/r", "GITCONFIG_FILE": "/g",
+            "DATA_DIR": "/d", "PROFILE": "work"})
+        self.assertEqual(orgs.make_variables(org, "claude"), {
+            "SWARMFORGE_ORG_CONFIG_ROOT": "/r", "GITCONFIG_FILE": "/g",
+            "CLAUDE_DATA_DIR": "/c"})
+
+    def test_an_empty_org_sets_nothing(self):
+        self.assertEqual(orgs.make_variables(orgs.Org("solo", "/o"), "codex"), {})
+
+
 class ResolveTests(OrgCase):
     """Two orgs: acme lists a worktree-layout clone, by a symlink; other a plain dir."""
 

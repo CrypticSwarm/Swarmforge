@@ -74,5 +74,12 @@ class Run(unittest.TestCase):
         self.assertIn("could not run /no/such/binary-xyz", str(caught.exception))
 
 
+class MakeArgv(unittest.TestCase):
+    def test_flags_precede_the_makefile_and_values_double_dollars(self):
+        self.assertEqual(
+            command.make_argv("/sf", "run_x", {"A": "$x", "B": "y$$"}, "-s"),
+            ["make", "-s", "-f", "/sf/Makefile", "run_x", "A=$$x", "B=y$$$$"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -117,9 +117,8 @@ main() {
         echo "Created $target to hold shell customizations"
     fi
 
-    local makefile_path alias_line
-    makefile_path="$script_dir/Makefile"
-    printf -v alias_line "alias oc='make -f %q run_opencode PROJECT_DIR=\$(pwd)'" "$makefile_path"
+    local alias_line
+    printf -v alias_line "alias oc='%q launch opencode'" "$script_dir/bin/swarmforge"
     local marker="# Added by Swarmforge installer"
 
     if grep -Fxq "$alias_line" "$target" 2>/dev/null; then
