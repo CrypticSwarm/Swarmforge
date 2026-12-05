@@ -16,7 +16,7 @@ import contextlib
 import os
 import signal
 
-from swarmforge import tongs
+from swarmforge import orgs, tongs
 
 from .approval import ApprovalDenied, gate_workspace_tongs
 from .docker import DockerCLI, DockerError
@@ -139,28 +139,21 @@ def parse_args(argv, environ=None):
 def default_approvals_path():
     """Path to the approvals store in the user layer when none is passed.
 
-    Mirrors the Makefile's `SWARMFORGE_USER_ASSETS_DIR` default (~/.swarmforge),
-    so the launcher and Make agree on where approvals live even if Make does not
-    pass `--approvals` explicitly.
+    Under `orgs.user_assets_dir`, so the launcher and Make agree on where
+    approvals live even if Make does not pass `--approvals` explicitly.
     """
-    base = os.environ.get("SWARMFORGE_USER_ASSETS_DIR") or os.path.join(
-        os.path.expanduser("~"), ".swarmforge"
-    )
-    return os.path.join(base, "approvals.json")
+    return os.path.join(orgs.user_assets_dir(), "approvals.json")
 
 
 def default_providers_path():
     """Path to the secret-provider table in the user layer when none is passed.
 
-    Mirrors the Makefile's `SWARMFORGE_USER_ASSETS_DIR` default (~/.swarmforge),
-    so the launcher finds `secret-providers.yaml` even if Make does not pass
-    `--providers` explicitly. A missing file means no providers configured, which
-    only matters if a tong actually references a secret.
+    Under `orgs.user_assets_dir`, so the launcher finds `secret-providers.yaml`
+    even if Make does not pass `--providers` explicitly. A missing file means no
+    providers configured, which only matters if a tong actually references a
+    secret.
     """
-    base = os.environ.get("SWARMFORGE_USER_ASSETS_DIR") or os.path.join(
-        os.path.expanduser("~"), ".swarmforge"
-    )
-    return os.path.join(base, "secret-providers.yaml")
+    return os.path.join(orgs.user_assets_dir(), "secret-providers.yaml")
 
 
 def discover_tongs(layer_dirs):
