@@ -20,7 +20,8 @@ TEST_DATA_DIR ?= $(DATA_DIR)
 TEST_ENABLE_JUDGE ?=
 TEST_TIMEOUT_S ?= 600
 DEBIAN_TAG   ?= trixie-slim
-TIMEZONE     ?= Etc/UTC
+# Recursive, so the host is only asked when a recipe uses it.
+TIMEZONE     ?= $(shell $(PYTHON) "$(SWARMFORGE_DIR)/bin/host-timezone")
 
 # Passed into the container so what it writes stays owned by the invoking user.
 UID          := $(shell id -u)
