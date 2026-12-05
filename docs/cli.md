@@ -1,7 +1,7 @@
 # swarmforge CLI
 
 `swarmforge`, the command [`install.sh`](../README.md) puts on your `PATH`, checks
-setup, creates git repos laid out for worktrees, and opens them in tmux.
+setup, creates git repos laid out for worktrees, opens them in tmux, and launches harnesses.
 
 - `swarmforge doctor` reports readiness without changing the host; add `--json` for structured output.
 - `swarmforge setup` guides installation with confirmation before each action.
@@ -48,6 +48,19 @@ The session is named for the repo's root directory, so `repo/`, `repo/.git`, and
 The first window, `Repo`, is the root itself; the default branch's worktree comes next, then the rest in the order `git worktree list` gives them.
 A window is named for its worktree's path under the root, title-cased: `repo/onboarding-tui` opens as `Onboarding Tui` and `repo/release/1.0` as `Release 1 0`; a name already taken gets a number.
 Running it again only adds windows for worktrees that have none, and never types into an open window; each new window starts in its worktree.
+
+## Launching a harness
+
+```bash
+swarmforge launch opencode
+swarmforge launch claude --org acme
+swarmforge launch opencode PROFILE=work   # extra make variables
+swarmforge launch opencode -- -n          # make options go after --
+```
+
+`launch HARNESS` runs `make run_HARNESS PROJECT_DIR=$(pwd)` against this checkout's Makefile, replacing itself with make.
+When the directory belongs to an org (`--org`, else `SWARMFORGE_ORG`, else the org whose `repos` lists this repo, from `orgs/<name>.yaml` in the user layer), it adds the org's `root` as `SWARMFORGE_ORG_CONFIG_ROOT`, its `gitconfig` as `GITCONFIG_FILE`, and the harness's settings under `harnesses.HARNESS` as the variables that harness reads, such as `DATA_DIR` and `PROFILE` for OpenCode.
+A variable already set in your environment is left to it, and extra make arguments come last, so both override the org.
 
 ## Running a harness from a worktree
 
