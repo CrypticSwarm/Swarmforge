@@ -7,15 +7,12 @@ import unittest
 from unittest import mock
 
 from git_fixtures import LayoutCase
+from harness_fixtures import ORG_VARIABLES
 
-from swarmforge import cli, command, harness, orgs
+from swarmforge import cli, command
 from swarmforge.cli import launch
 
 REAL_EXEC = launch.exec_make
-
-ORG_VARIABLES = {orgs.ORG_ENV, *orgs.PATH_VARIABLES.values()} | {
-    variable for name in harness.names()
-    for variable in harness.get(name).SPEC.org_settings.values()}
 
 
 class LaunchCase(LayoutCase):

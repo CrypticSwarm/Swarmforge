@@ -24,7 +24,7 @@ def configure_org(parser, help_prefix):
 
 
 def configure_readiness(parser, harness_help):
-    """Register checkout, project, and harness options for setup checks."""
+    """Register checkout, project, org, and harness options for setup checks."""
     parser.add_argument(
         "--checkout", type=nonempty,
         help="Swarmforge checkout (default: entry point's checkout)")
@@ -33,3 +33,4 @@ def configure_readiness(parser, harness_help):
         help="Project directory (default: current directory)")
     parser.add_argument("--harness", action="append", choices=harness.names(),
                         help=harness_help)
+    configure_org(parser, "Org a launch would use")

@@ -21,7 +21,8 @@ REPO_ROOT = HERE.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from swarmforge import doctor, harness
+from harness_fixtures import ORG_VARIABLES
+from swarmforge import doctor, harness, orgs
 from swarmforge.tongs.secrets import UnmappedSecretError
 
 
@@ -36,6 +37,12 @@ class DoctorTests(unittest.TestCase):
                              user_config=str(self.root / "config"), user_assets=str(self.root / "assets"),
                              skills=str(REPO_ROOT / "skills"), commands=str(REPO_ROOT / "commands"))
         self.commands = []
+        environment = {key: value for key, value in os.environ.items()
+                       if key not in ORG_VARIABLES}
+        environment[orgs.USER_ASSETS_ENV] = str(self.root / "assets")
+        patch = mock.patch.dict(os.environ, environment, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def fake_probe(self, argv, **kwargs):
         self.commands.append(argv)
@@ -50,10 +57,25 @@ class DoctorTests(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 1, "", "")
         return subprocess.CompletedProcess(argv, 0, output, "")
 
-    def inspect(self, harnesses=None):
+    def inspect(self, harnesses=None, org=None):
         with mock.patch.object(doctor, "probe", side_effect=self.fake_probe), \
                 mock.patch.object(doctor.shutil, "which", return_value="/bin/tool"):
-            return doctor.inspect(REPO_ROOT, self.root, harnesses or ["codex"])
+            return doctor.inspect(REPO_ROOT, self.root, harnesses or ["codex"], org=org)
+
+    def write_org(self, name, text):
+        (self.root / "assets" / "orgs").mkdir(parents=True, exist_ok=True)
+        (self.root / "assets" / "orgs" / (name + ".yaml")).write_text(text)
+
+    def write_acme(self, repo):
+        self.write_org("acme", "root: /org/root\nharnesses:\n  opencode:\n"
+                       "    data_dir: /org/opencode\n    profile: work\n"
+                       "repos:\n  api: %s\n" % repo)
+
+    def check(self, report, name):
+        return next(c for c in report.checks if c.name == name)
+
+    def config_argv(self, harness):
+        return next(cmd for cmd in self.commands if "doctor-config_" + harness in cmd)
 
     def test_checks_never_run_mutations_or_provider_commands(self):
         report = self.inspect()
@@ -191,6 +213,49 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(settings["home_dir"], strange_path)
         self.assertEqual(settings["user_config"], strange_path)
         self.assertEqual(settings["image"], "custom:tag")
+
+    def test_the_org_listing_the_project_is_reported_and_applied(self):
+        self.write_acme(self.root)
+        report = self.inspect(["opencode", "codex"])
+        org = self.check(report, "org")
+        self.assertEqual(org.status, "PASS")
+        self.assertEqual(org.detail, "acme (repo api): %s" % (self.root / "assets/orgs/acme.yaml"))
+        self.assertEqual(self.config_argv("opencode")[-4:], [
+            "PROJECT_DIR=" + str(self.root), "SWARMFORGE_ORG_CONFIG_ROOT=/org/root",
+            "DATA_DIR=/org/opencode", "PROFILE=work"])
+        self.assertNotIn("PROFILE=work", self.config_argv("codex"))
+
+    def test_variables_the_environment_sets_are_left_to_it(self):
+        self.write_acme(self.root)
+        os.environ.update(DATA_DIR="/mine", SWARMFORGE_ORG_CONFIG_ROOT="")
+        self.inspect(["opencode"])
+        self.assertEqual(self.config_argv("opencode")[-2:], [
+            "PROJECT_DIR=" + str(self.root), "PROFILE=work"])
+
+    def test_no_org_passes_and_adds_no_variables(self):
+        self.write_acme(self.root / "elsewhere")
+        report = self.inspect(["opencode"])
+        self.assertEqual(self.check(report, "org").status, "PASS")
+        self.assertIn("No org applies", self.check(report, "org").detail)
+        self.assertEqual(self.config_argv("opencode")[-1], "PROJECT_DIR=" + str(self.root))
+
+    def test_an_org_picked_by_name_says_how_it_was_picked(self):
+        self.write_acme(self.root / "elsewhere")
+        report = self.inspect(["opencode"], org="acme")
+        self.assertIn("(picked by --org)", self.check(report, "org").detail)
+        self.assertIn("PROFILE=work", self.config_argv("opencode"))
+        os.environ[orgs.ORG_ENV] = "acme"
+        self.assertIn("(picked by SWARMFORGE_ORG)", self.check(self.inspect(), "org").detail)
+
+    def test_a_broken_org_fails_and_the_rest_is_still_checked(self):
+        self.write_org("acme", "bogus: key\n")
+        report = self.inspect()
+        org = self.check(report, "org")
+        self.assertEqual(org.status, "FAIL")
+        self.assertIn("acme.yaml: unknown key bogus", org.detail)
+        self.assertIn(str(self.root / "assets/orgs"), org.remedy)
+        self.assertEqual(self.check(report, "codex.settings").status, "PASS")
+        self.assertEqual(report.exit_code, 1)
 
     def test_skipped_bad_tong_is_not_reported_as_success(self):
         def broken_discovery(layers):

@@ -31,7 +31,8 @@ class DoctorCliTests(unittest.TestCase):
             with self.subTest(command=command):
                 options = parser.parse_args([
                     command, "--checkout", "/checkout", "--project", "/project",
-                    "--harness", "claude", "--harness", "codex"])
+                    "--harness", "claude", "--harness", "codex", "--org", "acme"])
+                self.assertEqual(options.org, "acme")
                 self.assertEqual(options.checkout, "/checkout")
                 self.assertEqual(options.project, "/project")
                 self.assertEqual(options.harness, ["claude", "codex"])
@@ -42,8 +43,9 @@ class DoctorCliTests(unittest.TestCase):
         out = io.StringIO()
         with mock.patch("swarmforge.cli.doctor.doctor.inspect", return_value=report) as inspect:
             result = main(["doctor", "--harness", "claude", "--harness", "codex",
-                           "--project", "/project", "--json"], out=out, err=io.StringIO(), checkout="/checkout")
-        inspect.assert_called_once_with("/checkout", "/project", ["claude", "codex"])
+                           "--project", "/project", "--org", "acme", "--json"],
+                          out=out, err=io.StringIO(), checkout="/checkout")
+        inspect.assert_called_once_with("/checkout", "/project", ["claude", "codex"], org="acme")
         self.assertEqual(result, 1)
         self.assertEqual(json.loads(out.getvalue())["exit_code"], 1)
 
@@ -52,7 +54,8 @@ class DoctorCliTests(unittest.TestCase):
             link = Path(temp) / "swarmforge"
             link.symlink_to(REPO_ROOT / "bin/swarmforge")
             result = subprocess.run([sys.executable, str(link), "doctor", "--json"],
-                                    cwd=temp, env=dict(os.environ, PATH="/nonexistent"),
+                                    cwd=temp, env=dict(os.environ, PATH="/nonexistent",
+                                                       SWARMFORGE_USER_ASSETS_DIR=temp),
                                     capture_output=True, text=True)
             data = json.loads(result.stdout)
             checkout = next(c for c in data["checks"] if c["name"] == "checkout")
