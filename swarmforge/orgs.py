@@ -226,6 +226,18 @@ def launch_variables(resolution, name, env):
             if variable not in env}
 
 
+def org_root(resolution, env):
+    """The org config root a launch uses: the environment's, else the org's.
+
+    `env` setting `PATH_VARIABLES["root"]`, even to "", wins as it does in
+    `launch_variables`; otherwise the resolved org's `root`, or None.
+    """
+    variable = PATH_VARIABLES["root"]
+    if variable in env:
+        return env[variable]
+    return resolution.org.root if resolution else None
+
+
 def _repos(file, repos):
     out = {}
     seen = {}

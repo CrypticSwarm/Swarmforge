@@ -124,6 +124,16 @@ class MakeVariablesTests(unittest.TestCase):
         self.assertEqual(orgs.make_variables(orgs.Org("solo", "/o"), "codex"), {})
 
 
+class OrgRootTests(unittest.TestCase):
+    def test_the_environment_wins_even_when_empty(self):
+        resolution = orgs.Resolution(orgs.Org("acme", "/o", root="/r"), None)
+        variable = orgs.PATH_VARIABLES["root"]
+        self.assertEqual(orgs.org_root(resolution, {}), "/r")
+        self.assertEqual(orgs.org_root(resolution, {variable: "/env"}), "/env")
+        self.assertEqual(orgs.org_root(resolution, {variable: ""}), "")
+        self.assertIsNone(orgs.org_root(None, {}))
+
+
 class ResolveTests(OrgCase):
     """Two orgs: acme lists a worktree-layout clone, by a symlink; other a plain dir."""
 

@@ -133,6 +133,7 @@ from .cli import (
     discover_tongs,
     main,
     parse_args,
+    run_trapped,
 )
 from .docker import DockerCLI, DockerError
 from .errors import OrchestrationError, TerminationSignal
@@ -166,6 +167,7 @@ __all__ = [
     "discover_tongs",
     "main",
     "parse_args",
+    "run_trapped",
     "DockerCLI",
     "DockerError",
     "OrchestrationError",
