@@ -359,15 +359,15 @@ class DockerArgvTests(unittest.TestCase):
         argv = tongs.tong_run_argv("broker", defn, container_name="c", network="n", alias="broker")
         self.assertNotIn("SWARMFORGE_WORKSPACE_HOST_PATH", " ".join(argv))
 
-    def test_run_argv_explicit_workspace_host_path_wins(self):
+    def test_run_argv_launcher_workspace_host_path_wins(self):
         defn = def_of(NONE_TONG)
         defn["mounts"] = ["docker-socket"]
         argv = tongs.tong_run_argv(
             "broker", defn, container_name="c", network="n", alias="broker",
-            env={"SWARMFORGE_WORKSPACE_HOST_PATH": "/explicit"}, workspace="/host/ws",
+            env={"SWARMFORGE_WORKSPACE_HOST_PATH": "/"}, workspace="/host/ws",
         )
-        self.assertIn("SWARMFORGE_WORKSPACE_HOST_PATH=/explicit", argv)
-        self.assertNotIn("SWARMFORGE_WORKSPACE_HOST_PATH=/host/ws", argv)
+        self.assertIn("SWARMFORGE_WORKSPACE_HOST_PATH=/host/ws", argv)
+        self.assertNotIn("SWARMFORGE_WORKSPACE_HOST_PATH=/", argv)
 
     def test_run_argv_omits_workspace_host_path_for_shared_socket_tong(self):
         # A shared broker is reused across sessions, so no session's path may reach it.

@@ -12,6 +12,7 @@ Both halves are the impure counterpart to the pure planning in
 `swarmforge.tongs`, which decides what to resolve and what shell the tong runs.
 """
 
+import json
 import subprocess
 import time
 
@@ -27,21 +28,28 @@ class SecretResolutionError(Exception):
 def make_secret_resolver(providers):
     """Build the impure resolver closure over a configured provider table.
 
-    Returns `resolve(provider, ref) -> str`, the side-effectful counterpart to
-    the pure `tongs.substitute_secrets`/`tongs.plan_tong_secrets`: it shells out
-    to the provider CLI built by `tongs.secret_provider_command` and returns the
-    secret printed on stdout. Interactive unlocks (`op signin`, biometrics) work
-    because the launcher runs in the user's terminal before the anvil starts. A
-    single trailing newline -- which provider CLIs conventionally append -- is
-    stripped; any other whitespace is preserved verbatim.
+    Returns `resolve(provider, ref, key=None) -> str`, the side-effectful
+    counterpart to the pure `tongs.substitute_secrets`/`tongs.plan_tong_secrets`:
+    it shells out to the provider CLI built by `tongs.secret_provider_command` and
+    returns the secret printed on stdout. Interactive unlocks (`op signin`,
+    biometrics) work because the launcher runs in the user's terminal before the
+    anvil starts. A single trailing newline -- which provider CLIs conventionally
+    append -- is stripped; any other whitespace is preserved verbatim. With a
+    `key`, the result is the member `_select_key` takes from that output.
+
+    Each (provider, ref) runs once for the resolver's lifetime -- one launch --
+    and its output is reused, so several keys selected from one credential mint
+    come from the same session rather than from separate mints. Its `clear()`
+    drops the kept outputs, for once the launch has started its tongs.
 
     Raises `SecretResolutionError` (naming the provider and reference, never the
-    secret) for an unknown provider, a CLI that cannot be run, or a non-zero
-    exit, so a misconfigured secret stops the launch rather than handing the tong
-    an empty or partial value.
+    secret) for an unknown provider, a CLI that cannot be run, a non-zero exit,
+    or a key that cannot be selected, so a misconfigured secret stops the launch
+    rather than handing the tong an empty or partial value.
     """
+    outputs = {}
 
-    def resolve(provider, ref):
+    def run_provider(provider, ref):
         try:
             command = tongs.secret_provider_command(providers, provider, ref)
         except KeyError:
@@ -69,7 +77,35 @@ def make_secret_resolver(providers):
         value = completed.stdout.decode("utf-8")
         return value[:-1] if value.endswith("\n") else value
 
+    def resolve(provider, ref, key=None):
+        if (provider, ref) not in outputs:
+            outputs[(provider, ref)] = run_provider(provider, ref)
+        output = outputs[(provider, ref)]
+        return output if key is None else _select_key(provider, ref, key, output)
+
+    resolve.clear = outputs.clear
     return resolve
+
+
+def _select_key(provider, ref, key, output):
+    """The string `key` member of a provider's JSON-object `output`.
+
+    Every error names the provider, ref and key, never the output. It is raised
+    outside the `except`, so no chained decode error carries the output either.
+    """
+    where = "secret provider %r output for %r" % (provider, ref)
+    try:
+        document = json.loads(output)
+    except (ValueError, RecursionError):
+        document = None
+    if not isinstance(document, dict):
+        raise SecretResolutionError(
+            "%s is not a JSON object, so key %r cannot be selected" % (where, key))
+    if key not in document:
+        raise SecretResolutionError("%s has no key %r" % (where, key))
+    if not isinstance(document[key], str):
+        raise SecretResolutionError("%s key %r is not a string" % (where, key))
+    return document[key]
 
 
 DELIVERY_TIMEOUT_S = 30.0

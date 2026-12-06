@@ -86,6 +86,68 @@ class SecretResolverTests(unittest.TestCase):
             resolve("boom", "ref-token")
         self.assertIn("boom", str(ctx.exception))
 
+    def _mint(self, stdout):
+        """A resolver over provider `p` whose every run prints `stdout`, and its run mock."""
+        patcher = mock.patch.object(launcher.secretchan.subprocess, "run")
+        run = patcher.start()
+        self.addCleanup(patcher.stop)
+        run.return_value = subprocess.CompletedProcess(["mint"], 0, stdout=stdout)
+        return launcher.make_secret_resolver({"p": ["mint", "{ref}"]}), run
+
+    def test_selector_takes_a_string_member_of_json_output(self):
+        resolve = launcher.make_secret_resolver(
+            {"echo": self._writes("'{\"Id\": \"%s-id\"}\\n' % sys.argv[1]")})
+        self.assertEqual(resolve("echo", "deploy", "Id"), "deploy-id")
+
+    def test_selectors_of_one_ref_share_one_provider_run(self):
+        resolve, run = self._mint(b'{"Id": "i", "Key": "k", "Token": "t"}\n')
+        plan = tongs.plan_tong_secrets(
+            {"ID": "${secret:p:deploy#Id}", "KEY": "${secret:p:deploy#Key}",
+             "TOKEN": "${secret:p:deploy#Token}"}, resolve)
+        self.assertEqual(plan["secrets"], {"ID": "i", "KEY": "k", "TOKEN": "t"})
+        self.assertEqual(run.call_count, 1)
+
+    def test_each_ref_runs_its_provider_once(self):
+        resolve, run = self._mint(b'{"Id": "i"}')
+        for ref in ("deploy", "deploy", "audit"):
+            resolve("p", ref, "Id")
+        resolve("p", "plain")
+        resolve("p", "plain")
+        self.assertEqual([c.args[0] for c in run.call_args_list],
+                         [["mint", "deploy"], ["mint", "audit"], ["mint", "plain"]])
+
+    def test_failed_run_is_not_kept(self):
+        resolve, run = self._mint(b"")
+        run.side_effect = [subprocess.CompletedProcess(["mint"], 1, stdout=b""),
+                           subprocess.CompletedProcess(["mint"], 0, stdout=b"v")]
+        with self.assertRaises(launcher.SecretResolutionError):
+            resolve("p", "deploy")
+        self.assertEqual(resolve("p", "deploy"), "v")
+        self.assertEqual(run.call_count, 2)
+
+    def test_clear_drops_kept_outputs(self):
+        resolve, run = self._mint(b"v")
+        resolve("p", "deploy")
+        resolve.clear()
+        resolve("p", "deploy")
+        self.assertEqual(run.call_count, 2)
+
+    def test_unselectable_output_raises_naming_provider_ref_and_key(self):
+        for stdout, problem in ((b"s3cr3t-not-json", "not a JSON object"),
+                                (b'["s3cr3t"]', "not a JSON object"),
+                                (b'{"Other": "s3cr3t"}', "has no key"),
+                                (b'{"Id": ["s3cr3t"]}', "not a string"),
+                                (b"[" * 100000, "not a JSON object")):
+            with self.subTest(stdout=stdout):
+                resolve, _ = self._mint(stdout)
+                with self.assertRaises(launcher.SecretResolutionError) as ctx:
+                    resolve("p", "deploy", "Id")
+                message = str(ctx.exception)
+                for named in ("'p'", "'deploy'", "'Id'", problem):
+                    self.assertIn(named, message)
+                self.assertNotIn("s3cr3t", message)
+                self.assertIsNone(ctx.exception.__context__)
+
     def test_drives_plan_tong_secrets_end_to_end(self):
         # A resolved secret lands under `secrets`, never the plain `-e` env.
         resolve = launcher.make_secret_resolver({"echo": self._writes("sys.argv[1]")})

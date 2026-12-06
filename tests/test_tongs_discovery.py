@@ -81,6 +81,10 @@ class YamlLoadTests(unittest.TestCase):
         self.assertEqual(plain, {})
         self.assertEqual(sorted(secret), ["TOKEN"])
 
+    def test_unquoted_selector_hash_is_not_a_comment(self):
+        defn = def_of("env:\n  ID: ${secret:sts:deploy#AccessKeyId}  # minted per launch\n")
+        self.assertEqual(defn["env"]["ID"], "${secret:sts:deploy#AccessKeyId}")
+
     def test_comments_leave_no_residue_in_values_handed_to_docker(self):
         # The schema constrains none of these by shape, so residue would reach the container.
         defn = def_of(

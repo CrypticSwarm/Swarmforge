@@ -175,6 +175,7 @@ from .secrets import (
     secret_deliver_command,
     secret_inject_argv,
     secret_provider_command,
+    secret_ref_label,
     substitute_secrets,
 )
 from .validate import DNS_NAME_MAX_LEN, validate_tong, validate_tongs
@@ -303,6 +304,7 @@ __all__ = [
     "secret_deliver_command",
     "secret_inject_argv",
     "secret_provider_command",
+    "secret_ref_label",
     "substitute_secrets",
     "DNS_NAME_MAX_LEN",
     "validate_tong",

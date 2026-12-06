@@ -27,7 +27,18 @@ from tongs_fixtures import GITHUB_TONG, def_of
 
 class SecretRefTests(unittest.TestCase):
     def test_parse_single_ref_with_inner_colons(self):
-        self.assertEqual(tongs.parse_secret_ref("${secret:op:op://Work/github/token}"), ("op", "op://Work/github/token"))
+        self.assertEqual(tongs.parse_secret_ref("${secret:op:op://Work/github/token}"),
+                         ("op", "op://Work/github/token", None))
+
+    def test_parse_selector_takes_the_key_after_the_last_hash(self):
+        self.assertEqual(tongs.parse_secret_ref("${secret:aws-sts:deploy#AccessKeyId}"),
+                         ("aws-sts", "deploy", "AccessKeyId"))
+        self.assertEqual(tongs.parse_secret_ref("${secret:p:a#b#c}"), ("p", "a#b", "c"))
+
+    def test_parse_keeps_empty_selector_parts_for_validation(self):
+        # Parsed rather than left as a literal, so validation can refuse it by name.
+        self.assertEqual(tongs.parse_secret_ref("${secret:p:ref#}"), ("p", "ref", ""))
+        self.assertEqual(tongs.parse_secret_ref("${secret:p:#key}"), ("p", "", "key"))
 
     def test_parse_rejects_non_ref(self):
         self.assertIsNone(tongs.parse_secret_ref("plain"))
@@ -38,16 +49,27 @@ class SecretRefTests(unittest.TestCase):
         defn["env"]["SECOND"] = "${secret:pass:db/pw}"
         defn["env"]["DUP"] = "${secret:op:op://Work/github/token}"
         refs = tongs.find_secret_refs(defn)
-        self.assertIn(("op", "op://Work/github/token"), refs)
-        self.assertIn(("pass", "db/pw"), refs)
+        self.assertIn(("op", "op://Work/github/token", None), refs)
+        self.assertIn(("pass", "db/pw", None), refs)
         self.assertEqual(len(refs), 2)
 
     def test_multiple_refs_in_one_string_are_all_found_and_substituted(self):
         value = "${secret:op:a}::${secret:pass:b}"
         refs = tongs.find_secret_refs(value)
-        self.assertEqual(refs, [("op", "a"), ("pass", "b")])
-        out = tongs.substitute_secrets(value, lambda p, r: "<%s>" % r)
+        self.assertEqual(refs, [("op", "a", None), ("pass", "b", None)])
+        out = tongs.substitute_secrets(value, lambda p, r, k: "<%s>" % r)
         self.assertEqual(out, "<a>::<b>")
+
+    def test_selectors_of_one_ref_are_found_and_substituted_by_key(self):
+        env = {"ID": "${secret:sts:deploy#Id}", "KEY": "${secret:sts:deploy#Key}"}
+        self.assertEqual(tongs.find_secret_refs(env),
+                         [("sts", "deploy", "Id"), ("sts", "deploy", "Key")])
+        out = tongs.substitute_secrets(env, lambda p, r, k: "<%s:%s:%s>" % (p, r, k))
+        self.assertEqual(out, {"ID": "<sts:deploy:Id>", "KEY": "<sts:deploy:Key>"})
+
+    def test_secret_ref_label_spells_the_reference(self):
+        self.assertEqual(tongs.secret_ref_label("op", "a"), "op:a")
+        self.assertEqual(tongs.secret_ref_label("sts", "deploy", "Id"), "sts:deploy#Id")
 
     def test_empty_ref_does_not_match(self):
         self.assertEqual(tongs.find_secret_refs("${secret:op:}"), [])
@@ -55,7 +77,7 @@ class SecretRefTests(unittest.TestCase):
 
     def test_substitute_uses_injected_resolver(self):
         defn = {"env": {"A": "tok=${secret:op:a}", "B": "${secret:pass:b}"}, "image": "x"}
-        out = tongs.substitute_secrets(defn, lambda p, r: "<%s:%s>" % (p, r))
+        out = tongs.substitute_secrets(defn, lambda p, r, k: "<%s:%s>" % (p, r))
         self.assertEqual(out["env"]["A"], "tok=<op:a>")
         self.assertEqual(out["env"]["B"], "<pass:b>")
         self.assertEqual(out["image"], "x")
@@ -250,20 +272,20 @@ class SecretDeliveryTests(unittest.TestCase):
 
     def test_plan_tong_secrets_keeps_secret_values_out_of_plain_env(self):
         env = {"REGION": "us", "TOKEN": "${secret:op:op://Work/github/token}"}
-        plan = tongs.plan_tong_secrets(env, lambda p, r: "RESOLVED-%s" % r)
+        plan = tongs.plan_tong_secrets(env, lambda p, r, k: "RESOLVED-%s" % r)
         self.assertEqual(plan["env"], {"REGION": "us"})
         self.assertEqual(plan["secrets"], {"TOKEN": "RESOLVED-op://Work/github/token"})
         self.assertNotIn("RESOLVED-op://Work/github/token", json.dumps(plan["env"]))
 
     def test_plan_tong_secrets_inert_without_secrets(self):
-        plan = tongs.plan_tong_secrets({"REGION": "us"}, lambda p, r: "x")
+        plan = tongs.plan_tong_secrets({"REGION": "us"}, lambda p, r, k: "x")
         self.assertEqual(plan, {"env": {"REGION": "us"}, "secrets": {}})
 
     def test_plan_tong_secrets_resolves_each_provider_with_its_ref(self):
         env = {"A": "${secret:op:a}", "B": "${secret:pass:b}"}
         seen = []
-        tongs.plan_tong_secrets(env, lambda p, r: seen.append((p, r)) or "v")
-        self.assertEqual(sorted(seen), [("op", "a"), ("pass", "b")])
+        tongs.plan_tong_secrets(env, lambda p, r, k: seen.append((p, r, k)) or "v")
+        self.assertEqual(sorted(seen), [("op", "a", None), ("pass", "b", None)])
 
     def test_render_secret_exports_quotes_values_safely(self):
         # Single-quoting with the quotes escaped is what keeps a value from breaking out.

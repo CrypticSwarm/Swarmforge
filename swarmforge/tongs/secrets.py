@@ -1,6 +1,7 @@
 """Secret references, the provider table that resolves them, and their delivery.
 
-A definition names a secret as `${secret:<provider>:<ref>}`, the user-layer
+A definition names a secret as `${secret:<provider>:<ref>}`, or one member of a
+provider's JSON output as `${secret:<provider>:<ref>#<key>}`; the user-layer
 provider table says which CLI fetches it, and delivery hands the resolved value
 to the tong over a FIFO instead of a docker `-e` flag. Everything here is pure:
 running a provider CLI and writing the FIFO are the caller's job (see
@@ -8,6 +9,7 @@ running a provider CLI and writing the FIFO are the caller's job (see
 all be unit-tested without a subprocess.
 """
 
+import collections
 import os
 import re
 
@@ -16,12 +18,47 @@ from .discovery import load_tong_file
 
 # The ref may itself contain colons (op://Work/github/token), so it runs to the brace.
 SECRET_REF_RE = re.compile(r"\$\{secret:([^:}]+):([^}]+)\}")
+SECRET_KEY_SEP = "#"
+
+# `key` is None for a plain reference, which takes the provider's whole output.
+SecretRef = collections.namedtuple("SecretRef", "provider ref key")
+
+
+def _secret_ref(match):
+    """The `SecretRef` a `SECRET_REF_RE` match names.
+
+    The selector follows the last `#`, so a ref may itself contain `#` as long
+    as it is selected from; a reference without `#` has a `key` of None.
+    """
+    provider, text = match.group(1), match.group(2)
+    ref, sep, key = text.rpartition(SECRET_KEY_SEP)
+    if not sep:
+        return SecretRef(provider, text, None)
+    return SecretRef(provider, ref, key)
+
+
+def secret_ref_label(provider, ref, key=None):
+    """`provider:ref`, or `provider:ref#key`, as a reference spells it."""
+    label = "%s:%s" % (provider, ref)
+    return label if key is None else label + SECRET_KEY_SEP + key
+
+
+def secret_selector_error(found):
+    """Why a `SecretRef`'s selector is malformed, or None if it is well formed."""
+    if found.key is None:
+        return None
+    label = secret_ref_label(*found)
+    if not found.ref:
+        return "secret reference %r needs a ref before %r" % (label, SECRET_KEY_SEP)
+    if not found.key:
+        return "secret reference %r needs a key after %r" % (label, SECRET_KEY_SEP)
+    return None
 
 
 def parse_secret_ref(text):
     """Parse a string that is exactly one secret reference.
 
-    Returns `(provider, ref)` or None if the whole string is not a single
+    Returns a `SecretRef` or None if the whole string is not a single
     reference. For substring scanning use `find_secret_refs`.
     """
     if not isinstance(text, str):
@@ -29,15 +66,15 @@ def parse_secret_ref(text):
     match = SECRET_REF_RE.fullmatch(text.strip())
     if not match:
         return None
-    return match.group(1), match.group(2)
+    return _secret_ref(match)
 
 
 def find_secret_refs(value):
     """Recursively collect every secret reference in a definition.
 
-    Returns a de-duplicated, order-preserving list of `(provider, ref)` tuples
-    found in any string anywhere in the (possibly nested) value. Used by the
-    privilege summary and, later, by secret resolution.
+    Returns a de-duplicated, order-preserving list of `SecretRef`s found in any
+    string anywhere in the (possibly nested) value. Used by the privilege
+    summary, validation, and the doctor.
     """
     found = []
     seen = set()
@@ -45,10 +82,10 @@ def find_secret_refs(value):
     def walk(node):
         if isinstance(node, str):
             for match in SECRET_REF_RE.finditer(node):
-                pair = (match.group(1), match.group(2))
-                if pair not in seen:
-                    seen.add(pair)
-                    found.append(pair)
+                secret_ref = _secret_ref(match)
+                if secret_ref not in seen:
+                    seen.add(secret_ref)
+                    found.append(secret_ref)
         elif isinstance(node, dict):
             for item in node.values():
                 walk(item)
@@ -63,14 +100,13 @@ def find_secret_refs(value):
 def substitute_secrets(value, resolver):
     """Return a copy of `value` with every secret reference resolved.
 
-    `resolver(provider, ref) -> str` is injected by the caller, keeping this
-    function pure. Every match -- including multiple references embedded in one
-    string -- is replaced.
+    `resolver(provider, ref, key) -> str` is injected by the caller, keeping this
+    function pure; `key` is the selector, or None for a plain reference. Every
+    match -- including multiple references embedded in one string -- is
+    replaced.
     """
     if isinstance(value, str):
-        return SECRET_REF_RE.sub(
-            lambda m: resolver(m.group(1), m.group(2)), value
-        )
+        return SECRET_REF_RE.sub(lambda m: resolver(*_secret_ref(m)), value)
     if isinstance(value, dict):
         return {k: substitute_secrets(v, resolver) for k, v in value.items()}
     if isinstance(value, list):
@@ -253,8 +289,8 @@ def plan_tong_secrets(env, resolver):
     """Resolve a tong's secret env and split it from the plain env.
 
     Partitions `env` into plain and secret-bearing values, resolves only the
-    secret-bearing ones through the injected `resolver(provider, ref) -> str`
-    (keeping this function pure), and returns:
+    secret-bearing ones through the injected `resolver(provider, ref, key) -> str`
+    (keeping this function pure; see `substitute_secrets`), and returns:
 
       * `env`     -- the plain env vars, safe to pass straight through as `-e`.
       * `secrets` -- `{name: resolved value}` to hand the tong over the FIFO.

@@ -33,6 +33,9 @@ LABEL_RUN_LAUNCH = "swarmforge.run.launch"
 
 ENV_PREFIX = "SWARMFORGE_TONG"
 
+# The env namespace the launcher sets on tongs and the anvil.
+LAUNCHER_ENV_PREFIX = "SWARMFORGE_"
+
 # The mount word granting docker control; here so every module spells it one way.
 SOCKET_MOUNT = "docker-socket"
 
@@ -44,6 +47,18 @@ WORKSPACE_HOST_ENV = "SWARMFORGE_WORKSPACE_HOST_PATH"
 
 # A tmux-socket tong's handle on the session it serves: the anvil's `--name`.
 SESSION_HANDLE_ENV = "SWARMFORGE_SESSION_HANDLE"
+
+
+def is_launcher_env_name(name):
+    """True if `name` is in the `LAUNCHER_ENV_PREFIX` namespace, which no definition may set.
+
+    The launcher's values there steer what a tong reaches: a broker mounts
+    `WORKSPACE_HOST_ENV` into its workers, so a definition setting it to `/` would
+    hand them the host root. A plain value could stand in where the launcher sets
+    none, and a secret one, exported after docker's `-e` values, beats the
+    launcher's own, so both are refused.
+    """
+    return isinstance(name, str) and name.startswith(LAUNCHER_ENV_PREFIX)
 
 
 def workspace_key(workspace):
