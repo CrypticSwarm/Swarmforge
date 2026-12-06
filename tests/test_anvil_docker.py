@@ -141,6 +141,29 @@ class DockerCLITests(unittest.TestCase):
             ["docker", "start", "--attach", "--interactive", "anvil"]
         )
 
+    def test_run_foreground_multi_reports_creation_only_once_create_succeeds(self):
+        created = []
+        argv = ["docker", "run", "-it", "--name", "anvil", "img"]
+        rec = _RecordingRun(codes={("docker", "create", "-it"): 125})
+        with self.assertRaises(launcher.DockerError):
+            launcher.DockerCLI(run=rec).run_foreground_multi(
+                argv, ["net"], "anvil", on_created=lambda: created.append(True))
+        self.assertEqual(created, [])
+
+    def test_run_foreground_multi_reports_creation_before_a_later_step_fails(self):
+        argv = ["docker", "run", "-it", "--name", "anvil", "img"]
+        for step in ("connect", "start"):
+            with self.subTest(step=step):
+                created = []
+                codes = {("docker", "network", "connect"): 1} if step == "connect" else {}
+                cli = launcher.DockerCLI(run=_RecordingRun(codes=codes))
+                with mock.patch.object(launcher.docker.subprocess, "Popen",
+                                       side_effect=OSError("no docker")), \
+                        self.assertRaises(launcher.DockerError):
+                    cli.run_foreground_multi(
+                        argv, ["net"], "anvil", on_created=lambda: created.append(True))
+                self.assertEqual(created, [True])
+
     def test_create_raises_when_docker_create_fails(self):
         rec = _RecordingRun(codes={("docker", "create", "-i"): 1})
         with self.assertRaises(launcher.DockerError):

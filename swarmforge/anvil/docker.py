@@ -253,18 +253,21 @@ class DockerCLI:
         """
         return self._wait_foreground(argv)
 
-    def run_foreground_multi(self, argv, extra_networks, container):
+    def run_foreground_multi(self, argv, extra_networks, container, on_created=None):
         """Create the anvil, join the extra networks, then start it attached.
 
         `docker run` attaches only one network at creation, so an anvil that joins
-        both its per-session network and a pre-existing `NETWORK=` network is
-        created on its primary (per-session) network, connected to each extra
+        more than one is created on its primary network, connected to each extra
         network, then started in the foreground. Returns the anvil's exit code.
         The container is left for the caller's teardown to remove, so a created
         container is not orphaned if `connect` or `start` fails before its `--rm`
-        could fire.
+        could fire. `on_created()`, if given, runs once `docker create` succeeds:
+        a failed create may mean `container` names another session's anvil, which
+        the caller must not remove.
         """
         self.create(tongs.to_create_argv(argv))
+        if on_created is not None:
+            on_created()
         for network in extra_networks:
             self.network_connect(network, container)
         return self.start_attached(container)

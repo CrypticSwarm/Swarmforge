@@ -482,9 +482,9 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
     started_sessions = []
     connected_shared = []
     joined_shared_networks = []
-    anvil_multi = False
+    created_anvil = []
     mcp_dir = None
-    # Recorded before creation: an interrupt can land mid-create.
+    # Tongs and networks are recorded before creation: an interrupt can land mid-create.
     try:
         if plan["create"]:
             created_network = plan["create"]
@@ -571,8 +571,9 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
         extra_networks = list(plan["extra_networks"]) + joined_shared_networks
         if extra_networks:
             # session_id is guaranteed: a session or org network both require --name.
-            anvil_multi = True
-            return docker.run_foreground_multi(injected, extra_networks, session_id)
+            return docker.run_foreground_multi(
+                injected, extra_networks, session_id,
+                on_created=lambda: created_anvil.append(session_id))
         return docker.run_foreground(injected)
     finally:
         with teardown_guard():
@@ -580,8 +581,8 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
             for container in started_sessions:
                 docker.rm_force(container)
             # rm_force covers a create path that failed before its own --rm could fire.
-            if anvil_multi:
-                docker.rm_force(session_id)
+            for container in created_anvil:
+                docker.rm_force(container)
             for network, container in connected_shared:
                 docker.network_disconnect(network, container)
             if created_network:
