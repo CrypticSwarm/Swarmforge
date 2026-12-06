@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import make_argv_fixtures
 
@@ -29,6 +30,14 @@ if REPO_ROOT not in sys.path:
 
 from swarmforge import names, orgs, tongs  # noqa: E402  (needs the path above)
 from swarmforge.harness import names as harness_names  # noqa: E402
+from swarmforge.anvil import (  # noqa: E402
+    OPENING_MESSAGE_CONTAINER_PATH,
+    opening_message_dir,
+)
+from swarmforge.harness.spec import OPENING_MESSAGE_FILE_ENV  # noqa: E402
+from swarmforge.privatefile import write_private_file  # noqa: E402
+
+from anvil_fixtures import OPENING_TEXT, write_message  # noqa: E402
 
 DOCKER_STUB = "#!/bin/sh\nexit 0\n"
 
@@ -691,6 +700,57 @@ class NoPromptGate(RecordingDockerCase):
         stderr = self.refusal()
         self.assertIn("Approve workspace tong 'gh'?", stderr)
         self.assertNotIn("fails closed", stderr)
+
+
+class OpeningMessageFile(MakeRecipeCase):
+    """`OPENING_MESSAGE_FILE` reaches the launcher as `--opening-message` only when set."""
+
+    def test_an_unset_or_empty_file_passes_no_option(self):
+        project = self.make_repo()
+        for make_args in ((), ("OPENING_MESSAGE_FILE=",)):
+            with self.subTest(make_args=make_args):
+                argv = self.launcher_argv("run_codex", project, make_args)
+                self.assertNotIn("--opening-message", argv)
+
+    def test_a_set_file_is_a_launcher_option(self):
+        argv = self.launcher_argv("run_codex", self.make_repo(),
+                                  ("OPENING_MESSAGE_FILE=/m/message",))
+        options = argv[:argv.index("--")]
+        self.assertEqual(options[-2:], ["--opening-message", "/m/message"])
+
+
+class OpeningMessageLaunch(RecordingDockerCase):
+    """With the real launcher, the message reaches docker as a read-only mount, never as text."""
+
+    def launch(self, path):
+        """The docker calls of a `run_grok` naming `path`, with the text in no argv."""
+        project = self.make_repo()
+        completed = self.run_make(
+            "run_grok", project, ("PYTHON=" + sys.executable, "OPENING_MESSAGE_FILE=" + path),
+            DOCKER_LOG=self.docker_log)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("--opening-message " + path, completed.stderr)
+        for output in (completed.stderr, completed.stdout, *self.docker_calls()):
+            self.assertNotIn("start here", output)
+        (create,) = [c for c in self.docker_calls() if c.startswith("create ")]
+        return create.split()
+
+    def test_a_private_copy_is_mounted_then_removed(self):
+        # The run gets TMPDIR=self.tmp, so its private directory is there too.
+        with mock.patch.object(tempfile, "tempdir", self.tmp):
+            path = os.path.join(opening_message_dir(), "message-1")
+        write_private_file(path, OPENING_TEXT)
+        create = self.launch(path)
+        mount = create.index("%s:%s:ro" % (path, OPENING_MESSAGE_CONTAINER_PATH))
+        self.assertEqual(create[mount - 1], "-v")
+        self.assertIn("%s=%s" % (OPENING_MESSAGE_FILE_ENV, OPENING_MESSAGE_CONTAINER_PATH),
+                      create[:create.index("grok-build:local")])
+        self.assertFalse(os.path.exists(path))
+
+    def test_a_file_named_elsewhere_is_kept(self):
+        path = write_message(os.path.join(self.tmp, "message"))
+        self.launch(path)
+        self.assertTrue(os.path.exists(path))
 
 
 class RunArgvBaseline(MakeRecipeCase):
