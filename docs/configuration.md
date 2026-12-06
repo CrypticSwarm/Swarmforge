@@ -30,13 +30,13 @@ Override the `.agents` roots with `SWARMFORGE_USER_DOTAGENTS_DIR` / `SWARMFORGE_
 
 Every harness merges its own config from three sources, lowest to highest precedence:
 
-- **repo** — `SWARMFORGE_REPO_CONFIG_DIR`, this checkout's directory for the harness, applied if present
+- **repo** — `SWARMFORGE_REPO_CONFIG_DIR`, by default this checkout's directory for the harness (none for OpenCode), applied if present; the checkout ships none
 - **user** — `SWARMFORGE_USER_CONFIG_DIR`, your own host config for the harness
 - **org** — `SWARMFORGE_ORG_CONFIG_DIR`, optional; defaults to the harness's own directory under `$(SWARMFORGE_ORG_CONFIG_ROOT)` when that root is set
 
 | Harness | repo | user | org, under `SWARMFORGE_ORG_CONFIG_ROOT` |
 | --- | --- | --- | --- |
-| [OpenCode](harnesses/opencode.md) | `opencode/` | `~/.config/opencode` | `.opencode` |
+| [OpenCode](harnesses/opencode.md) | none | `~/.config/opencode` | `.opencode` |
 | [Claude Code](harnesses/claude-code.md) | `claude/` | `~/.claude` | `.claude` |
 | [Grok Build CLI](harnesses/grok.md) | `grok/` | `~/.grok` | `.grok` |
 | [Codex CLI](harnesses/codex.md) | `codex/` | `~/.codex` | `.codex` |

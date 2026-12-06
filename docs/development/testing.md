@@ -30,7 +30,7 @@ A lightweight skill test harness runs scenario prompts against a chosen model an
 
 - Run them: `make test-skills MODEL=<provider/model>`
 
-Tests live in `skills/<skill-name>/tests/*.json`; the runner is `scripts/skill_eval.py`.
+Tests live in `skills/<skill-name>/tests/*.json`; the runner is `scripts/skill_eval.py`, with its own OpenCode config in `scripts/skill_eval_opencode.json`.
 Assertions can be:
 
 - Output patterns: `expect.must_match` and `expect.must_not_match` (regex against formatted output)

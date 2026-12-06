@@ -1,5 +1,9 @@
 SHELL := /bin/bash
 
+# Fails on a removed variable set on the command line; the environment is left alone.
+refuse_removed = $(if $(findstring command line,$(origin $(1))),$(error $(1) was removed: $(2)))
+$(call refuse_removed,OPENCODE_CONFIG_DIR,set SWARMFORGE_REPO_CONFIG_DIR or use the user or org config layer)
+
 NETWORK      ?= opencode-net
 
 BROKER_IMG  ?= swarmforge-docker-broker:latest

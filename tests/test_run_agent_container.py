@@ -90,11 +90,12 @@ class MakeRecipeCase(unittest.TestCase):
         _git(path, "commit", "-q", "--allow-empty", "-m", "root")
         return path
 
-    def launcher_argv(self, target, project_dir, **environ):
-        """The whole argv the recipe handed PYTHON, launcher path included.
+    def run_make(self, target, project_dir, make_args=(), **environ):
+        """Run `target` with the capture stub as PYTHON and return the result.
 
         `TIMEZONE` is pinned, so the host's zone never reaches the recorded
         argv; `environ` overrides it, and a value of None unsets the name.
+        `make_args` go on the make command line.
         """
         env = {
             "TIMEZONE": "Etc/UTC",
@@ -110,11 +111,15 @@ class MakeRecipeCase(unittest.TestCase):
         env.update(environ)
         env = {name: value for name, value in env.items() if value is not None}
         # Minimal env: inherited SWARMFORGE_* vars would shadow the target defaults under test.
-        completed = subprocess.run(
+        return subprocess.run(
             ["make", "-C", project_dir, "-f", MAKEFILE, target,
-             "PYTHON=" + self.capture],
+             "PYTHON=" + self.capture] + list(make_args),
             env=env, capture_output=True, text=True,
         )
+
+    def launcher_argv(self, target, project_dir, **environ):
+        """The whole argv the recipe handed PYTHON, launcher path included."""
+        completed = self.run_make(target, project_dir, **environ)
         self.assertEqual(
             completed.returncode, 0,
             "make failed:\n%s\n%s" % (completed.stdout, completed.stderr),
@@ -309,6 +314,36 @@ class MaskedAssetDirs(MakeRecipeCase):
         # Codex reads the harness-neutral user skills location, not a codex-named one.
         masked = self.masked(self.docker_argv("run_codex", self.make_repo()))
         self.assertIn("/home/anvil/.agents/skills", masked)
+
+
+class RepoConfigMount(MakeRecipeCase):
+    """A repo config dir that exists is mounted read-only as the repo layer."""
+
+    def test_an_existing_repo_config_dir_is_mounted_read_only(self):
+        layer = os.path.join(self.tmp, "repo-layer")
+        os.makedirs(layer)
+        mounts = self.mounts(self.docker_argv(
+            "run_opencode", self.make_repo(), SWARMFORGE_REPO_CONFIG_DIR=layer))
+        self.assertIn("%s:/tmp/swarmforge-config/repo:ro" % layer, mounts)
+
+
+class RemovedVariables(MakeRecipeCase):
+    """A removed variable on the command line fails; in the environment it is ignored."""
+
+    def test_opencode_config_dir_on_the_command_line_is_refused(self):
+        completed = self.run_make(
+            "run_opencode", self.make_repo(), ["OPENCODE_CONFIG_DIR=/srv/x"])
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("OPENCODE_CONFIG_DIR was removed", completed.stderr)
+        self.assertIn("SWARMFORGE_REPO_CONFIG_DIR", completed.stderr)
+
+    def test_opencode_config_dir_in_the_environment_is_accepted(self):
+        # OpenCode reads this name itself, so a native install exports it.
+        layer = os.path.join(self.tmp, "native-opencode")
+        os.makedirs(layer)
+        mounts = self.mounts(self.docker_argv(
+            "run_opencode", self.make_repo(), OPENCODE_CONFIG_DIR=layer))
+        self.assertFalse([m for m in mounts if m.startswith(layer + ":")], mounts)
 
 
 class CodexConfigMounts(MakeRecipeCase):

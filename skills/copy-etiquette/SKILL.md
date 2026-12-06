@@ -1,3 +1,8 @@
+---
+name: copy-etiquette
+description: MUST be activated when writing or editing prose for others to read, including docs, Markdown, READMEs, PR descriptions, and messages, to keep punctuation, tone, and line layout clean and consistent.
+---
+
 # Base Copy Etiquette
 
 A lightweight reference that keeps copy clean, precise, and consistent.

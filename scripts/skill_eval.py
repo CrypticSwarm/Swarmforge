@@ -71,20 +71,15 @@ def _iter_test_files(repo_root: Path) -> list[Path]:
 
 
 def _prepare_config_dir(repo_root: Path) -> str:
-    """Assemble the repo-layer slice of the runtime OpenCode config layout.
+    """Assemble a throwaway OpenCode config dir for the eval runs.
 
-    The repo keeps the OpenCode-native config (opencode/) separate from the
-    harness-neutral shared assets (skills/, commands/), so tests symlink them
-    together into a throwaway dir. Unlike the container entrypoint, this only
-    covers the repo layer (no user/org/workspace layering).
+    It holds the eval's own opencode.json, the fixture beside this script,
+    and the checkout's harness-neutral skills/ and commands/.
+    Unlike the container entrypoint, no user or org layer is merged in.
     """
     config_dir = Path(tempfile.mkdtemp(prefix="swarmforge-test-config-"))
     atexit.register(shutil.rmtree, config_dir, ignore_errors=True)
-    for entry in (repo_root / "opencode").iterdir():
-        # The explicit symlinks below own these names; a stray dir must not shadow them.
-        if entry.name in ("skills", "command"):
-            continue
-        (config_dir / entry.name).symlink_to(entry)
+    (config_dir / "opencode.json").symlink_to(repo_root / "scripts" / "skill_eval_opencode.json")
     (config_dir / "skills").symlink_to(repo_root / "skills")
     (config_dir / "command").symlink_to(repo_root / "commands")
     return str(config_dir)
