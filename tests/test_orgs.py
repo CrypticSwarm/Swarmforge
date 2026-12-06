@@ -74,7 +74,10 @@ class LoadTests(OrgCase):
             ("acme.yaml", "harnesses:\n  vim:\n    data_dir: /x\n",
              "harnesses.vim: unknown harness"),
             ("acme.yaml", "harnesses:\n  claude:\n    profile: work\n",
-             "harnesses.claude.profile: not a claude setting"),
+             "harnesses.claude.profile: not a claude setting (known: args, data_dir)"),
+            ("acme.yaml", "harnesses:\n  opencode:\n    profile: work\n",
+             "harnesses.opencode.profile: not a opencode setting "
+             "(move it to args: --profile NAME)"),
             ("acme.yaml", "harnesses:\n  opencode:\n    args: 2024\n",
              "harnesses.opencode.args must be a string"),
             ("acme.yaml", "harnesses:\n  codex:\n    args: [--model, o3]\n",

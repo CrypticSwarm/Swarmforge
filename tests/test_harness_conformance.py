@@ -312,6 +312,17 @@ class DescriptorContract(unittest.TestCase):
                         "%s sets a name that is no make variable: %r"
                         % (name, variable))
 
+    def test_a_removed_org_setting_is_not_accepted_and_says_what_replaced_it(self):
+        """The hint stands in for the list of known keys, so it alone tells
+        the file what to write; a key still accepted would never reach it."""
+        for name, spec in specs():
+            with self.subTest(harness=name):
+                self.assertIsInstance(spec.removed_org_settings, Mapping)
+                for key, hint in spec.removed_org_settings.items():
+                    self.assertNotIn(key, spec.org_settings)
+                    self.assertTrue(isinstance(hint, str) and hint.strip(),
+                                    "%s refuses %r with no hint" % (name, key))
+
     def test_every_harness_accepts_an_org_data_dir_and_args(self):
         """Whether two orgs share a login, and which flags such as a model
         they launch with, are decided per harness, so every harness has to
