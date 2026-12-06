@@ -19,14 +19,14 @@ Current working tree:
 !`git status --short`
 
 Existing global commands (if present):
-!`ls commands 2>/dev/null || ls ~/.config/opencode/command 2>/dev/null || true`
+!`ls commands 2>/dev/null || ls ~/.agents/commands 2>/dev/null || true`
 
 Existing local commands (if present):
-!`test -d .opencode/command && ls .opencode/command || true`
+!`test -d .agents/commands && ls .agents/commands || true`
 
 Locate the target command prompt file based on scope:
-- Global: `commands/<command-name>.md` when the workspace has a top-level `commands/` directory (the Swarmforge checkout), otherwise `~/.config/opencode/command/<command-name>.md`
-- Local: `.opencode/command/<command-name>.md` (create the `.opencode/command/` directory if needed)
+- Global: `commands/<command-name>.md` when the workspace has a top-level `commands/` directory (the Swarmforge checkout), otherwise `~/.agents/commands/<command-name>.md`
+- Local: `.agents/commands/<command-name>.md` (create the `.agents/commands/` directory if needed)
 
 Behavior:
 - `create`: If the file already exists, ask whether to `update` it instead and stop.
