@@ -270,6 +270,14 @@ class DescriptorContract(unittest.TestCase):
                 else:
                     self.assertIsInstance(spec.agent_emitter, Waiver)
 
+    def test_the_opening_prompt_is_callable_or_waived(self):
+        for name, spec in specs():
+            with self.subTest(harness=name):
+                if provided(spec.opening_prompt):
+                    self.assertTrue(callable(spec.opening_prompt))
+                else:
+                    self.assertIsInstance(spec.opening_prompt, Waiver)
+
     def test_extra_chown_paths_are_absolute(self):
         """These are run through chown -Rh as root; a relative one would
         hand the workspace's own subdirectory over instead."""

@@ -1,6 +1,11 @@
 """The Grok Build harness."""
 
-from swarmforge.harness.spec import HarnessSpec, Waiver, toml_mcp_fragment
+from swarmforge.harness.spec import (
+    HarnessSpec,
+    Waiver,
+    prompt_operand,
+    toml_mcp_fragment,
+)
 
 SPEC = HarnessSpec(
     name="grok",
@@ -24,5 +29,6 @@ SPEC = HarnessSpec(
         "no emitter is defined, so the translator rejects grok as a target"
     ),
     extra_chown_paths=(),
+    opening_prompt=prompt_operand,
     org_settings={"data_dir": "DATA_DIR", "args": "GROK_ARGS"},
 )

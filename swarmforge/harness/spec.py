@@ -141,6 +141,16 @@ def pre_exec(ctx, argv, env):
     return argv, env
 
 
+def prompt_operand(argv, text):
+    """Opening-prompt hook for a CLI that takes the prompt as a positional.
+
+    The `--` ahead of the text ends option parsing, so a message starting
+    with `-` stays the prompt, and an option of the session's own arguments
+    that takes several values or an optional one cannot swallow it.
+    """
+    return argv + ["--", text]
+
+
 def toml_mcp_fragment(servers):
     """`mcp_servers` fragment for the given servers, TOML-shaped.
 
@@ -200,6 +210,9 @@ class HarnessSpec:
 
     # Container paths outside the home to hand to the anvil uid.
     extra_chown_paths: tuple
+
+    # Hook `(argv, text) -> argv` making `text` the session's opening prompt.
+    opening_prompt: object
 
     # Per-org setting key -> the harness.mk variable it sets.
     org_settings: object = dataclasses.field(hash=False)

@@ -78,6 +78,7 @@ def fake_spec(**overrides):
         mcp_merge=Waiver("nothing merges the fragment into a config file"),
         agent_emitter=Waiver("no emitter is defined"),
         extra_chown_paths=(),
+        opening_prompt=Waiver("no opening prompt is taken"),
         org_settings={"data_dir": "DATA_DIR"},
     )
     fields.update(overrides)

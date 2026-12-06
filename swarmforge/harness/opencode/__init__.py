@@ -42,6 +42,15 @@ def mcp_fragment(servers):
     return {"mcp": out} if out else {}
 
 
+def opening_prompt(argv, text):
+    """Hand opencode `text` through `--prompt`, the TUI's opening prompt.
+
+    Joined into one word with `=`: given as the next word, text starting with
+    `-` reads as an option. A positional would name the project directory.
+    """
+    return argv + ["--prompt=" + text]
+
+
 SPEC = HarnessSpec(
     name="opencode",
     config_dest=Waiver(
@@ -58,6 +67,7 @@ SPEC = HarnessSpec(
     mcp_merge="json-replace-mcp",
     agent_emitter=agent_emitter,
     extra_chown_paths=(),
+    opening_prompt=opening_prompt,
     org_settings={"data_dir": "DATA_DIR", "args": "OPENCODE_ARGS"},
     removed_org_settings={"profile": "move it to args: --profile NAME"},
 )

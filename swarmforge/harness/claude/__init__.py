@@ -6,7 +6,7 @@ import sys
 
 from swarmforge.agents.emit import OPENCODE_ONLY_FIELDS, render, warn
 from swarmforge.config import merge_json
-from swarmforge.harness.spec import HarnessSpec, Waiver
+from swarmforge.harness.spec import HarnessSpec, Waiver, prompt_operand
 
 # Rebuilt from the layers every run and kept off the persistent home, where an
 # org layer's permissions, hooks, and env would reach runs without that layer.
@@ -306,6 +306,19 @@ def root_setup(ctx):
     os.chmod(path, 0o755)
 
 
+def opening_prompt(argv, text):
+    """Hand claude `text` as the prompt its interactive session opens with.
+
+    Claude reads a first operand that exactly names one of its subcommands as
+    that subcommand, `--` or not, so a message of one bare word such as
+    `doctor` or `purge` would run it. No subcommand name holds whitespace, and
+    a trailing newline on such a message keeps it a prompt.
+    """
+    if not any(char.isspace() for char in text):
+        text += "\n"
+    return prompt_operand(argv, text)
+
+
 def pre_exec(ctx, argv, env):
     """Shape the argv and environment claude is exec'd with.
 
@@ -364,6 +377,7 @@ SPEC = HarnessSpec(
     ),
     agent_emitter=agent_emitter,
     extra_chown_paths=("/run/swarmforge/claude-config",),
+    opening_prompt=opening_prompt,
     org_settings={"data_dir": "DATA_DIR", "args": "CLAUDE_ARGS"},
     finalize_config=finalize_config,
     link_state=link_state,
