@@ -2,7 +2,10 @@
 """Fixtures shared by more than one swarmforge.anvil test module."""
 
 import os
+import shutil
 import sys
+import tempfile
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
@@ -31,3 +34,24 @@ ANVIL_ARGV = [
 def _merged(name, defn, source=tongs.WORKSPACE):
     """A one-entry merged set as merge_tongs would return it."""
     return {name: {"source": source, "definition": defn}}
+
+
+# Quoting and `$` that a shell or make would act on, were it ever on a command line.
+OPENING_TEXT = "-start here: echo $HOME `id` 'quoted' \"more\"\n"
+
+
+def write_message(path, data=OPENING_TEXT.encode()):
+    """Write `data` to a new file at `path`; returns `path`."""
+    with open(path, "wb") as handle:
+        handle.write(data)
+    return path
+
+
+def private_tempdir(case):
+    """Put the system temp dir, so every private directory, in a fresh dir for `case`."""
+    tmp = os.path.realpath(tempfile.mkdtemp(prefix="swarmforge-tmpdir-"))
+    case.addCleanup(shutil.rmtree, tmp, True)
+    patch = mock.patch.object(tempfile, "tempdir", tmp)
+    patch.start()
+    case.addCleanup(patch.stop)
+    return tmp

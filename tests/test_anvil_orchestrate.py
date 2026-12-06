@@ -28,6 +28,7 @@ if HERE not in sys.path:
 # `anvil` is already these tests' word for the container the launcher wraps.
 from swarmforge import anvil as launcher
 from swarmforge import tongs
+from swarmforge.harness.spec import OPENING_MESSAGE_FILE_ENV
 
 from anvil_fixtures import ANVIL_ARGV, _merged
 
@@ -559,6 +560,17 @@ class RunWithTongsTests(unittest.TestCase):
         self._run(docker, _merged("shipper", SHARED_NONE, source=tongs.REPO))
         self.assertEqual(docker.anvil_argv,
                          tongs.inject_anvil_argv(ANVIL_ARGV, network=SESSION_NET))
+
+    def test_an_opening_message_is_mounted_read_only_and_named_in_the_env(self):
+        docker = FakeDocker()
+        launcher.run_with_tongs(
+            {}, ANVIL_ARGV, _opts()._replace(opening_message="/host/message"),
+            docker=docker, sleep=lambda _s: None, monotonic=_Clock())
+        path = launcher.OPENING_MESSAGE_CONTAINER_PATH
+        self.assertEqual(docker.anvil_argv, tongs.inject_anvil_argv(
+            ANVIL_ARGV, network=SESSION_NET, pre_image_args=[
+                "-v", "/host/message:%s:ro" % path,
+                "-e", "%s=%s" % (OPENING_MESSAGE_FILE_ENV, path)]))
 
     def _mcp_mount_host_path(self, argv):
         """Host path of the read-only MCP-config bind mount in an anvil argv."""

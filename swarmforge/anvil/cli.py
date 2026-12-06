@@ -8,7 +8,9 @@ gives it its own network even with no tongs left. Every failure the launcher
 reports is mapped to a process exit code here.
 
 While the orchestrator runs, SIGHUP and SIGTERM unwind it through its teardown
-the way Ctrl-C does.
+the way Ctrl-C does. An `--opening-message` file is checked before anything
+else, and once the launch is over it is removed if it sits in the per-user
+private directory.
 """
 
 import collections
@@ -21,6 +23,11 @@ from swarmforge import orgs, tongs
 from .approval import ApprovalDenied, gate_workspace_tongs
 from .docker import DockerCLI, DockerError
 from .errors import OrchestrationError, TerminationSignal
+from .opening import (
+    OpeningMessageError,
+    discard_opening_message_copy,
+    opening_message_source,
+)
 from .orchestrate import (
     ensure_mcp_harness_supported,
     run_with_tongs,
@@ -33,7 +40,8 @@ USAGE = (
     "usage: run-anvil [--user-tongs DIR] [--org-tongs DIR] "
     "[--repo-tongs DIR] [--workspace-tongs DIR] [--workspace PATH] "
     "[--approvals PATH] [--providers PATH] [--harness NAME] "
-    "[--anvil-image IMAGE] [--no-prompt] -- <anvil command>"
+    "[--anvil-image IMAGE] [--no-prompt] [--opening-message PATH] "
+    "-- <anvil command>"
 )
 
 LAYER_FLAGS = {
@@ -45,11 +53,12 @@ LAYER_FLAGS = {
 
 # `anvil_image` is what the readiness prober runs; `no_prompt` fails the gate closed.
 # `tmux`/`tmux_pane` are the launcher's own `$TMUX`/`$TMUX_PANE`, None outside tmux.
+# `opening_message` is the host file the anvil's harness starts with, or None.
 LauncherOptions = collections.namedtuple(
     "LauncherOptions",
     ["layer_dirs", "workspace", "approvals", "providers", "harness", "anvil_image",
-     "no_prompt", "tmux", "tmux_pane"],
-    defaults=(None, None),
+     "no_prompt", "tmux", "tmux_pane", "opening_message"],
+    defaults=(None, None, None),
 )
 
 
@@ -75,6 +84,7 @@ def parse_args(argv, environ=None):
     harness = None
     anvil_image = None
     no_prompt = False
+    opening_message = None
     index = 0
     while index < len(argv):
         token = argv[index]
@@ -88,6 +98,7 @@ def parse_args(argv, environ=None):
                     layer_dirs, workspace, approvals, providers, harness,
                     anvil_image, no_prompt,
                     environ.get("TMUX") or None, environ.get("TMUX_PANE") or None,
+                    opening_message,
                 ),
                 anvil_cmd,
             )
@@ -130,6 +141,12 @@ def parse_args(argv, environ=None):
         if token == "--no-prompt":
             no_prompt = True
             index += 1
+            continue
+        if token == "--opening-message":
+            if index + 1 >= len(argv):
+                raise UsageError("--opening-message requires a path argument")
+            opening_message = argv[index + 1]
+            index += 2
             continue
         raise UsageError("unexpected argument %r" % token)
     raise UsageError("missing '--' separating launcher options from the anvil command")
@@ -269,6 +286,22 @@ def main(argv):
         tongs.warn(str(exc))
         tongs.warn(USAGE)
         return 2
+    try:
+        return _launch(opts, anvil_cmd)
+    finally:
+        # Reached on a refusal, a normal exit, and the unwinding `run_trapped` does.
+        discard_opening_message_copy(opts.opening_message)
+
+
+def _launch(opts, anvil_cmd):
+    """Everything `main` does once the arguments parse; returns the exit code."""
+    if opts.opening_message:
+        try:
+            opts = opts._replace(
+                opening_message=opening_message_source(opts.opening_message))
+        except OpeningMessageError as exc:
+            tongs.warn(str(exc))
+            return 1
 
     merged = discover_tongs(opts.layer_dirs)
 

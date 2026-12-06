@@ -26,8 +26,19 @@ if REPO_ROOT not in sys.path:
 from swarmforge.privatefile import (
     PrivateFileError,
     check_private_directory,
+    user_temp_dir,
     write_private_file,
 )
+
+
+class UserTempDir(unittest.TestCase):
+    def test_one_directory_per_user_and_purpose_under_the_temp_dir(self):
+        with mock.patch.object(tempfile, "tempdir", "/scratch"):
+            gitdir = user_temp_dir("gitdir")
+            other = user_temp_dir("other")
+        self.assertEqual(os.path.dirname(gitdir), "/scratch")
+        self.assertIn(str(os.getuid()), os.path.basename(gitdir))
+        self.assertNotEqual(gitdir, other)
 
 
 class PrivateFileCase(unittest.TestCase):

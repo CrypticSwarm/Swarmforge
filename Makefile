@@ -12,6 +12,8 @@ $(call refuse_removed,OPENCODE_CONFIG_DIR,set SWARMFORGE_REPO_CONFIG_DIR or use 
 NETWORK      ?=
 # Non-empty refuses an unapproved workspace tong instead of asking.
 NO_PROMPT    ?=
+# A file the harness takes as its opening prompt; only the path reaches a command line.
+OPENING_MESSAGE_FILE ?=
 
 BROKER_IMG  ?= swarmforge-docker-broker:latest
 
@@ -180,6 +182,7 @@ define run_agent_container
 	  --harness "$(7)" \
 	  --anvil-image "$(4)" \
 	  $(if $(strip $(NO_PROMPT)),--no-prompt) \
+	  $(if $(strip $(OPENING_MESSAGE_FILE)),--opening-message "$(OPENING_MESSAGE_FILE)") \
 	  -- \
 	  docker run -it --rm --name "$(1)" \
 	  $(if $(strip $(NETWORK)),--network "$(NETWORK)") \

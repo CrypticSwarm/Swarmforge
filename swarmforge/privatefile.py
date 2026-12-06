@@ -10,10 +10,21 @@ A leaf: nothing in the package is below it.
 
 import os
 import stat
+import tempfile
 
 
 class PrivateFileError(Exception):
     """A private file could not be written; str(exc) says why."""
+
+
+def user_temp_dir(purpose):
+    """This user's directory for `purpose` under the system temp dir.
+
+    Named by the uid, so users sharing the temp dir never share it. Only the
+    path is computed: `check_private_directory` creates and checks it.
+    """
+    return os.path.join(tempfile.gettempdir(),
+                        "swarmforge-%s-%d" % (purpose, os.getuid()))
 
 
 def check_private_directory(directory):
