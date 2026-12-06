@@ -23,6 +23,13 @@ def configure_org(parser, help_prefix):
         help=help_prefix + " (default: SWARMFORGE_ORG, else the org listing this repo)")
 
 
+def configure_no_prompt(parser):
+    """Register `--no-prompt`, which fails the workspace tong approval gate closed."""
+    parser.add_argument(
+        "--no-prompt", action="store_true",
+        help="Refuse an unapproved workspace tong instead of asking")
+
+
 def configure_readiness(parser, harness_help):
     """Register checkout, project, org, and harness options for setup checks."""
     parser.add_argument(
