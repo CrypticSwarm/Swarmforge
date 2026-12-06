@@ -40,7 +40,8 @@ PROJECT_SUBDIR = "proj"
 MAKEFILE = os.path.join(REPO_ROOT, "Makefile")
 
 MAKE_ASSIGNMENT = re.compile(
-    r"^([A-Za-z_][A-Za-z0-9_]*)[ \t]*(\?|\+|!|:{1,3})?=[ \t]*(.*?)[ \t]*$",
+    r"^(?:[^\t\n:=][^\n:=]*:[ \t]*(?:(?:override|export)[ \t]+)?)?"
+    r"([A-Za-z_][A-Za-z0-9_]*)[ \t]*(\?|\+|!|:{1,3})?=[ \t]*(.*?)[ \t]*$",
     re.MULTILINE)
 
 # Make reads a backslash-newline and the next line's indent as one space.
@@ -50,7 +51,8 @@ CONTINUATION = re.compile(r"[ \t]*\\\n[ \t]*")
 def make_assignments(path, operator=None):
     """Every value the makefile at `path` assigns each variable, in file order.
 
-    Only top-level lines count: a recipe line starts with a tab. Given an
+    Only top-level lines count, target-specific ones included: a recipe
+    line starts with a tab. Given an
     `operator` such as "?", only assignments made with `<operator>=` count.
     """
     with open(path, encoding="utf-8") as handle:

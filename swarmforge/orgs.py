@@ -155,7 +155,8 @@ def _path(file, key, value):
 def shared_data_dir(home, harness_name):
     """The data dir a harness uses for every org without its own, under `home`.
 
-    The Makefile falls back to this, with `$(HOME)`, when `DATA_DIR` is unset.
+    The Makefile's `harness_data_dir` falls back to this, with `$(HOME)`,
+    when `DATA_DIR` is unset or empty.
     """
     return "%s/.local/share/%s" % (home, harness_name)
 

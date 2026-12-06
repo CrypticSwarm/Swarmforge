@@ -363,6 +363,16 @@ class DataDir(MakeRecipeCase):
                 mounts = self.mounts(self.docker_argv("run_" + name, project))
                 self.assertIn(self.data_mount(project, name, default), mounts)
 
+    def test_an_empty_data_dir_mounts_the_harness_default(self):
+        project = self.make_repo()
+        for name in harness_names():
+            default = orgs.shared_data_dir(self.home, name)
+            for make_args, environ in ((["DATA_DIR="], {}), ((), {"DATA_DIR": ""})):
+                with self.subTest(harness=name, environment=bool(environ)):
+                    mounts = self.mounts(self.docker_argv(
+                        "run_" + name, project, make_args, **environ))
+                    self.assertIn(self.data_mount(project, name, default), mounts)
+
 
 class RemovedVariables(MakeRecipeCase):
     """A removed variable fails wherever a user could have set it, unless it

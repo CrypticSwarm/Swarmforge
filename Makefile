@@ -20,14 +20,13 @@ ENV_FILE ?= $(PROJECT_DIR)/.swarmforge/env
 # Change the value to bust the install layer of the image being built.
 SWARMFORGE_HARNESS_INSTALL_BUST ?= 0
 
-# Every harness's data dir; harness_rules falls back to $(HOME)/.local/share/<harness>.
-DATA_DIR     ?=
+# Harness $(1)'s data dir: DATA_DIR, unless unset or empty.
+harness_data_dir = $(or $(DATA_DIR),$(HOME)/.local/share/$(1))
 
 MODEL        ?=
 EVAL_MODEL   ?= $(MODEL)
 TEST_SKILL   ?=
-# OPENCODE_DATA_PATH is defined by harness_rules for opencode.
-TEST_DATA_DIR ?= $(OPENCODE_DATA_PATH)
+TEST_DATA_DIR ?= $(call harness_data_dir,opencode)
 TEST_ENABLE_JUDGE ?=
 TEST_TIMEOUT_S ?= 600
 DEBIAN_TAG   ?= trixie-slim
@@ -205,8 +204,6 @@ endef
 define harness_rules
 .PHONY: build_$(1) update_$(1) run_$(1) stop_$(1) name_$(1) doctor-config_$(1)
 
-$(2)_DATA_PATH = $$(or $$(DATA_DIR),$$(HOME)/.local/share/$(1))
-
 build_$(1):
 	docker build --target harness-runtime --build-arg AGENT=$(1)$(if $($(2)_EXTRA_BUILD_ARGS), $$($(2)_EXTRA_BUILD_ARGS)) --build-arg DEBIAN_TAG=$$(DEBIAN_TAG) --build-arg SWARMFORGE_HARNESS_INSTALL_BUST=$$(SWARMFORGE_HARNESS_INSTALL_BUST) -f "$$(SWARMFORGE_DIR)/anvil/Dockerfile" -t $$($(2)_IMG) "$$(SWARMFORGE_DIR)"
 
@@ -214,6 +211,8 @@ build_$(1):
 update_$(1):
 	$$(MAKE) build_$(1) SWARMFORGE_HARNESS_INSTALL_BUST=$$(shell date +%s)
 
+# override, so an empty DATA_DIR from the command line falls back too.
+run_$(1) doctor-config_$(1): override DATA_DIR := $$(call harness_data_dir,$(1))
 run_$(1) doctor-config_$(1): SWARMFORGE_USER_CONFIG_DIR ?= $$($(2)_USER_CONFIG_DIR)
 run_$(1) doctor-config_$(1): SWARMFORGE_ORG_CONFIG_DIR ?= $$($(2)_ORG_CONFIG_DIR)
 run_$(1) doctor-config_$(1): SWARMFORGE_REPO_CONFIG_DIR ?= $$($(2)_REPO_CONFIG_DIR)
@@ -222,7 +221,7 @@ run_$(1) doctor-config_$(1): SWARMFORGE_CONFIG_RESET ?= $$($(2)_CONFIG_RESET)
 
 # Export resolved values without passing paths through shell syntax.
 doctor-config_$(1): export SWARMFORGE_DOCTOR_IMAGE = $$($(2)_IMG)
-doctor-config_$(1): export SWARMFORGE_DOCTOR_DATA_DIR = $$($(2)_DATA_PATH)
+doctor-config_$(1): export SWARMFORGE_DOCTOR_DATA_DIR = $$(DATA_DIR)
 doctor-config_$(1): export SWARMFORGE_DOCTOR_HOME_DIR = $$($(2)_HOME_PATH)
 doctor-config_$(1): export SWARMFORGE_DOCTOR_USER_CONFIG = $$(SWARMFORGE_USER_CONFIG_DIR)
 doctor-config_$(1): export SWARMFORGE_DOCTOR_ORG_CONFIG = $$(SWARMFORGE_ORG_CONFIG_DIR)
