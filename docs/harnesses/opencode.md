@@ -4,6 +4,8 @@ A coding-agent harness that exposes a standard set of code-editing tools to the 
 
 `make run_opencode` merges the [config layers](../configuration.md#config-layers) into `/home/anvil/.config/opencode`. Skills and commands come separately, through the [asset pipeline](../configuration.md#asset-layers).
 
+OpenCode's own flags, such as `--profile work`, go in `OPENCODE_ARGS` or an [org's](../orgs.md#what-each-key-sets) `harnesses.opencode.args`.
+
 `opencode.json` is merged by key (not file overwrite), so org-level MCP servers survive even when the user layer also defines `opencode.json`.
 
 Swarmforge ships no default model, provider list or theme; OpenCode's own defaults apply until a layer sets them. An example for your `~/.config/opencode/opencode.json`, or an org's `.opencode/opencode.json`:

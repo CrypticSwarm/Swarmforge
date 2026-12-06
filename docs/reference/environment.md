@@ -46,10 +46,11 @@ Read by every `run_<harness>` target.
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `DATA_DIR` | `$(HOME)/.local/share/<harness>` | The launched harness's login and session state, for every harness. OpenCode mounts it at `/home/anvil/.local/share/opencode`; Claude Code, Grok and Codex mount its `home/` as the whole `/home/anvil`. [One per harness](../installation.md#multiple-aliases-workpersonal). |
-| `PROFILE` | empty | Becomes `--profile <name>` on OpenCode's command line, ahead of `OPENCODE_ARGS`. |
 | `*_ARGS` | empty | Appended to the harness binary's argv, word-split by the shell. |
 
 `CLAUDE_DATA_DIR`, `GROK_DATA_DIR`, `CODEX_DATA_DIR` and their `*_HOME_DIR` siblings were removed. Set from the environment or the command line, each is refused with a pointer to `DATA_DIR`.
+
+`PROFILE` was removed too: pass `OPENCODE_ARGS='--profile NAME'` instead. Set from the environment or the command line, it is refused with that pointer.
 
 ## Asset layers
 
