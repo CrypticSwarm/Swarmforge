@@ -72,6 +72,9 @@ def make_secret_resolver(providers):
     return resolve
 
 
+DELIVERY_TIMEOUT_S = 30.0
+
+
 # The FIFO is in-container; a host-side one dies at Docker Desktop's VM boundary.
 class SecretChannel:
     """Streams a tong's secret env into its in-container FIFO via docker exec."""
@@ -80,7 +83,7 @@ class SecretChannel:
         self._docker = docker
         self._container = container
 
-    def deliver(self, payload, *, timeout=30.0, poll=0.05,
+    def deliver(self, payload, *, timeout=DELIVERY_TIMEOUT_S, poll=0.05,
                 sleep=time.sleep, monotonic=time.monotonic):
         """Stream `payload` into the tong's FIFO once its wrapper has created it.
 

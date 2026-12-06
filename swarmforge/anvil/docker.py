@@ -83,8 +83,15 @@ class DockerCLI:
         return {"running": running == "true", "label": label or None}
 
     def health_status(self, container):
+        return self._inspect_field(container, _INSPECT_HEALTH_FORMAT)
+
+    def container_status(self, container):
+        """`created`, `running`, `exited`, ... for a container, or None if absent."""
+        return self._inspect_field(container, "{{.State.Status}}")
+
+    def _inspect_field(self, container, fmt):
         completed = self._run(
-            ["docker", "inspect", "--format", _INSPECT_HEALTH_FORMAT, container],
+            ["docker", "inspect", "--format", fmt, container],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         )
