@@ -404,5 +404,88 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(errors, [])
 
 
+class RunLifecycleTests(unittest.TestCase):
+    """A `run` tong serves no anvil, so it drops the anvil-facing fields."""
+
+    def _run(self, **extra):
+        defn = {"lifecycle": "run", "image": "x"}
+        defn.update(extra)
+        return defn
+
+    def _errors_mention(self, defn, text):
+        errors = tongs.validate_tong("t", defn)
+        self.assertTrue(any(text in e for e in errors), errors)
+
+    def test_minimal_run_tong_valid(self):
+        self.assertEqual(tongs.validate_tong("t", self._run()), [])
+
+    def test_kind_none_interface_valid(self):
+        self.assertEqual(tongs.validate_tong("t", self._run(interface={"kind": "none"})), [])
+
+    def test_anvil_facing_interface_kind_refused(self):
+        for interface in ({"kind": "mcp", "port": 80, "name": "n"},
+                          {"kind": "port", "port": 80},
+                          {"kind": "volume", "volume": "v", "mountpoint": "/v"},
+                          {}):
+            self._errors_mention(self._run(interface=interface),
+                                 "a 'run' tong serves no anvil")
+
+    def test_non_mapping_interface_refused(self):
+        self._errors_mention(self._run(interface="none"), "'interface' must be a mapping")
+
+    def test_readiness_refused(self):
+        for readiness in ({"mode": "none"}, {"mode": "tcp"}, "soon"):
+            self._errors_mention(self._run(readiness=readiness), "takes no readiness")
+
+    def test_aliases_refused(self):
+        self._errors_mention(
+            self._run(interface={"kind": "none", "aliases": ["pulumi"]}), "takes no aliases")
+
+    def test_other_checks_still_apply(self):
+        for field, value in (("image", None), ("env", "A=1"), ("command", "up"),
+                             ("mounts", ["home"]), ("resources", {"gpus": -1})):
+            defn = self._run(**{field: value})
+            self.assertNotEqual(tongs.validate_tong("t", defn), [], field)
+
+    def test_workspace_volume_and_socket_mounts_accepted(self):
+        defn = self._run(networks=["egress"], mounts=[
+            "workspace", "volume:plugins:/home/pulumi/.pulumi/plugins", "docker-socket"])
+        self.assertEqual(tongs.validate_tong("t", defn), [])
+
+    def test_tmux_socket_refused(self):
+        self._errors_mention(self._run(mounts=["tmux-socket"]),
+                             "'run' tong may not mount the tmux socket")
+
+    def test_session_tong_still_requires_an_interface(self):
+        self._errors_mention({"lifecycle": "session", "image": "x"},
+                             "missing required 'interface' mapping")
+
+
+
+class ValidateTongsTests(unittest.TestCase):
+    BROKEN = {"lifecycle": "forever"}
+
+    def _entries(self, **definitions):
+        return {name: {"source": tongs.REPO, "definition": defn}
+                for name, defn in definitions.items()}
+
+    def test_errors_are_grouped_by_tong_in_name_order(self):
+        errors = tongs.validate_tongs(self._entries(zed=self.BROKEN, abe=self.BROKEN))
+        self.assertTrue(errors)
+        names = [error.split(":", 1)[0] for error in errors]
+        self.assertEqual(names, sorted(names))
+        self.assertEqual(set(names), {"abe", "zed"})
+
+    def test_valid_entries_have_no_errors(self):
+        self.assertEqual(tongs.validate_tongs({}), [])
+        self.assertEqual(tongs.validate_tongs(self._entries(github=def_of(GITHUB_TONG))), [])
+
+    def test_a_broken_definition_outside_the_subset_is_not_checked(self):
+        merged = self._entries(github=def_of(GITHUB_TONG), broken=self.BROKEN)
+        self.assertTrue(tongs.validate_tongs(merged))
+        subset = {"github": merged["github"]}
+        self.assertEqual(tongs.validate_tongs(subset), [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

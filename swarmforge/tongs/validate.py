@@ -1,4 +1,4 @@
-"""Schema validation for one tong definition.
+"""Schema validation for tong definitions.
 
 Permissive about unknown keys (forward compatibility) and strict about the
 fields the launcher dispatches on, so a malformed definition becomes a list of
@@ -19,6 +19,7 @@ from .model import (
     TRANSPORTS,
     _is_int,
     is_launcher_env_name,
+    is_run_tong,
     parse_duration,
     parse_gpus,
 )
@@ -68,13 +69,20 @@ def validate_tong(name, defn):
     if not image or not isinstance(image, str):
         err("missing required 'image' (string)")
 
+    run = is_run_tong(defn)
     interface = defn.get("interface")
     kind = None
     if not isinstance(interface, dict):
-        err("missing required 'interface' mapping")
+        if not run:
+            err("missing required 'interface' mapping")
+        elif interface is not None:
+            err("'interface' must be a mapping")
     else:
         kind = interface.get("kind")
-        if kind not in INTERFACE_KINDS:
+        if run and kind != "none":
+            err("interface.kind %r: a 'run' tong serves no anvil, so its interface.kind "
+                "must be 'none'" % (kind,))
+        elif kind not in INTERFACE_KINDS:
             err("interface.kind %r must be one of %s" % (kind, sorted(INTERFACE_KINDS)))
         elif kind in ("mcp", "port"):
             if not _is_int(interface.get("port")):
@@ -93,7 +101,10 @@ def validate_tong(name, defn):
 
         aliases = interface.get("aliases")
         if aliases is not None:
-            if kind in ("volume", "none"):
+            if run:
+                err("interface.aliases: a 'run' tong joins no session network, so it "
+                    "takes no aliases")
+            elif kind in ("volume", "none"):
                 err("interface.aliases needs a network-facing tong; "
                     "interface.kind=%s has no listener" % kind)
             if not isinstance(aliases, list):
@@ -105,13 +116,18 @@ def validate_tong(name, defn):
                             "letters, digits, hyphens and dots)" % (alias,))
 
     readiness = defn.get("readiness")
-    if readiness is not None and not isinstance(readiness, dict):
+    if run:
+        if readiness is not None:
+            err("'readiness': a 'run' tong runs in the foreground with nothing waiting "
+                "on it, so it takes no readiness")
+        readiness = None
+    elif readiness is not None and not isinstance(readiness, dict):
         err("'readiness' must be a mapping")
         readiness = None
     mode = readiness.get("mode") if isinstance(readiness, dict) else None
     if mode is not None and mode not in READINESS_MODES:
         err("readiness.mode %r must be one of %s" % (mode, sorted(READINESS_MODES)))
-    if kind in ("volume", "none") and mode is None:
+    if kind in ("volume", "none") and mode is None and not run:
         err("interface.kind=%s requires an explicit readiness.mode" % kind)
     if mode == "tcp" and kind not in ("mcp", "port"):
         err("readiness.mode=tcp needs a port; interface.kind=%s has none "
@@ -183,4 +199,17 @@ def validate_tong(name, defn):
         except ValueError as exc:
             err("resources.gpus: %s" % exc)
 
+    return errors
+
+
+def validate_tongs(entries):
+    """Validate each definition in `entries`, a `{name: {"definition": ...}}` mapping.
+
+    Returns every error, grouped by tong in name order (empty list == all valid).
+    Only the given entries are checked, so a caller validating the tongs it is
+    about to start is not blocked by a broken definition it left out.
+    """
+    errors = []
+    for name in sorted(entries):
+        errors.extend(validate_tong(name, entries[name]["definition"]))
     return errors

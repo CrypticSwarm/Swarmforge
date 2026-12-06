@@ -3,7 +3,7 @@
 from swarmforge.names import sanitize_token
 
 from .mcp import tong_aliases
-from .model import LIFECYCLES, warn
+from .model import LIFECYCLES, is_run_tong, warn
 
 
 # A per-session network keeps concurrent anvils off each other's `session` tongs.
@@ -73,7 +73,7 @@ def plan_network(merged, base_network, session_id):
     for name in sorted(merged):
         defn = merged[name]["definition"]
         lifecycle = defn.get("lifecycle")
-        if lifecycle not in LIFECYCLES:
+        if lifecycle not in LIFECYCLES or is_run_tong(defn):
             continue
         aliases = []
         for alias in tong_aliases(name, defn):

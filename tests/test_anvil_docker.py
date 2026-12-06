@@ -141,6 +141,53 @@ class DockerCLITests(unittest.TestCase):
             ["docker", "start", "--attach", "--interactive", "anvil"]
         )
 
+    def test_create_raises_when_docker_create_fails(self):
+        rec = _RecordingRun(codes={("docker", "create", "-i"): 1})
+        with self.assertRaises(launcher.DockerError):
+            launcher.DockerCLI(run=rec).create(["docker", "create", "-i", "img"])
+
+    def test_start_attached_runs_on_start_between_the_start_and_the_wait(self):
+        cli = launcher.DockerCLI(run=_RecordingRun())
+        seen = []
+        with mock.patch.object(launcher.docker.subprocess, "Popen") as popen:
+            proc = popen.return_value
+            proc.wait.return_value = 5
+            proc.poll.return_value = None
+            rc = cli.start_attached("ctr", on_start=lambda client_running: seen.append(
+                (popen.call_count, proc.wait.call_count, client_running())))
+        self.assertEqual(rc, 5)
+        self.assertEqual(seen, [(1, 0, True)])
+        popen.assert_called_once_with(["docker", "start", "--attach", "--interactive", "ctr"])
+
+    def _fail_on_start(self, error, client_exits):
+        """The client of a start whose `on_start` raises `error`, after the grace."""
+        cli = launcher.DockerCLI(run=_RecordingRun())
+        with mock.patch.object(launcher.docker.subprocess, "Popen") as popen:
+            proc = popen.return_value
+            if client_exits:
+                proc.wait.return_value = 0
+                proc.poll.return_value = 0
+            else:
+                proc.wait.side_effect = [subprocess.TimeoutExpired(["docker"], 3), -9]
+                proc.poll.return_value = None
+
+            def on_start(client_running):
+                raise error
+
+            with self.assertRaises(type(error)):
+                cli.start_attached("ctr", on_start=on_start)
+        proc.wait.assert_any_call(timeout=3)
+        proc.send_signal.assert_not_called()
+        return proc
+
+    def test_on_start_failing_lets_the_client_exit_within_the_grace(self):
+        for error in (launcher.OrchestrationError("no delivery"), KeyboardInterrupt()):
+            self._fail_on_start(error, client_exits=True).kill.assert_not_called()
+
+    def test_on_start_failing_kills_a_client_outliving_the_grace(self):
+        proc = self._fail_on_start(launcher.OrchestrationError("no"), client_exits=False)
+        proc.kill.assert_called_once_with()
+
     @staticmethod
     def _image_run(entrypoint_json, cmd_json, inspect_codes=(0,)):
         """A run() that answers `docker image inspect` with canned JSON.

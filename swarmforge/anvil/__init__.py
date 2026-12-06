@@ -22,7 +22,8 @@ One module per concern, in the order a launch passes through them:
     secretchan  resolving secret references, and the channel that delivers them
     docker      the one seam every docker invocation goes through
     readiness   waiting for a started tong to report ready
-    orchestrate starting the tongs, running the anvil, tearing down after it
+    orchestrate starting the tongs, running the anvil, tearing down after it,
+                and running a `run` tong in the foreground
     errors      the failures and interruptions raised from more than one of the above
 
 Every public name is re-exported below, so a caller imports `swarmforge.anvil`
@@ -46,7 +47,9 @@ each network-facing `shared` tong to it, and joins the anvil to it (plus the bas
 `shared` tongs disconnected) while the long-lived `shared` tongs keep running. A
 `port` tong's reachability is injected into the anvil as environment; an `mcp`
 tong's as generated MCP config (see "MCP config"); a `none` tong has no
-anvil-facing surface.
+anvil-facing surface. A `run` tong is never started beside an anvil:
+`run_tong` runs one on its own, attached to the terminal, passes its exit code
+through, and removes its container afterwards.
 
 A tong's secret references are resolved on the host (see "Secret delivery") and
 handed to the tong as environment, so the launcher starts `shared` and `session`
@@ -139,6 +142,7 @@ from .orchestrate import (
     check_tmux_socket_dir,
     ensure_mcp_harness_supported,
     exec_anvil,
+    run_tong,
     run_with_tongs,
     unsupported_tong_reasons,
 )
@@ -171,6 +175,7 @@ __all__ = [
     "check_tmux_socket_dir",
     "ensure_mcp_harness_supported",
     "exec_anvil",
+    "run_tong",
     "run_with_tongs",
     "unsupported_tong_reasons",
     "explain_unready",

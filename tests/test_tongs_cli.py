@@ -29,6 +29,12 @@ class CliTests(unittest.TestCase):
                 f.write(GITHUB_TONG)
             self.assertEqual(tongs.main(["validate", tmp]), 0)
 
+    def test_validate_command_accepts_a_run_tong(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "pulumi.yaml"), "w") as f:
+                f.write("lifecycle: run\nimage: x\n")
+            self.assertEqual(tongs.main(["validate", tmp]), 0)
+
     def test_validate_command_flags_invalid(self):
         with tempfile.TemporaryDirectory() as tmp:
             with open(os.path.join(tmp, "broken.yaml"), "w") as f:
