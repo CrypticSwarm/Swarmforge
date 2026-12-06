@@ -23,7 +23,7 @@ from tongs_fixtures import NONE_TONG, PORT_TONG, def_of
 
 ANVIL_ARGV = [
     "docker", "run", "-it", "--rm", "--name", "claude-proj",
-    "--network", "opencode-net",
+    "--network", "user-net",
     "-e", "TZ=Etc/UTC",
     "-v", "/home/me/proj:/workspace",
     "claude-code:local",
@@ -462,7 +462,7 @@ class DockerArgvTests(unittest.TestCase):
 
     def test_anvil_option_value_reads_name_and_network(self):
         self.assertEqual(tongs.anvil_option_value(ANVIL_ARGV, "--name"), "claude-proj")
-        self.assertEqual(tongs.anvil_option_value(ANVIL_ARGV, "--network"), "opencode-net")
+        self.assertEqual(tongs.anvil_option_value(ANVIL_ARGV, "--network"), "user-net")
 
     def test_anvil_option_value_equals_form(self):
         self.assertEqual(tongs.anvil_option_value(["docker", "run", "--network=foo", "img"], "--network"), "foo")

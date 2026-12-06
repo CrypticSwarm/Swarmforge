@@ -14,10 +14,10 @@ if REPO_ROOT not in sys.path:
 from swarmforge import tongs
 
 
-# Shaped like a run_agent_container invocation; the launcher forwards it verbatim when no tongs exist.
+# Shaped like a run_agent_container invocation with NETWORK=user-net set.
 ANVIL_ARGV = [
     "docker", "run", "-it", "--rm", "--name", "claude-myproject",
-    "--network", "opencode-net",
+    "--network", "user-net",
     "-e", "SWARMFORGE_UID=1000",
     "-e", "TZ=Etc/UTC",
     "-v", "/home/me/proj:/workspace",

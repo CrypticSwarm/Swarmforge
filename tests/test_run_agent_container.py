@@ -6,7 +6,8 @@ Run: python3 tests/test_run_agent_container.py
 These drive `make run_opencode` / `make run_claude` for real against throwaway
 git checkouts, with `docker` stubbed out on PATH and PYTHON pointed at a script
 that records the argv the recipe hands the launcher. Nothing is started; the
-assertions are about which `-v` flags the recipe builds.
+assertions are about which `-v` flags the recipe builds, and which networks
+it and the other docker-facing targets hand docker.
 """
 
 import json
@@ -552,6 +553,89 @@ class GeneratedNamesIdentifyOneDirectory(MakeRecipeCase):
         self.assertEqual(len(set(names.values())), len(names))
         for harness, name in names.items():
             self.assertTrue(name.startswith("%s-master-" % harness), name)
+
+
+def _networks(argv):
+    return [argv[i + 1] for i, word in enumerate(argv) if word == "--network"]
+
+
+class NetworkFlag(MakeRecipeCase):
+    """`NETWORK` reaches the launcher as `--network` only when set; it owns the rest."""
+
+    def test_an_unset_or_empty_network_passes_no_flag(self):
+        project = self.make_repo()
+        for make_args in ((), ("NETWORK=",)):
+            with self.subTest(make_args=make_args):
+                argv = self.docker_argv("run_claude", project, make_args)
+                self.assertEqual(_networks(argv), [])
+
+    def test_a_set_network_is_passed_on(self):
+        argv = self.docker_argv("run_claude", self.make_repo(), ("NETWORK=ollama-net",))
+        self.assertEqual(_networks(argv), ["ollama-net"])
+
+
+# Logs each call; `network ls` lists $DOCKER_NETWORKS.
+RECORDING_DOCKER = """#!/bin/sh
+printf '%s\\n' "$*" >> "$DOCKER_LOG"
+if [ "$1 $2" = "network ls" ]; then printf '%s\\n' $DOCKER_NETWORKS; fi
+"""
+
+
+class OtherTargets(MakeRecipeCase):
+    """The default goal, `clean` and `test-skills`, against a docker that records its calls."""
+
+    def setUp(self):
+        super().setUp()
+        _write_exec(os.path.join(self.bin, "docker"), RECORDING_DOCKER)
+        self.docker_log = os.path.join(self.tmp, "docker.log")
+        self.project = os.path.join(self.tmp, make_argv_fixtures.PROJECT_SUBDIR)
+        os.makedirs(self.project)
+
+    def make(self, *args, **environ):
+        """stdout of `make -s ARGS`; the docker calls it made are in `docker_calls`."""
+        if os.path.exists(self.docker_log):
+            os.remove(self.docker_log)
+        env = dict(PATH=self.bin + os.pathsep + os.environ.get("PATH", ""),
+                   HOME=self.home, DOCKER_LOG=self.docker_log, **environ)
+        completed = subprocess.run(
+            ["make", "-s", "-C", self.project, "-f", MAKEFILE] + list(args),
+            env=env, capture_output=True, text=True,
+        )
+        self.assertEqual(completed.returncode, 0,
+                         "make failed:\n%s\n%s" % (completed.stdout, completed.stderr))
+        return completed.stdout
+
+    def docker_calls(self):
+        if not os.path.exists(self.docker_log):
+            return []
+        with open(self.docker_log) as handle:
+            return handle.read().splitlines()
+
+    def test_help_is_the_default_goal_and_touches_no_docker(self):
+        out = self.make()
+        self.assertEqual(out, self.make("help"))
+        for name in harness_names():
+            self.assertIn("run_" + name, out)
+        self.assertEqual(self.docker_calls(), [])
+
+    def test_clean_removes_the_swarmforge_networks_after_the_anvils(self):
+        ours = [tongs.shared_network_name(), tongs.shared_network_name("acme-1a2b3c4d"),
+                tongs.session_network_name("claude-proj-1a2b3c4d")]
+        theirs = ["bridge", "ollama-net", tongs.shared_network_name() + "x"]
+        self.make("clean", "NETWORK=ollama-net", DOCKER_NETWORKS=" ".join(theirs + ours))
+        calls = self.docker_calls()
+        removed = [call.split()[-1] for call in calls if call.startswith("network rm ")]
+        self.assertEqual(removed, ours)
+        first_rm = next(i for i, call in enumerate(calls) if call.startswith("network "))
+        self.assertEqual(len([c for c in calls[:first_rm] if c.startswith("rm -f ")]),
+                         len(harness_names()))
+
+    def test_skills_run_on_the_default_bridge_unless_network_is_set(self):
+        for make_args, expected in (((), []), (("NETWORK=ollama-net",), ["ollama-net"])):
+            with self.subTest(make_args=make_args):
+                self.make("test-skills", "MODEL=provider/model", *make_args)
+                (run,) = [c.split() for c in self.docker_calls() if c.startswith("run ")]
+                self.assertEqual(_networks(run), expected)
 
 
 class RunArgvBaseline(MakeRecipeCase):

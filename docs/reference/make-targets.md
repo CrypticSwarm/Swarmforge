@@ -31,7 +31,7 @@ A `harness_rules` macro generates all twenty from the knobs each [`harness.mk`](
 | `stop_<harness>` | `docker rm -f` on that harness's container, silent if there is none. | `<PREFIX>_CTR` |
 | `name_<harness>` | Prints that harness's container name for this `PROJECT_DIR` and does nothing else, so `make -s` output can be handed straight to `docker`. | `<PREFIX>_CTR` |
 | `build_harnesses` | Builds all four images. | as `build_<harness>` |
-| `clean` | Stops every harness container and removes the network. | `NETWORK` |
+| `clean` | Stops every harness container for this `PROJECT_DIR`, then removes `swarmforge-shared-net`, every `swarmforge-shared-net-<scope>`, and any leftover `swarmforge-session-*` network. Best-effort: docker keeps a network a running tong or anvil is still attached to, so stop a `shared` tong first to have its network removed. `$(NETWORK)` is never removed. | `<PREFIX>_CTR` |
 
 ## Container names
 
@@ -41,7 +41,7 @@ The repository is named ahead of the worktree because that is the order they are
 
 Everything the launcher derives afterwards carries that name: the per-session docker network is `swarmforge-session-<container>`, and each `session` [tong](../tongs/README.md)'s container is `<container>-tong-<tong>`. That last one docker registers as a DNS label, which may not exceed 63 characters, so the repository is cut to 12 characters and the worktree to 11. That holds the container name to 42 and leaves 21 for `-tong-<tong>`, so a name of any length fits and a tong named in 15 characters or fewer does too. The digest is what identifies the directory; the cuts cost only readability.
 
-Each launch runs its anvil on a docker bridge network of its own. Docker's default address pools allow roughly 30 bridge networks, so many concurrent launches, or networks left behind by killed ones, can exhaust them; raise the limit with `default-address-pools` in the docker daemon config.
+Each launch runs its anvil on a docker bridge network of its own. Docker's default address pools allow roughly 30 bridge networks, so many concurrent launches, or networks left behind by killed ones (`make clean` removes them), can exhaust them; raise the limit with `default-address-pools` in the docker daemon config.
 
 Rather than reconstructing it, ask for it with the same `PROJECT_DIR` the session was started with:
 
@@ -56,7 +56,7 @@ Set `<PREFIX>_CTR` to name the container yourself; `run_<harness>`, `stop_<harne
 | Target | What it does |
 | --- | --- |
 | `build_broker` | Builds `tongs/docker-broker` and tags it `$(BROKER_IMG)`, for a [broker tong](../tongs/broker.md). |
-| `opencode_network` | Creates the `$(NETWORK)` docker network if it is not there. Every `run_<harness>` target and `test-skills` depends on it, and it is the default goal. |
+| `help` | Lists the run, build, and stop targets of every registered harness and the other main targets. It is the default goal, so a bare `make` runs it. |
 | `gpu_stat` | `nvidia-smi`. |
 | `doctor` | Read-only readiness report; accepts `DOCTOR_ARGS`, such as `--harness codex --json`. |
 | `setup` | Interactive setup wizard; accepts `SETUP_ARGS`, such as `--harness claude`. |
