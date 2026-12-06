@@ -121,5 +121,8 @@ It is removed on every way out except those that [skip teardown](tongs/README.md
 The `run_*` harness targets auto-detect the git root from `PROJECT_DIR` and mount it at `/workspace`.
 For a linked git worktree they also mount the shared git common directory so git operations keep working inside the container.
 So `oc` works from repo roots, subdirectories, and linked worktrees such as `repo/main` with no extra flags, and the other `run_*` targets from the same places with their usual `PROJECT_DIR=$(pwd)`.
-Each session sees the one branch you launched it from.
+A session launched in a worktree sees that one branch.
 The layout is safe under the [git guard](git-guard.md).
+
+Launching at the root of a `clone` or `init` layout, `repo/` itself, starts a session that sees every worktree beside it.
+Its `repo/.git` is [read-only](git-guard.md), the git dirs of worktrees added on the host mid-session included, so it reads history and edits files in the checkouts but commits nothing; commit from a session launched in the worktree.
