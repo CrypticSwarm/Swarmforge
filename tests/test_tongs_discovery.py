@@ -160,7 +160,7 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(runnable, {"pulumi": merged["pulumi"]})
 
     def test_empty_discovery_is_inert(self):
-        # Where the passthrough invariant starts: nothing discovered, nothing merged.
+        # Nothing discovered, nothing merged: a launch without tongs starts nothing.
         self.assertEqual(tongs.merge_tongs([]), {})
         self.assertEqual(tongs.merge_tongs([(tongs.USER, {}), (tongs.WORKSPACE, {})]), {})
 

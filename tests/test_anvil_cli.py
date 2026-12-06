@@ -3,7 +3,6 @@
 
 import contextlib
 import io
-import json
 import os
 import signal
 import subprocess
@@ -176,59 +175,53 @@ class DiscoverTongsTests(unittest.TestCase):
 
 
 class MainErrorTests(unittest.TestCase):
-    def test_bad_args_return_two_without_exec(self):
-        # Reaching exec_anvil would replace the test process.
+    def test_bad_args_return_two_without_orchestrating(self):
+        # Reaching the orchestrator would call docker.
         self.assertEqual(launcher.main(["--repo-tongs", "/r"]), 2)
         self.assertEqual(launcher.main([]), 2)
 
-    def test_unexecutable_anvil_returns_127(self):
-        # 127 is the shell's uninvocable status, and a failed exec returns here.
-        self.assertEqual(launcher.exec_anvil(["/no/such/binary-xyz"]), 127)
 
+class NoTongsLaunchTests(unittest.TestCase):
+    """No tongs discovered => the orchestrator still runs the anvil, argv unchanged."""
 
-def _run_launcher(extra_args):
-    """Invoke the launcher in a child process and capture the execed argv.
+    def _main(self, extra_args):
+        """`(merged, anvil argv, providers, stderr)` from `main` with the orchestrator faked."""
+        seen = []
 
-    The anvil "command" is a tiny python program that prints the argv it
-    receives as JSON. Because the launcher execs it, the JSON we read back is
-    exactly the argv the launcher forwarded -- letting us assert the forwarded
-    command byte-for-byte through a real os.execvp.
-    """
-    echo = [sys.executable, "-c", "import sys, json; sys.stdout.write(json.dumps(sys.argv[1:]))"]
-    argv = [sys.executable, LAUNCHER_BIN] + extra_args + ["--"] + echo + ANVIL_ARGV
-    completed = subprocess.run(argv, capture_output=True, text=True, check=True)
-    return json.loads(completed.stdout), completed.stderr
+        def fake_run(merged, anvil_cmd, opts, *, providers, **kwargs):
+            seen.append((merged, anvil_cmd, providers))
+            return 0
 
+        err = io.StringIO()
+        with mock.patch.object(launcher.cli, "run_with_tongs", side_effect=fake_run), \
+                contextlib.redirect_stderr(err):
+            self.assertEqual(launcher.main(extra_args + ["--"] + ANVIL_ARGV), 0)
+        (call,) = seen
+        return call + (err.getvalue(),)
 
-class PassthroughInvariantTests(unittest.TestCase):
-    """No tongs discovered => the anvil argv is forwarded byte-identically."""
+    def test_no_tongs_hands_the_anvil_argv_to_the_orchestrator(self):
+        for extra_args in ([], ["--repo-tongs", "/nonexistent/tongs"],
+                           # The macro always passes the workspace layer, existing dir or not.
+                           ["--workspace-tongs", "/no/such/.swarmforge/tongs"]):
+            with self.subTest(extra_args=extra_args):
+                merged, anvil_cmd, _, stderr = self._main(extra_args)
+                self.assertEqual(merged, {})
+                self.assertEqual(anvil_cmd, ANVIL_ARGV)
+                self.assertNotIn("tong", stderr)
 
-    def test_no_tongs_forwards_anvil_argv_verbatim(self):
-        forwarded, stderr = _run_launcher(["--repo-tongs", "/nonexistent/tongs"])
-        self.assertEqual(forwarded, ANVIL_ARGV)
-        self.assertNotIn("tong", stderr)
+    def test_no_tongs_leaves_the_provider_table_unread(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            providers = os.path.join(tmp, "secret-providers.yaml")
+            with open(providers, "w") as handle:
+                handle.write("providers:\n  op: not-a-list\n")
+            _, anvil_cmd, loaded, stderr = self._main([
+                "--anvil-image", "opencode:local", "--providers", providers,
+            ])
+        self.assertEqual(anvil_cmd, ANVIL_ARGV)
+        self.assertEqual(loaded, {})
+        self.assertEqual(stderr, "")
 
-    def test_no_layer_flags_forwards_anvil_argv_verbatim(self):
-        forwarded, _ = _run_launcher([])
-        self.assertEqual(forwarded, ANVIL_ARGV)
-
-    def test_missing_workspace_tongs_dir_forwards_verbatim(self):
-        # The macro always passes the workspace layer, existing dir or not.
-        forwarded, stderr = _run_launcher(["--workspace-tongs", "/no/such/.swarmforge/tongs"])
-        self.assertEqual(forwarded, ANVIL_ARGV)
-        self.assertNotIn("tong", stderr)
-
-    def test_launcher_flags_do_not_leak_into_anvil_argv(self):
-        # The Makefile always passes --anvil-image and --providers; with no tongs the table goes unread.
-        forwarded, stderr = _run_launcher([
-            "--anvil-image", "opencode:local",
-            "--providers", "/nonexistent/secret-providers.yaml",
-            "--repo-tongs", "/nonexistent/tongs",
-        ])
-        self.assertEqual(forwarded, ANVIL_ARGV)
-        self.assertNotIn("tong", stderr)
-
-    def test_only_run_tongs_forwards_anvil_argv_verbatim(self):
+    def test_only_run_tongs_launch_with_none(self):
         # Neither the broken repo tong nor the unapproved workspace one is looked at.
         with tempfile.TemporaryDirectory() as tmp:
             repo_dir = os.path.join(tmp, "repo")
@@ -238,21 +231,23 @@ class PassthroughInvariantTests(unittest.TestCase):
             _write_run_tongs(repo_dir)
             _write_run_tongs(workspace_dir, "ws-")
             approvals = os.path.join(tmp, "approvals.json")
-            forwarded, stderr = _run_launcher([
+            merged, anvil_cmd, _, stderr = self._main([
                 "--repo-tongs", repo_dir, "--workspace-tongs", workspace_dir,
                 "--workspace", tmp, "--approvals", approvals, "--no-prompt",
             ])
-            self.assertEqual(forwarded, ANVIL_ARGV)
+            self.assertEqual(merged, {})
+            self.assertEqual(anvil_cmd, ANVIL_ARGV)
             self.assertNotIn("tong", stderr)
             self.assertFalse(os.path.exists(approvals))
 
 
-def _run_launcher_raw(extra_args, stdin_text=None):
-    """Invoke the launcher in a child process without asserting success.
+def _run_launcher(extra_args, stdin_text=None):
+    """Invoke the launcher in a child process and return its CompletedProcess.
 
-    Like `_run_launcher` but returns the raw CompletedProcess so tests can
-    inspect a non-zero exit (e.g. a denied approval that must not exec the
-    anvil). `stdin_text` is fed to the launcher's stdin.
+    For launches refused before the orchestrator (e.g. a denied approval), so
+    no docker runs: the test inspects the non-zero exit and the stderr. The
+    anvil command echoes its argv, so an empty stdout shows it never ran.
+    `stdin_text` is fed to the launcher's stdin.
     """
     echo = [sys.executable, "-c", "import sys, json; sys.stdout.write(json.dumps(sys.argv[1:]))"]
     argv = [sys.executable, LAUNCHER_BIN] + extra_args + ["--"] + echo + ANVIL_ARGV
@@ -304,7 +299,7 @@ class DefaultProvidersPathTests(unittest.TestCase):
 
 
 class MainGateTests(unittest.TestCase):
-    """main() stops before exec when a workspace tong is unapproved."""
+    """main() stops before launching when a tong is unapproved or cannot start."""
 
     def _workspace_tongs_dir(self, tmp):
         tongs_dir = os.path.join(tmp, "tongs")
@@ -313,8 +308,8 @@ class MainGateTests(unittest.TestCase):
             handle.write("lifecycle: session\nimage: x\ninterface:\n  kind: none\n")
         return tongs_dir
 
-    def test_no_prompt_unapproved_returns_one_without_exec(self):
-        # The gate raises before exec_anvil, so main returns in-process.
+    def test_no_prompt_unapproved_returns_one_without_launching(self):
+        # The gate raises before the orchestrator, so no docker is called.
         with tempfile.TemporaryDirectory() as tmp:
             tongs_dir = self._workspace_tongs_dir(tmp)
             rc = launcher.main(
@@ -331,7 +326,7 @@ class MainGateTests(unittest.TestCase):
     def test_no_prompt_unapproved_does_not_forward_anvil(self):
         with tempfile.TemporaryDirectory() as tmp:
             tongs_dir = self._workspace_tongs_dir(tmp)
-            completed = _run_launcher_raw(
+            completed = _run_launcher(
                 [
                     "--workspace-tongs", tongs_dir,
                     "--workspace", tmp,
@@ -360,7 +355,7 @@ class MainGateTests(unittest.TestCase):
             tongs.save_approvals(
                 approvals_path, tongs.record_approval({}, tmp, "cache", defn)
             )
-            completed = _run_launcher_raw(
+            completed = _run_launcher(
                 [
                     "--workspace-tongs", tongs_dir,
                     "--workspace", tmp,
@@ -372,17 +367,17 @@ class MainGateTests(unittest.TestCase):
             self.assertIn("volume", completed.stderr)
             self.assertNotIn("fails closed", completed.stderr)
 
-    def test_invalid_tong_returns_one_without_exec(self):
+    def test_invalid_tong_returns_one_without_launching(self):
         with tempfile.TemporaryDirectory() as tmp:
             tongs_dir = os.path.join(tmp, "tongs")
             os.makedirs(tongs_dir)
             with open(os.path.join(tongs_dir, "bad.yaml"), "w") as handle:
                 handle.write("image: x\n")  # missing lifecycle + interface
-            completed = _run_launcher_raw(["--repo-tongs", tongs_dir])
+            completed = _run_launcher(["--repo-tongs", tongs_dir])
             self.assertEqual(completed.returncode, 1)
             self.assertEqual(completed.stdout, "")  # anvil never ran
 
-    def test_tong_setting_swarmforge_env_refused_without_exec(self):
+    def test_tong_setting_swarmforge_env_refused_without_launching(self):
         with tempfile.TemporaryDirectory() as tmp:
             tongs_dir = os.path.join(tmp, "tongs")
             os.makedirs(tongs_dir)
@@ -392,12 +387,12 @@ class MainGateTests(unittest.TestCase):
                     "readiness:\n  mode: none\nmounts: [docker-socket]\n"
                     "env:\n  SWARMFORGE_WORKSPACE_HOST_PATH: /\n"
                 )
-            completed = _run_launcher_raw(["--repo-tongs", tongs_dir])
+            completed = _run_launcher(["--repo-tongs", tongs_dir])
             self.assertEqual(completed.returncode, 1)
             self.assertEqual(completed.stdout, "")  # anvil never ran
             self.assertIn("launcher owns", completed.stderr)
 
-    def test_malformed_providers_file_returns_one_without_exec(self):
+    def test_malformed_providers_file_returns_one_without_launching(self):
         # The provider table is loaded before any tong starts, not mid-resolution.
         with tempfile.TemporaryDirectory() as tmp:
             tongs_dir = os.path.join(tmp, "tongs")
@@ -410,7 +405,7 @@ class MainGateTests(unittest.TestCase):
             providers = os.path.join(tmp, "secret-providers.yaml")
             with open(providers, "w") as handle:
                 handle.write("providers:\n  op: not-a-list\n")
-            completed = _run_launcher_raw(
+            completed = _run_launcher(
                 ["--repo-tongs", tongs_dir, "--providers", providers]
             )
             self.assertEqual(completed.returncode, 1)
@@ -433,7 +428,7 @@ class MainGateTests(unittest.TestCase):
                 rc = launcher.main(["--repo-tongs", tongs_dir, "--", "/no/such/binary-xyz"])
             self.assertEqual(rc, 130)
 
-    def test_colliding_mcp_aliases_refused_without_exec(self):
+    def test_colliding_mcp_aliases_refused_without_launching(self):
         # Two tongs sharing an interface.name would make DNS nondeterministic.
         with tempfile.TemporaryDirectory() as tmp:
             tongs_dir = os.path.join(tmp, "tongs")
@@ -445,12 +440,12 @@ class MainGateTests(unittest.TestCase):
                         "  kind: mcp\n  name: github\n  port: 8080\n"
                         "readiness:\n  mode: none\n"
                     )
-            completed = _run_launcher_raw(["--repo-tongs", tongs_dir])
+            completed = _run_launcher(["--repo-tongs", tongs_dir])
             self.assertEqual(completed.returncode, 1)
             self.assertEqual(completed.stdout, "")
             self.assertIn("github", completed.stderr)  # the colliding alias
 
-    def test_mcp_tong_without_supported_harness_refused_without_exec(self):
+    def test_mcp_tong_without_supported_harness_refused_without_launching(self):
         # MCP tongs need a harness-specific config emitter.
         for harness_args in ([], ["--harness", "opencdoe"]):
             with self.subTest(harness_args=harness_args):
@@ -463,14 +458,14 @@ class MainGateTests(unittest.TestCase):
                             "  kind: mcp\n  name: github\n  port: 8080\n"
                             "readiness:\n  mode: none\n"
                         )
-                    completed = _run_launcher_raw(
+                    completed = _run_launcher(
                         harness_args + ["--repo-tongs", tongs_dir]
                     )
                     self.assertEqual(completed.returncode, 1)
                     self.assertEqual(completed.stdout, "")
                     self.assertIn("--harness", completed.stderr)
 
-    def test_volume_tong_refused_without_exec(self):
+    def test_volume_tong_refused_without_launching(self):
         # A `volume` interface (a shared named volume) has no consumer yet.
         with tempfile.TemporaryDirectory() as tmp:
             tongs_dir = os.path.join(tmp, "tongs")
@@ -481,12 +476,12 @@ class MainGateTests(unittest.TestCase):
                     "  kind: volume\n  volume: build-cache\n  mountpoint: /cache\n"
                     "readiness:\n  mode: none\n"
                 )
-            completed = _run_launcher_raw(["--repo-tongs", tongs_dir])
+            completed = _run_launcher(["--repo-tongs", tongs_dir])
             self.assertEqual(completed.returncode, 1)
             self.assertEqual(completed.stdout, "")
             self.assertIn("volume", completed.stderr)
 
-    def test_shared_workspace_mount_refused_without_exec(self):
+    def test_shared_workspace_mount_refused_without_launching(self):
         # A `shared` tong outlives the session, so a workspace mount would leak.
         with tempfile.TemporaryDirectory() as tmp:
             tongs_dir = os.path.join(tmp, "tongs")
@@ -496,7 +491,7 @@ class MainGateTests(unittest.TestCase):
                     "lifecycle: shared\nimage: x\nmounts:\n  - workspace:ro\n"
                     "interface:\n  kind: none\nreadiness:\n  mode: none\n"
                 )
-            completed = _run_launcher_raw(["--repo-tongs", tongs_dir])
+            completed = _run_launcher(["--repo-tongs", tongs_dir])
             self.assertEqual(completed.returncode, 1)
             self.assertEqual(completed.stdout, "")
             self.assertIn("workspace", completed.stderr)
@@ -598,17 +593,17 @@ class TerminationSignalTests(unittest.TestCase):
             self.assertIsInstance(seen[signum].__self__, launcher.cli._TerminationTrap)
         self.assertEqual(_handlers(), before)
 
-    def test_passthrough_leaves_handlers_alone(self):
-        before = _handlers()
+    def test_a_launch_without_tongs_is_trapped_too(self):
         seen = {}
 
-        def fake_exec(anvil_cmd):
+        def fake_run(*args, **kwargs):
             seen.update(_handlers())
             return 0
 
-        with mock.patch.object(launcher.cli, "exec_anvil", side_effect=fake_exec):
+        with mock.patch.object(launcher.cli, "run_with_tongs", side_effect=fake_run):
             self.assertEqual(launcher.main(["--", "/no/such/binary-xyz"]), 0)
-        self.assertEqual(seen, before)
+        for signum in _TERMINATION_SIGNALS:
+            self.assertIsInstance(seen[signum].__self__, launcher.cli._TerminationTrap)
 
     def test_an_inherited_ignore_is_kept(self):
         # Under nohup the launcher must stay deaf to the hangup it was told to ignore.

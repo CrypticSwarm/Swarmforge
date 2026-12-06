@@ -118,7 +118,7 @@ class DockerCLITests(unittest.TestCase):
             proc.wait.side_effect = [launcher.TerminationSignal(signal.SIGHUP), 0, 0]
             proc.poll.return_value = 0
             with self.assertRaises(launcher.TerminationSignal):
-                cli.run_foreground(["docker", "run", "img"])
+                cli.start_attached("anvil")
         proc.send_signal.assert_called_once_with(signal.SIGHUP)
         proc.wait.assert_any_call(timeout=3)
         proc.kill.assert_not_called()
@@ -134,7 +134,7 @@ class DockerCLITests(unittest.TestCase):
             ]
             proc.poll.return_value = None
             with self.assertRaises(launcher.TerminationSignal):
-                cli.run_foreground(["docker", "run", "img"])
+                cli.start_attached("anvil")
         proc.send_signal.assert_called_once_with(signal.SIGTERM)
         proc.kill.assert_called_once_with()
         self.assertEqual(proc.wait.call_count, 3)
@@ -438,7 +438,7 @@ class ForegroundInterruptTests(unittest.TestCase):
         started = time.monotonic()
         with mock.patch.object(launcher.docker, "_FOREGROUND_STOP_GRACE_S", grace):
             with self.assertRaises(BaseException) as raised:
-                launcher.DockerCLI().run_foreground(argv)
+                launcher.DockerCLI()._wait_foreground(argv)
         elapsed = time.monotonic() - started
         (proc,) = self.procs
         self.assertIsNotNone(proc.returncode, "the anvil client was left unreaped")

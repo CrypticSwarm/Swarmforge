@@ -41,6 +41,8 @@ The repository is named ahead of the worktree because that is the order they are
 
 Everything the launcher derives afterwards carries that name: the per-session docker network is `swarmforge-session-<container>`, and each `session` [tong](../tongs/README.md)'s container is `<container>-tong-<tong>`. That last one docker registers as a DNS label, which may not exceed 63 characters, so the repository is cut to 12 characters and the worktree to 11. That holds the container name to 42 and leaves 21 for `-tong-<tong>`, so a name of any length fits and a tong named in 15 characters or fewer does too. The digest is what identifies the directory; the cuts cost only readability.
 
+Each launch runs its anvil on a docker bridge network of its own. Docker's default address pools allow roughly 30 bridge networks, so many concurrent launches, or networks left behind by killed ones, can exhaust them; raise the limit with `default-address-pools` in the docker daemon config.
+
 Rather than reconstructing it, ask for it with the same `PROJECT_DIR` the session was started with:
 
 ```bash

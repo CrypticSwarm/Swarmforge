@@ -228,11 +228,6 @@ class FakeDocker:
     def network_aliases(self, container):
         return self._networks.get(container)
 
-    def run_foreground(self, argv):
-        self.anvil_argv = argv
-        self.calls.append(("run_foreground", argv))
-        return self._anvil_rc
-
 
 class FakeChannels:
     """A `make_channel` stand-in that records secret deliveries without docker.
@@ -856,11 +851,48 @@ class RunWithTongsTests(unittest.TestCase):
         anvil = ["docker", "run", "-it", "--rm", "--name", "claude-myproject", "img"]
         docker = FakeDocker()
         self._run(docker, _merged("ollama", SHARED_OLLAMA, source=tongs.REPO), anvil=anvil)
-        self.assertIn("run_foreground", [c[0] for c in docker.calls])
-        self.assertIsNone(docker.anvil_extra_networks)
+        self.assertEqual(docker.anvil_extra_networks, [])
         self.assertEqual(docker.anvil_argv[docker.anvil_argv.index("--network") + 1],
                          SESSION_NET)
-        self.assertIn(("network_rm", SESSION_NET), docker.calls)
+        # Removed before its network, which a killed client's `--rm` anvil would hold.
+        self.assertLess(docker.calls.index(("rm_force", "claude-myproject")),
+                        docker.calls.index(("network_rm", SESSION_NET)))
+
+    def test_launch_without_tongs_gets_its_own_network_and_tears_it_down(self):
+        anvil = ["docker", "run", "-it", "--rm", "--name", "claude-myproject", "img"]
+        for base, extra in ((anvil, []), (ANVIL_ARGV, ["opencode-net"])):
+            with self.subTest(extra=extra):
+                docker = FakeDocker()
+                self.assertEqual(self._run(docker, {}, anvil=base), 0)
+                self.assertEqual(docker.calls[0], ("ensure_network", SESSION_NET))
+                self.assertEqual(
+                    docker.anvil_argv,
+                    tongs.inject_anvil_argv(base, network=SESSION_NET))
+                self.assertEqual(docker.anvil_extra_networks, extra)
+                self.assertEqual(docker.run_argvs, [])
+                teardown = docker.calls[
+                    [c[0] for c in docker.calls].index("run_foreground_multi") + 1:]
+                self.assertEqual(teardown, [
+                    ("rm_force", "claude-myproject"),
+                    ("network_rm", SESSION_NET),
+                ])
+
+    def test_launch_without_tongs_tears_down_on_a_signal(self):
+        for interrupt in (KeyboardInterrupt, launcher.TerminationSignal(signal.SIGTERM)):
+            with self.subTest(interrupt=interrupt):
+                docker = FakeDocker()
+
+                def interrupted(argv, extra_networks, container, on_created):
+                    on_created()
+                    raise interrupt
+
+                docker.run_foreground_multi = interrupted
+                with self.assertRaises((KeyboardInterrupt, launcher.TerminationSignal)):
+                    self._run(docker, {})
+                self.assertEqual(docker.calls[-2:], [
+                    ("rm_force", "claude-myproject"),
+                    ("network_rm", SESSION_NET),
+                ])
 
     def test_session_tong_creates_network_starts_on_it_and_tears_down(self):
         docker = FakeDocker()

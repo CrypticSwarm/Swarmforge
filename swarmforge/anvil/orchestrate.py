@@ -10,8 +10,8 @@ A `shared` tong is one long-lived container reused across sessions while its
 config hash still matches; a `session` tong lives and dies with the anvil, on a
 per-session network torn down with it. Reachability is spliced into the anvil
 argv before it runs: `port` env vars, and for `mcp` tongs the generated
-per-harness config. `exec_anvil` is the degenerate case -- no tongs, so the anvil
-argv is exec'd verbatim. `run_tong` runs a `run` tong instead of an anvil:
+per-harness config. A launch with no tongs still gets its per-session network,
+so no two anvils share one. `run_tong` runs a `run` tong instead of an anvil:
 one container in the foreground, removed when it exits.
 """
 
@@ -395,9 +395,8 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
                    sleep=time.sleep, monotonic=time.monotonic):
     """Start the discovered tongs, run the anvil, and tear down session state.
 
-    `merged` is the anvil's tongs, run tongs already left out. Only reached when
-    at least one tong was discovered and every tong is startable (the empty case
-    stays a direct exec; unsupported tongs are refused earlier).
+    `merged` is the anvil's tongs, run tongs already left out, and may be empty;
+    unsupported tongs are refused before this runs.
 
     Each tong's secret references are resolved through the provider CLIs in
     `providers` (the user-layer table) and delivered as env over the tong's
@@ -413,15 +412,16 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
     into it; the anvil joins their org's network instead. Each tong's readiness
     is probed on the network the anvil dials it on, then reachability is
     injected into the anvil argv -- `port` env vars and, for `mcp` tongs, the
-    per-harness MCP config -- and the anvil runs in the foreground.
+    per-harness MCP config -- and the anvil is created, joined to its extra
+    networks, and started in the foreground.
 
     On exit -- including SIGINT, and SIGHUP/SIGTERM once `cli.main` makes them
-    raise -- the `session` tongs and the per-session network are torn down (and
-    the connected `shared` tongs disconnected) while the long-lived `shared`
-    tongs are left running; removing an org's network is best-effort, which
-    docker refuses while one of its tongs is still attached. Teardown runs
-    inside the caller's `teardown_guard()`, which keeps signals from cutting it
-    short; the default guards nothing.
+    raise -- the anvil, the `session` tongs and the per-session network are
+    torn down (and the connected `shared` tongs disconnected) while the
+    long-lived `shared` tongs are left running; removing an org's network is
+    best-effort, which docker refuses while one of its tongs is still attached.
+    Teardown runs inside the caller's `teardown_guard()`, which keeps signals
+    from cutting it short; the default guards nothing.
 
     When a tong mounts `tmux-socket`, `opts.tmux`/`opts.tmux_pane` are resolved
     once and checked on disk by `check_tmux_dir` before anything starts.
@@ -440,7 +440,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
     if not session_id:
         # Checked before plan_network, which derives the network name from the handle.
         raise OrchestrationError(
-            "tongs require the anvil '--name' as the handle of the launch's per-session network"
+            "the anvil needs '--name' as the handle of the launch's per-session network"
         )
 
     tmux_names = [
@@ -563,11 +563,10 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
             # `NETWORK=` may name an org's network; docker refuses a second connect.
             if network != plan["network"] and network not in extra_networks:
                 extra_networks.append(network)
-        if extra_networks:
-            return docker.run_foreground_multi(
-                injected, extra_networks, session_id,
-                on_created=lambda: created_anvil.append(session_id))
-        return docker.run_foreground(injected)
+        # Created, not run: a killed client would leave a `--rm` anvil holding the network.
+        return docker.run_foreground_multi(
+            injected, extra_networks, session_id,
+            on_created=lambda: created_anvil.append(session_id))
     finally:
         with teardown_guard():
             # Order matters: docker refuses to remove a network while endpoints remain.
@@ -691,17 +690,3 @@ def run_tong(name, defn, args, *, docker, resolver, workspace, cwd, volume_scope
     finally:
         with teardown_guard():
             docker.rm_force(container)
-
-
-def exec_anvil(anvil_cmd):
-    """Exec the anvil argv, replacing this process.
-
-    On success this never returns. If the command cannot be execed (e.g. the
-    binary is missing from PATH), report it and return 127 -- the shell's
-    convention for an uninvocable command -- rather than surfacing a traceback.
-    """
-    try:
-        os.execvp(anvil_cmd[0], anvil_cmd)
-    except OSError as exc:
-        tongs.warn("cannot exec %r: %s" % (anvil_cmd[0], exc))
-        return 127
