@@ -61,6 +61,19 @@ class DockerCLITests(unittest.TestCase):
         with self.assertRaises(launcher.DockerError):
             launcher.DockerCLI(run=rec).ensure_network("sess-net")
 
+    def test_ensure_network_accepts_a_network_a_concurrent_launch_created(self):
+        rec = _RecordingRun({("docker", "network", "create"): 1})
+        inspect_codes = [1, 0]
+
+        def run(argv, **kwargs):
+            completed = rec(argv, **kwargs)
+            if argv[:3] == ["docker", "network", "inspect"]:
+                completed.returncode = inspect_codes.pop(0)
+            return completed
+
+        launcher.DockerCLI(run=run).ensure_network("shared-net")
+        self.assertEqual([argv[2] for argv in rec.argvs], ["inspect", "create", "inspect"])
+
     def test_network_connect_passes_alias(self):
         rec = _RecordingRun()
         launcher.DockerCLI(run=rec).network_connect("net", "ctr", aliases=["gh"])

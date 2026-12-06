@@ -50,32 +50,24 @@ class SessionNetworkTests(unittest.TestCase):
             "swarmforge-session-opencode-my-proj-wt-1",
         )
 
-    def test_no_session_tongs_keeps_the_base_network_and_creates_none(self):
-        plan = tongs.plan_network({}, "opencode-net", "claude-myproject")
+    def test_shared_only_gets_a_per_session_network_and_connects_the_tong(self):
+        merged = {"ollama": {"source": tongs.REPO, "definition": def_of(SHARED_PORT_TONG)}}
+        plan = tongs.plan_network(merged, "opencode-net", "claude-myproject")
         self.assertEqual(
             plan,
             {
-                "network": "opencode-net",
-                "create": None,
-                "extra_networks": [],
+                "network": "swarmforge-session-claude-myproject",
+                "extra_networks": ["opencode-net"],
                 "session_aliases": [],
-                "shared_connect": [],
+                "shared_connect": [("ollama", ["ollama"])],
             },
         )
 
-    def test_shared_only_keeps_base_network_and_does_not_connect(self):
-        merged = {"ollama": {"source": tongs.REPO, "definition": def_of(SHARED_PORT_TONG)}}
-        plan = tongs.plan_network(merged, "opencode-net", "claude-myproject")
-        self.assertEqual(plan["network"], "opencode-net")
-        self.assertIsNone(plan["create"])
-        self.assertEqual(plan["shared_connect"], [])
-
-    def test_session_tong_creates_per_session_network(self):
+    def test_session_tong_is_aliased_on_the_per_session_network_beside_the_base(self):
         merged = {"github-creds": {"source": tongs.REPO, "definition": def_of(GITHUB_TONG)}}
         plan = tongs.plan_network(merged, "opencode-net", "claude-myproject")
         net = "swarmforge-session-claude-myproject"
         self.assertEqual(plan["network"], net)
-        self.assertEqual(plan["create"], net)
         # The anvil also joins the pre-existing base network (the NETWORK= hatch).
         self.assertEqual(plan["extra_networks"], ["opencode-net"])
         # Aliased by the MCP server name, not the tong's own name.
@@ -100,14 +92,14 @@ class SessionNetworkTests(unittest.TestCase):
         self.assertEqual(plan["session_aliases"], [("github-creds", ["github"])])
         self.assertEqual(plan["shared_connect"], [])
 
-    def test_portless_session_tongs_force_a_network_but_get_no_alias(self):
+    def test_portless_session_tongs_get_no_alias(self):
         merged = {
             "watcher": {"source": tongs.REPO, "definition": def_of(NONE_TONG)},
             "cache": {"source": tongs.REPO, "definition": def_of(VOLUME_TONG)},
             "pg": {"source": tongs.REPO, "definition": def_of(PORT_TONG)},
         }
         plan = tongs.plan_network(merged, "opencode-net", "wt")
-        self.assertEqual(plan["create"], "swarmforge-session-wt")
+        self.assertEqual(plan["network"], "swarmforge-session-wt")
         self.assertEqual(plan["session_aliases"], [("pg", ["pg"])])
 
     def test_empty_base_network_yields_no_extras(self):

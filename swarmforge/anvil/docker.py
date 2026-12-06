@@ -213,15 +213,22 @@ class DockerCLI:
         }
 
     def ensure_network(self, name):
-        """Create the per-session docker network unless it already exists.
+        """Create docker network `name` unless it already exists.
 
-        Mirrors the Makefile's inspect-or-create so a leftover network from a
-        crashed session (whose teardown never ran) is reused rather than failing
-        the launch.
+        Mirrors the Makefile's inspect-or-create so an existing network -- a
+        leftover from a crashed session, or a shared network another launch made
+        -- is reused rather than failing the launch. A create that fails because
+        a concurrent launch created the network first is accepted too; any other
+        failure raises `DockerError`.
         """
-        if self._quiet(["docker", "network", "inspect", name]) == 0:
+        inspect = ["docker", "network", "inspect", name]
+        if self._quiet(inspect) == 0:
             return
-        self._checked(["docker", "network", "create", name])
+        try:
+            self._checked(["docker", "network", "create", name])
+        except DockerError:
+            if self._quiet(inspect) != 0:
+                raise
 
     def network_connect(self, network, container, aliases=()):
         """Attach a running container to `network` under each of `aliases`.

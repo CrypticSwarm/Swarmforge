@@ -35,7 +35,7 @@ Required fields: `lifecycle`, `image`, and `interface` (with a valid `kind`); a 
 
 The `interface:` block drives what gets injected into the anvil, how readiness is checked, and what plumbing is wired up:
 
-- **`mcp`** — an HTTP MCP server (the common case). Requires `port` and `name`; `transport` defaults to `http`. Injects per-harness MCP config pointing at `http://<name>:<port>/mcp` on the session network (`interface.path` overrides the `/mcp` suffix). TCP readiness probe by default.
+- **`mcp`** — an HTTP MCP server (the common case). Requires `port` and `name`; `transport` defaults to `http`. Injects per-harness MCP config pointing at `http://<name>:<port>/mcp` on the network the anvil reaches it on (`interface.path` overrides the `/mcp` suffix). TCP readiness probe by default.
 - **`port`** — a non-MCP network service. Requires `port`; optional `protocol` is informational. Injects `SWARMFORGE_TONG_<NAME>_HOST` (the canonical alias) and `SWARMFORGE_TONG_<NAME>_PORT` so the anvil composes its own connection string. TCP readiness probe by default.
 - **`volume`** — a shared named volume, no network. Requires `volume` and `mountpoint`; readiness must be declared. The schema accepts it, but **the launcher does not wire it up yet** and refuses to start such a tong with a clear message.
 - **`none`** — a background side-effect with no anvil-facing surface. Injects nothing. Readiness must be declared.
@@ -45,7 +45,7 @@ The MCP server name and the `port` alias are docker network aliases (not contain
 
 ### Extra aliases
 
-A network-facing tong (`mcp` or `port`) may declare additional DNS names it answers to on the session network:
+A network-facing tong (`mcp` or `port`) may declare additional DNS names it answers to on the networks it is reached on:
 
 ```yaml
 interface:
@@ -67,7 +67,7 @@ readiness:
 
 `tcp` is the implicit default for `mcp` and `port`. `volume` and `none` have no port to probe, so `mode` is **required** for them; use `mode: none` to deliberately skip the gate.
 
-A `tcp` probe dials the tong's alias from a throwaway container of the anvil image on the session network. When a tong times out, the error re-runs that probe once and prints its connect error, along with whether the tong is on that network under its alias.
+A `tcp` probe dials the tong's alias from a throwaway container of the anvil image on the network the anvil reaches it on: the session network, or an org `shared` tong's org network. When a tong times out, the error re-runs that probe once and prints its connect error, along with whether the tong is on that network under its alias.
 
 ## Mounts
 

@@ -47,7 +47,7 @@ def org_scope_token(org_tongs_dir):
     that ship the same tong (same filename, same `interface.name`) but different
     credentials would otherwise collide on one daemon-global container name --
     each launch tearing the other's container down -- and sit reachable side by
-    side on the shared base network. The token scopes both the container name and
+    side on the unscoped shared network. The token scopes both the container name and
     the isolating network so neither collides across orgs.
 
     Derived from the absolute org-tongs directory path, so every launch pointed
@@ -82,15 +82,17 @@ def shared_container_name(name, scope=None):
     return "-".join(parts)
 
 
-def shared_network_name(scope):
-    """Isolated docker network hosting one scope's `shared` tongs.
+def shared_network_name(scope=None):
+    """Swarmforge-owned docker network that is the home of `shared` tongs.
 
-    A scoped `shared` tong lives alone on this network instead of the shared base
-    network, and only the matching scope's anvil joins it -- so another scope's
+    Every unscoped `shared` tong lives on the one network named
+    `SHARED_NETWORK_PREFIX`, which no anvil joins; the launcher connects each
+    into the anvil's own network instead. A scoped one lives on its scope's own
+    network, which only the matching scope's anvil joins -- so another scope's
     anvil has no interface on it and cannot reach the tong even by dialing a raw
     IP. The scope token (see `org_scope_token`) keeps two orgs' networks distinct.
     """
-    return "%s-%s" % (SHARED_NETWORK_PREFIX, scope)
+    return "%s-%s" % (SHARED_NETWORK_PREFIX, scope) if scope else SHARED_NETWORK_PREFIX
 
 
 def session_container_name(session_id, name):

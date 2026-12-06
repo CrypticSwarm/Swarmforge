@@ -318,15 +318,19 @@ def _ensure_shared_tong(docker, name, defn, *, container, network, alias,
 
     A `shared` tong is one long-lived container keyed by `shared_container_name`.
     Its config-hash label answers "did the definition change since it started?":
-    a missing container, a stopped one, or a hash mismatch triggers a fresh start
-    (removing any old container first); a running container with a matching hash
-    is reused untouched. The hash is over the merged (pre-resolution) definition,
-    so the same long-lived container is reused across sessions while the
-    definition is stable -- and deciding to reuse one never runs a secret-provider
-    CLI, so a rotated secret behind an unchanged reference does not churn it.
+    a missing container, a stopped one, a hash mismatch, or one not attached to
+    `network` triggers a fresh start (removing any old container first); a
+    running container with a matching hash on `network` is reused untouched. The
+    network is checked on its own because the hash does not cover it.
+
+    The hash is over the merged (pre-resolution) definition, so the same
+    long-lived container is reused across sessions while the definition is
+    stable, and deciding to reuse one never runs a secret-provider CLI: a rotated
+    secret behind an unchanged reference does not churn it.
     """
     state = docker.inspect_state(container)
-    if state and state["running"] and state["label"] == label_hash:
+    if (state and state["running"] and state["label"] == label_hash
+            and network in (docker.network_aliases(container) or {})):
         return
     _start_one_tong(
         docker, name, defn,
@@ -398,46 +402,45 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
     Each tong's secret references are resolved through the provider CLIs in
     `providers` (the user-layer table) and delivered as env over the tong's
     in-container FIFO (via `make_channel`) as the tong starts; a tong without
-    secrets gets none of that machinery. `shared` tongs are ensured
-    on the anvil's base network, reusing a running one whose config hash still
-    matches (which never re-resolves its secrets). When any `session` tong exists a
-    per-session network is created: the `session` tongs start on it under their
-    canonical aliases, each network-facing `shared` tong is connected to it for
-    this session, and the anvil joins it plus the base network (the `NETWORK=`
-    escape hatch). With no `session` tong the anvil keeps using the base network
-    exactly as before. Each tong's readiness is probed on the network the anvil
-    will use, then reachability is injected into the anvil argv -- `port` env
-    vars and, for `mcp` tongs, the per-harness MCP config -- and the anvil runs
-    in the foreground.
+    secrets gets none of that machinery. Each `shared` tong is ensured on its
+    Swarmforge-owned home network (`tongs.shared_network_name`), reusing a
+    running one on that network whose config hash still matches (which never
+    re-resolves its secrets). Every launch gets its own per-session network: the
+    `session` tongs start on it under their canonical aliases, each
+    network-facing unscoped `shared` tong is connected into it for this launch,
+    and the anvil runs on it, also joining the base network (the `NETWORK=`
+    escape hatch) when one is given. An org's `shared` tongs are never connected
+    into it; the anvil joins their org's network instead. Each tong's readiness
+    is probed on the network the anvil dials it on, then reachability is
+    injected into the anvil argv -- `port` env vars and, for `mcp` tongs, the
+    per-harness MCP config -- and the anvil runs in the foreground.
 
     On exit -- including SIGINT, and SIGHUP/SIGTERM once `cli.main` makes them
     raise -- the `session` tongs and the per-session network are torn down (and
     the connected `shared` tongs disconnected) while the long-lived `shared`
-    tongs are left running. Teardown runs inside the caller's `teardown_guard()`,
-    which keeps signals from cutting it short; the default guards nothing.
+    tongs are left running; removing an org's network is best-effort, which
+    docker refuses while one of its tongs is still attached. Teardown runs
+    inside the caller's `teardown_guard()`, which keeps signals from cutting it
+    short; the default guards nothing.
 
     When a tong mounts `tmux-socket`, `opts.tmux`/`opts.tmux_pane` are resolved
     once and checked on disk by `check_tmux_dir` before anything starts.
 
     Returns the anvil's exit code. Raises `OrchestrationError` if a tong never
-    becomes ready (the anvil does not run against a half-up environment), a
-    `session` tong is discovered with no anvil `--name` to key the session by,
-    the launcher's tmux server fails those checks, or `resolve_host_user`
-    refuses, and `SecretResolutionError` if
-    a secret reference cannot be resolved.
+    becomes ready (the anvil does not run against a half-up environment), the
+    anvil has no `--name` to name its per-session network by, the launcher's
+    tmux server fails those checks, or `resolve_host_user` refuses, and
+    `SecretResolutionError` if a secret reference cannot be resolved.
     """
     ensure_mcp_harness_supported(merged, opts.harness)
     resolver = make_secret_resolver(providers or {})
     base_network = tongs.anvil_option_value(anvil_cmd, "--network")
     session_id = tongs.anvil_option_value(anvil_cmd, "--name")
 
-    has_session = any(
-        merged[name]["definition"].get("lifecycle") == "session" for name in merged
-    )
-    if has_session and not session_id:
+    if not session_id:
         # Checked before plan_network, which derives the network name from the handle.
         raise OrchestrationError(
-            "session tongs require the anvil '--name' as a session handle"
+            "tongs require the anvil '--name' as the handle of the launch's per-session network"
         )
 
     tmux_names = [
@@ -456,16 +459,6 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
     # No org layer means no token, and every shared tong keeps its global unscoped name.
     org_tongs_dir = dict(opts.layer_dirs).get(tongs.ORG)
     org_token = tongs.org_scope_token(org_tongs_dir)
-    has_org_shared = bool(org_token) and any(
-        merged[name]["definition"].get("lifecycle") != "session"
-        and merged[name]["source"] == tongs.ORG
-        for name in merged
-    )
-    if has_org_shared and not session_id:
-        raise OrchestrationError(
-            "org-scoped shared tongs require the anvil '--name' as a handle to "
-            "join their isolated network"
-        )
 
     host_user = resolve_host_user(
         docker, {name: merged[name]["definition"] for name in merged})
@@ -478,17 +471,15 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
     plan = tongs.plan_network(merged, base_network, session_id)
     injection = tongs.plan_injection(merged, opts.harness)
 
-    created_network = None
     started_sessions = []
     connected_shared = []
     joined_shared_networks = []
+    ensured_shared_networks = []
     created_anvil = []
     mcp_dir = None
     # Tongs and networks are recorded before creation: an interrupt can land mid-create.
     try:
-        if plan["create"]:
-            created_network = plan["create"]
-            docker.ensure_network(plan["create"])
+        docker.ensure_network(plan["network"])
 
         ready_checks = []  # (name, defn, alias, container, probe_network)
         for name in sorted(merged):
@@ -510,15 +501,14 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
             else:
                 scope = org_token if merged[name]["source"] == tongs.ORG else None
                 container = tongs.shared_container_name(name, scope=scope)
-                if scope:
-                    tong_network = tongs.shared_network_name(scope)
-                    if tong_network not in joined_shared_networks:
-                        joined_shared_networks.append(tong_network)
+                tong_network = tongs.shared_network_name(scope)
+                # The anvil joins an org's network; an unscoped tong is connected into the anvil's.
+                if scope and tong_network not in joined_shared_networks:
+                    joined_shared_networks.append(tong_network)
+                if tong_network not in ensured_shared_networks:
+                    ensured_shared_networks.append(tong_network)
                     docker.ensure_network(tong_network)
-                    probe_network = tong_network
-                else:
-                    tong_network = base_network
-                    probe_network = plan["network"]
+                probe_network = tong_network if scope else plan["network"]
                 _ensure_shared_tong(
                     docker, name, defn,
                     container=container, network=tong_network, alias=alias,
@@ -568,9 +558,12 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
             pre_image_args=pre_image_args, post_image_args=post_image_args,
         )
         # plan["extra_networks"] is the base network, when the anvil was given one.
-        extra_networks = list(plan["extra_networks"]) + joined_shared_networks
+        extra_networks = []
+        for network in list(plan["extra_networks"]) + joined_shared_networks:
+            # `NETWORK=` may name an org's network; docker refuses a second connect.
+            if network != plan["network"] and network not in extra_networks:
+                extra_networks.append(network)
         if extra_networks:
-            # session_id is guaranteed: a session or org network both require --name.
             return docker.run_foreground_multi(
                 injected, extra_networks, session_id,
                 on_created=lambda: created_anvil.append(session_id))
@@ -585,8 +578,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
                 docker.rm_force(container)
             for network, container in connected_shared:
                 docker.network_disconnect(network, container)
-            if created_network:
-                docker.network_rm(created_network)
+            docker.network_rm(plan["network"])
             # Best-effort: docker refuses while the long-lived shared tong is still attached.
             for network in joined_shared_networks:
                 docker.network_rm(network)
