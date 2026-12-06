@@ -31,6 +31,7 @@ from swarmforge import tongs
 from swarmforge.harness.spec import OPENING_MESSAGE_FILE_ENV
 
 from anvil_fixtures import ANVIL_ARGV, _merged
+from git_fixtures import LayoutCase
 
 
 class UnsupportedTongReasonsTests(unittest.TestCase):
@@ -1592,7 +1593,30 @@ def _git(cwd, *args):
                    capture_output=True, text=True, env=_GIT_ENV)
 
 
-class WorktreeTongMountTests(unittest.TestCase):
+class _TongMounts:
+    """The `-v` values a session tong mounting `self.workspace` starts with."""
+
+    def _mounted(self, mounts):
+        defn = {
+            "lifecycle": "session",
+            "image": "git-signing",
+            "mounts": mounts,
+            "interface": {"kind": "none"},
+            "readiness": {"mode": "none"},
+        }
+        docker = FakeDocker()
+        rc = launcher.run_with_tongs(
+            _merged("sign", defn, source=tongs.USER), ANVIL_ARGV,
+            _opts(workspace=self.workspace),
+            docker=docker, sleep=lambda _s: None, monotonic=_Clock(),
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(docker.run_argvs), 1)
+        started = docker.run_argvs[0]
+        return [started[i + 1] for i, part in enumerate(started) if part == "-v"]
+
+
+class WorktreeTongMountTests(_TongMounts, unittest.TestCase):
     """A tong mounting a linked-worktree workspace sees the external git dir.
 
     The worktree's `.git` is a pointer file naming a git dir under the main
@@ -1613,25 +1637,7 @@ class WorktreeTongMountTests(unittest.TestCase):
         self.worktree = os.path.join(self.tmp, "wt")
         _git(self.repo, "worktree", "add", "-q", self.worktree)
         self.common = os.path.join(self.repo, ".git")
-
-    def _mounted(self, mounts):
-        defn = {
-            "lifecycle": "session",
-            "image": "git-signing",
-            "mounts": mounts,
-            "interface": {"kind": "none"},
-            "readiness": {"mode": "none"},
-        }
-        docker = FakeDocker()
-        rc = launcher.run_with_tongs(
-            _merged("sign", defn, source=tongs.USER), ANVIL_ARGV,
-            _opts(workspace=self.worktree),
-            docker=docker, sleep=lambda _s: None, monotonic=_Clock(),
-        )
-        self.assertEqual(rc, 0)
-        self.assertEqual(len(docker.run_argvs), 1)
-        started = docker.run_argvs[0]
-        return [started[i + 1] for i, part in enumerate(started) if part == "-v"]
+        self.workspace = self.worktree
 
     def test_external_git_dir_mounted_at_its_own_path(self):
         mounted = self._mounted(["workspace"])
@@ -1646,6 +1652,23 @@ class WorktreeTongMountTests(unittest.TestCase):
         mounted = self._mounted(["workspace:ro"])
         self.assertIn("%s:/workspace:ro" % self.worktree, mounted)
         self.assertIn("%s:%s:ro" % (self.common, self.common), mounted)
+
+
+class CloneRootTongMountTests(_TongMounts, LayoutCase):
+    """A tong mounting a clone root's workspace gets its `.git` read-only too."""
+
+    def setUp(self):
+        super().setUp()
+        self.workspace = self.path("repo")
+        self.init(self.workspace, branch="main")
+        self.common = os.path.join(self.workspace, ".git")
+
+    def test_the_guards_clone_root_mounts_ride_along(self):
+        mounted = self._mounted(["workspace:/src"])
+        guarded = launcher.orchestrate.gitguard.build_mounts(
+            self.workspace, ["/src"])
+        self.assertEqual([spec for spec in guarded if spec not in mounted], [])
+        self.assertIn("%s:/src/.git:ro" % self.common, mounted)
 
 
 RUN_TOOL = {"lifecycle": "run", "image": "tool", "entrypoint": ["/bin/tool"],
