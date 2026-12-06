@@ -46,6 +46,9 @@ class DockerArgvTests(unittest.TestCase):
             tongs.shared_container_name("asana"), "swarmforge-shared-asana"
         )
 
+    def test_unscoped_shared_network_name_is_the_bare_prefix(self):
+        self.assertEqual(tongs.shared_network_name(), "swarmforge-shared-net")
+
     def test_shared_network_name_is_scope_prefixed(self):
         self.assertEqual(
             tongs.shared_network_name("acme-1a2b3c4d"),

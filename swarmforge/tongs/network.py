@@ -29,41 +29,24 @@ def plan_network(merged, base_network, session_id):
 
     Returns a plan of plain data the launcher applies:
 
-      * `network`         -- the network the anvil joins and `session` tongs run
-                             on. The per-session network when `session` tongs
-                             exist, otherwise `base_network` (today's behavior).
-      * `create`          -- the per-session network the launcher must create
-                             (and tear down), or None to reuse `base_network`.
-      * `extra_networks`  -- additional pre-existing networks the anvil also
-                             joins (the `NETWORK=` escape hatch): `base_network`
-                             when a per-session network is created, else none --
-                             reusing `base_network` already joins it as primary.
+      * `network`         -- the per-session network, derived from `session_id`,
+                             which the launcher creates and tears down. It is
+                             the anvil's primary network, and the one `session`
+                             tongs run on.
+      * `extra_networks`  -- pre-existing networks the anvil also joins: the
+                             `NETWORK=` escape hatch `base_network`, when set.
       * `session_aliases` -- `[(tong_name, [alias, ...])]` for each network-facing
                              `session` tong, attached to the per-session network
                              under its canonical alias and any declared extras.
       * `shared_connect`  -- `[(tong_name, [alias, ...])]` for each network-facing
                              `shared` tong, connected to the per-session network
                              under those aliases and disconnected on teardown.
+                             The launcher skips an org's `shared` tongs, which
+                             are reached only on their org's network.
 
-    A per-session network is created **only when `session` tongs exist**. With
-    none, the anvil keeps using `base_network` and `shared` tongs (if any) stay
-    reachable on it exactly as before -- so a zero-tong launch is unchanged. The
-    per-session network is what lets a `shared` tong be connected per session,
-    which is why `shared_connect` is empty unless one is created.
+    Every launch with tongs gets its own per-session network, so anvils of
+    different launches never share it.
     """
-    session_names = [
-        name for name in sorted(merged)
-        if merged[name]["definition"].get("lifecycle") == "session"
-    ]
-    if not session_names:
-        return {
-            "network": base_network,
-            "create": None,
-            "extra_networks": [],
-            "session_aliases": [],
-            "shared_connect": [],
-        }
-
     net = session_network_name(session_id)
     # Two tongs sharing an alias would resolve nondeterministically on one network.
     # One pass over both lifecycles keeps the winner the first by sorted name.
@@ -90,7 +73,6 @@ def plan_network(merged, base_network, session_id):
         (session_aliases if lifecycle == "session" else shared_connect).append((name, aliases))
     return {
         "network": net,
-        "create": net,
         "extra_networks": [base_network] if base_network else [],
         "session_aliases": session_aliases,
         "shared_connect": shared_connect,

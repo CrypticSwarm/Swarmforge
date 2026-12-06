@@ -36,15 +36,18 @@ Tong lifecycles
 ---------------
 When a tong is discovered, the launcher starts it before the anvil, waits for it
 to report ready, makes it reachable from the anvil, then runs the anvil in the
-foreground. A `shared` tong is one long-lived container keyed by a stable name: a
-running one whose config-hash label still matches is reused untouched, a
-missing/stopped/stale one is (re)started, and it is left running afterwards. A
-`session` tong is per-session: when any exists the launcher creates a per-session
-network, starts the `session` tongs on it under their canonical aliases, connects
-each network-facing `shared` tong to it, and joins the anvil to it (plus the base
-`NETWORK=` network). On exit -- including SIGINT, SIGHUP, and SIGTERM -- the
-`session` tongs and the per-session network are torn down (and the connected
-`shared` tongs disconnected) while the long-lived `shared` tongs keep running. A
+foreground. Every such launch gets its own per-session network, which the anvil
+runs on (also joining the base `NETWORK=` network when one is given). A `session`
+tong is per-session: it starts on that network under its canonical aliases. A
+`shared` tong is one long-lived container keyed by a stable name, living on a
+Swarmforge-owned home network: a running one on that network whose config-hash
+label still matches is reused untouched, a missing/stopped/stale one is
+(re)started there, and it is left running afterwards. An unscoped one is
+connected into each launch's network under its aliases; an org's is reached only
+on its org's network, which the anvil joins. On exit -- including SIGINT,
+SIGHUP, and SIGTERM -- the `session` tongs and the per-session network are torn
+down (and the connected `shared` tongs disconnected) while the long-lived
+`shared` tongs keep running. A
 `port` tong's reachability is injected into the anvil as environment; an `mcp`
 tong's as generated MCP config (see "MCP config"); a `none` tong has no
 anvil-facing surface. A `run` tong is never started beside an anvil:
@@ -61,7 +64,7 @@ than started half-wired.
 MCP config
 ----------
 An `mcp` tong is an HTTP MCP server reachable at its canonical alias on the
-session network. The launcher shapes the discovered `mcp` tongs into the
+network the anvil reaches it on. The launcher shapes the discovered `mcp` tongs into the
 fragment the harness's spec declares, writes it to a host temp file mounted
 read-only into the anvil, and points the harness at it by the spec's delivery:
 for a harness delivering by `SWARMFORGE_TONG_MCP_FILE` the container's config
