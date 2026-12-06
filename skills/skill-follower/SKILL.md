@@ -1,3 +1,8 @@
+---
+name: skill-follower
+description: MUST be activated at the start of every request, before producing any content, to decide which other skills apply and activate them before writing the deliverable.
+---
+
 # Skill Follower (ENFORCED)
 
 You MUST determine whether a skill applies BEFORE producing any content.
