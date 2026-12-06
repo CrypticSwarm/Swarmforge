@@ -121,10 +121,11 @@ no reason to distrust.
 
 import hashlib
 import os
-import stat
 import subprocess
 import sys
 import tempfile
+
+from swarmforge.privatefile import PrivateFileError, write_private_file
 
 # Made read-only in every git dir that holds a repository's config and hooks.
 # The value is written when the file is absent: an empty `config` is inert, and
@@ -511,28 +512,10 @@ def write_gitdir_record(path, container_checkout, warn):
 
     The system temp dir is shared, so the directory must be this user's alone.
     """
-    directory = os.path.dirname(path)
     try:
-        os.makedirs(directory, mode=0o700, exist_ok=True)
-        info = os.lstat(directory)
-    except OSError as exc:
-        warn(registration_refused("could not prepare %s (%s)"
-                                  % (directory, exc.strerror or exc)))
-        return False
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() \
-            or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
-        warn(registration_refused(
-            "%s is not a plain directory this user alone can write" % directory))
-        return False
-    try:
-        # The name is predictable, so a symlink planted there must fail the write.
-        descriptor = os.open(
-            path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(descriptor, "w") as handle:
-            handle.write("%s/.git\n" % container_checkout)
-    except OSError as exc:
-        warn(registration_refused("could not write %s (%s)"
-                                  % (path, exc.strerror or exc)))
+        write_private_file(path, "%s/.git\n" % container_checkout)
+    except PrivateFileError as exc:
+        warn(registration_refused(str(exc)))
         return False
     return True
 
