@@ -48,8 +48,6 @@ Read by every `run_<harness>` target.
 | `DATA_DIR` | `$(HOME)/.local/share/<harness>` | The launched harness's login and session state, for every harness. OpenCode mounts it at `/home/anvil/.local/share/opencode`; Claude Code, Grok and Codex mount its `home/` as the whole `/home/anvil`. [One per harness](../installation.md#multiple-aliases-workpersonal). |
 | `*_ARGS` | empty | Appended to the harness binary's argv, word-split by the shell. |
 
-`CLAUDE_DATA_DIR`, `GROK_DATA_DIR`, `CODEX_DATA_DIR` and their `*_HOME_DIR` siblings were removed. Set from the environment or the command line, each is refused with a pointer to `DATA_DIR`.
-
 `PROFILE` was removed too: pass `OPENCODE_ARGS='--profile NAME'` instead. Set from the environment or the command line, it is refused with that pointer.
 
 ## Asset layers
@@ -92,8 +90,6 @@ All five are target-specific `?=` assignments on each `run_<harness>` rule, defa
 | Codex CLI | `/run/swarmforge/codex-config` | no, the spec pins it | on | no, the spec forces it on |
 
 Each harness also has plain-`=` `<PREFIX>_`-named defaults in its fragment: `CLAUDE_USER_CONFIG_DIR=/srv/x` overrides one harness, the `SWARMFORGE_` name whichever is running.
-
-`OPENCODE_CONFIG_DIR` is no longer a make variable. On the make command line it is refused with a pointer to `SWARMFORGE_REPO_CONFIG_DIR`; an exported value is ignored, since native OpenCode installs read that name.
 
 `scripts/skill_eval.py` sets its own `OPENCODE_CONFIG_DIR` inside the eval container: a throwaway directory assembled once per run from `scripts/skill_eval_opencode.json` and the checkout's `skills/` and `commands/`.
 
