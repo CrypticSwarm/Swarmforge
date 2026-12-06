@@ -1,7 +1,9 @@
 SHELL := /bin/bash
 
-# Fails on a removed variable set on the command line; the environment is left alone.
-refuse_removed = $(if $(findstring command line,$(origin $(1))),$(error $(1) was removed: $(2)))
+# Fails on a variable in $(1) whose origin is in $(3) (|-separated; default: command line).
+refuse_removed = $(foreach removed,$(1),$(if $(findstring |$(origin $(removed))|,|$(or $(3),command line)|),$(error $(removed) was removed: $(2))))
+# Every origin a user's own setting can have.
+USER_ORIGINS := environment|environment override|command line
 $(call refuse_removed,OPENCODE_CONFIG_DIR,set SWARMFORGE_REPO_CONFIG_DIR or use the user or org config layer)
 
 NETWORK      ?= opencode-net
