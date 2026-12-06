@@ -201,10 +201,12 @@ class FakeDocker:
     def network_rm(self, network):
         self.calls.append(("network_rm", network))
 
-    def run_foreground_multi(self, argv, extra_networks, container):
+    def run_foreground_multi(self, argv, extra_networks, container, on_created=None):
         self.anvil_argv = argv
         self.anvil_extra_networks = list(extra_networks)
         self.calls.append(("run_foreground_multi", argv, tuple(extra_networks), container))
+        if on_created is not None:
+            on_created()
         return self._anvil_rc
 
     def inspect_state(self, container):
@@ -901,8 +903,9 @@ class RunWithTongsTests(unittest.TestCase):
     def test_session_teardown_runs_on_keyboard_interrupt(self):
         docker = FakeDocker()
 
-        def interrupt(argv, extra_networks, container):
+        def interrupt(argv, extra_networks, container, on_created):
             docker.calls.append(("run_foreground_multi", argv, tuple(extra_networks), container))
+            on_created()
             raise KeyboardInterrupt
 
         docker.run_foreground_multi = interrupt
@@ -935,7 +938,8 @@ class RunWithTongsTests(unittest.TestCase):
     def test_session_teardown_runs_on_termination_signal(self):
         docker = FakeDocker()
 
-        def hang_up(argv, extra_networks, container):
+        def hang_up(argv, extra_networks, container, on_created):
+            on_created()
             raise launcher.TerminationSignal(signal.SIGHUP)
 
         docker.run_foreground_multi = hang_up
@@ -945,6 +949,19 @@ class RunWithTongsTests(unittest.TestCase):
         self.assertIn(("rm_force", "claude-myproject-tong-pg"), docker.calls)
         self.assertIn(("rm_force", "claude-myproject"), docker.calls)
         self.assertIn(("network_rm", net), docker.calls)
+
+    def test_anvil_whose_create_fails_is_not_removed(self):
+        # The name may belong to another live session of the same project.
+        docker = FakeDocker()
+
+        def name_conflict(argv, extra_networks, container, on_created):
+            raise launcher.DockerError("docker command failed (exit 125): docker create")
+
+        docker.run_foreground_multi = name_conflict
+        with self.assertRaises(launcher.DockerError):
+            self._run(docker, _merged("pg", SESSION_PORT, source=tongs.REPO))
+        self.assertNotIn(("rm_force", "claude-myproject"), docker.calls)
+        self.assertIn(("rm_force", "claude-myproject-tong-pg"), docker.calls)
 
     def test_tong_whose_docker_run_is_cut_short_is_removed(self):
         # The daemon may have started it before the client was killed.
