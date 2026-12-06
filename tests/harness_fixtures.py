@@ -3,6 +3,7 @@
 
 import contextlib
 import dataclasses
+import io
 import os
 import sys
 from unittest import mock
@@ -15,7 +16,7 @@ if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
 from swarmforge import harness, orgs
-from swarmforge.harness import claude
+from swarmforge.harness import claude, execute
 from swarmforge.harness.spec import HarnessSpec, Waiver, provided
 
 # Every environment variable that picks an org or that an org can set.
@@ -152,3 +153,19 @@ def redirected(name, tmp):
         stack.enter_context(mock.patch.object(
             claude, "WRAPPER_DIR", staged(tmp, "wrapper_dir")))
         yield
+
+
+def refused_exec(test, name, home, environ, tmp):
+    """Run the pre-exec driver for `name`, assert it refused, return its stderr.
+
+    A refusal is exit status 1 with nothing exec'd.
+    """
+    recorded = []
+    captured = io.StringIO()
+    with redirected(name, tmp), contextlib.redirect_stderr(captured):
+        status = execute.run(
+            name, home, [], environ,
+            execv=lambda *call: recorded.append(call))
+    test.assertEqual(status, 1)
+    test.assertEqual(recorded, [])
+    return captured.getvalue()

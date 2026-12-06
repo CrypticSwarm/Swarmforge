@@ -38,6 +38,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -55,7 +56,13 @@ if HERE not in sys.path:
 from swarmforge import harness
 from swarmforge.harness import claude, execute, init, spec
 
-from harness_fixtures import redirected, staged, write_file
+from harness_fixtures import (
+    fake_spec,
+    redirected,
+    refused_exec,
+    staged,
+    write_file,
+)
 
 
 class ExecuteCase(unittest.TestCase):
@@ -384,6 +391,103 @@ class DriverArgv(ExecuteCase):
 
         self.assertEqual(completed.returncode, 2, completed.stderr)
         self.assertIn(execute.USAGE, completed.stderr)
+
+
+class OpeningMessage(ExecuteCase):
+    """The message file the environment names becomes the opening prompt.
+
+    Each harness's CLI reads a word starting with `-` as an option unless
+    the hook puts it out of reach, so each one is pinned with such a message.
+    A message the driver cannot hand over whole refuses the session rather
+    than starting it without one.
+    """
+
+    def message(self, data):
+        path = os.path.join(self.tmp, "message")
+        with open(path, "wb") as handle:
+            handle.write(data)
+        return self.env(**{spec.OPENING_MESSAGE_FILE_ENV: path})
+
+    def refused(self, name, environ):
+        return refused_exec(self, name, self.home, environ, self.tmp)
+
+    def test_a_message_starting_with_a_dash_stays_the_prompt(self):
+        environ = self.message(b"--help me fix it")
+        expected = {
+            "claude": ["--", "--help me fix it"],
+            "codex": ["--", "--help me fix it"],
+            "grok": ["--", "--help me fix it"],
+            "opencode": ["--prompt=--help me fix it"],
+        }
+        for name, words in expected.items():
+            with self.subTest(harness=name):
+                self.recorded = []
+                _, argv, _ = self.execute(name, args=[], environ=environ)
+                self.assertEqual(argv, [execute.BIN_DIR + "/" + name] + words)
+
+    def test_claude_never_reads_a_one_word_message_as_a_subcommand(self):
+        _, argv, _ = self.execute("claude", args=[], environ=self.message(b"doctor"))
+
+        self.assertEqual(argv, ["/usr/local/bin/claude", "--", "doctor\n"])
+
+    def test_claude_s_settings_flags_still_lead_the_message(self):
+        self.stage_settings()
+
+        _, argv, _ = self.execute("claude", environ=self.message(b"fix it"))
+
+        self.assertEqual(argv, [
+            "/usr/local/bin/claude",
+            "--settings", self.settings,
+            "--setting-sources", "user,project,local",
+        ] + self.ARGS + ["--", "fix it"])
+
+    def test_a_message_at_the_size_cap_is_carried(self):
+        text = "a b" + "c" * (spec.OPENING_MESSAGE_MAX_BYTES - 3)
+        _, argv, _ = self.execute(
+            "codex", args=[], environ=self.message(text.encode()))
+
+        self.assertEqual(argv[-1], text)
+
+    def test_a_message_over_the_size_cap_is_refused(self):
+        data = b"a" * (spec.OPENING_MESSAGE_MAX_BYTES + 1)
+
+        self.assertIn("over 65536 bytes", self.refused("codex", self.message(data)))
+
+    def test_a_message_that_is_not_utf8_is_refused_without_quoting_it(self):
+        printed = self.refused("codex", self.message(b"secret \xff"))
+
+        self.assertIn("not UTF-8", printed)
+        self.assertNotIn("secret", printed)
+        self.assertNotIn("xff", printed)
+
+    def test_a_message_holding_a_nul_byte_is_refused_without_quoting_it(self):
+        printed = self.refused("codex", self.message(b"secret\x00"))
+
+        self.assertIn("NUL byte", printed)
+        self.assertNotIn("secret", printed)
+
+    def test_a_message_file_that_cannot_be_read_is_refused(self):
+        missing = os.path.join(self.tmp, "missing")
+        environ = self.env(**{spec.OPENING_MESSAGE_FILE_ENV: missing})
+
+        self.assertIn(missing, self.refused("codex", environ))
+
+    def test_a_harness_that_waives_the_prompt_refuses_a_message(self):
+        waived = fake_spec(
+            opening_prompt=spec.Waiver("its CLI takes no prompt"))
+        module = types.SimpleNamespace(SPEC=waived)
+        with mock.patch.dict(harness._REGISTRY, {"fake": module}):
+            printed = self.refused("fake", self.message(b"fix it"))
+
+        self.assertIn(
+            "fake takes no opening message: its CLI takes no prompt", printed)
+
+    def test_an_empty_variable_names_no_message(self):
+        environ = self.env(**{spec.OPENING_MESSAGE_FILE_ENV: ""})
+
+        _, argv, _ = self.execute("codex", environ=environ)
+
+        self.assertEqual(argv, ["/usr/local/bin/codex"] + self.ARGS)
 
 
 class PreExecDescriptor(unittest.TestCase):
