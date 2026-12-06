@@ -324,6 +324,15 @@ ECHO_PROVIDERS = {
     "echo": [sys.executable, "-c", "import sys; sys.stdout.write(sys.argv[1])", "{ref}"]
 }
 
+
+def _counting_mint(tmp):
+    """A provider that prints two keys and records each run in `tmp`/runs."""
+    runs = os.path.join(tmp, "runs")
+    script = ("import sys; open(sys.argv[1], 'a').write('x'); "
+              "sys.stdout.write('{\"A\": \"a\", \"B\": \"b\"}')")
+    return {"mint": [sys.executable, "-c", script, runs, "{ref}"]}, runs
+
+
 SHARED_SECRET = {
     "lifecycle": "shared",
     "image": "github-tong",
@@ -707,6 +716,42 @@ class RunWithTongsTests(unittest.TestCase):
         self.assertEqual(docker.run_argvs, [])
         self.assertEqual(channels.payloads, [])
         self.assertEqual(docker.inspected_images, [])
+
+    def _two_key_tongs(self):
+        defns = {name: dict(SHARED_SECRET, env={key: "${secret:mint:deploy#%s}" % key})
+                 for name, key in (("one", "A"), ("two", "B"))}
+        return {name: _merged(name, defn, source=tongs.REPO)[name]
+                for name, defn in defns.items()}
+
+    def test_tongs_selecting_keys_of_one_ref_share_one_provider_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            providers, runs = _counting_mint(tmp)
+            channels = FakeChannels()
+            rc = self._run_secret(FakeDocker(), self._two_key_tongs(), providers,
+                                  channels=channels)
+            with open(runs, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), "x")
+        self.assertEqual(rc, 0)
+        self.assertEqual(sorted(channels.payloads), ["export A='a'\n", "export B='b'\n"])
+
+    def test_resolver_forgets_outputs_before_the_anvil_runs(self):
+        made = []
+
+        def make_resolver(providers):
+            made.append(launcher.make_secret_resolver(providers))
+            return made[-1]
+
+        class ResolvesAtAnvil(FakeDocker):
+            def run_foreground(self, argv):
+                made[0]("mint", "deploy", "A")
+                return super().run_foreground(argv)
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(launcher.orchestrate, "make_secret_resolver", make_resolver):
+            providers, runs = _counting_mint(tmp)
+            self._run_secret(ResolvesAtAnvil(), self._two_key_tongs(), providers)
+            with open(runs, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), "xx")
 
     def test_session_secret_tong_delivered_over_channel(self):
         defn = {
@@ -1462,7 +1507,8 @@ class RunTongTests(unittest.TestCase):
     """run_tong: one `run` tong in the foreground, removed on every way out."""
 
     def _run(self, docker, defn=RUN_TOOL, args=(), workspace=None, cwd=None,
-             stdin_isatty=False, deliver_error=None, make_channel=None, launch_id="ab12"):
+             stdin_isatty=False, deliver_error=None, make_channel=None, launch_id="ab12",
+             resolver=None):
         @contextlib.contextmanager
         def guard():
             docker.calls.append("guard-enter")
@@ -1480,7 +1526,7 @@ class RunTongTests(unittest.TestCase):
 
         return launcher.run_tong(
             "tool", defn, list(args), docker=docker,
-            resolver=launcher.make_secret_resolver(ECHO_PROVIDERS),
+            resolver=resolver or launcher.make_secret_resolver(ECHO_PROVIDERS),
             workspace=workspace, cwd=cwd, volume_scope=None,
             stdin_isatty=stdin_isatty, launch_id=launch_id,
             make_channel=make_channel or Channel, teardown_guard=guard,
@@ -1528,6 +1574,21 @@ class RunTongTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--entrypoint") + 1], "/bin/sh")
         self.assertEqual(argv[-2:], ["app", "plan"])
         self.assertIn(("rm_force", c), docker.calls)
+
+    def test_resolver_forgets_outputs_before_the_tong_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            providers, runs = _counting_mint(tmp)
+            resolver = launcher.make_secret_resolver(providers)
+
+            class ResolvesAtStart(FakeDocker):
+                def start_attached(self, container, on_start=None):
+                    resolver("mint", "deploy", "A")
+                    return super().start_attached(container, on_start)
+
+            defn = dict(RUN_TOOL, env={"TOKEN": "${secret:mint:deploy#A}"})
+            self._run(ResolvesAtStart(), defn=defn, resolver=resolver)
+            with open(runs, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), "xx")
 
     def test_args_keep_the_image_entrypoint_when_none_is_declared(self):
         docker = FakeDocker()

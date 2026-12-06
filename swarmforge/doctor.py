@@ -111,7 +111,9 @@ def tong_checks(report, settings, workspace):
                 report.add("tong." + name + ".approval", "WARN",
                            "Workspace tong requires the launcher's approval check.",
                            "Review privileges at first launch; setup does not grant approval.")
-            for provider, ref in find_secret_refs(definition):
+            # Keys selected from one ref share its command, so check it once.
+            for provider, ref in dict.fromkeys(
+                    (provider, ref) for provider, ref, _ in find_secret_refs(definition)):
                 try:
                     argv = secret_provider_command(providers, provider, ref)
                 except (KeyError, ValueError, UnmappedSecretError):

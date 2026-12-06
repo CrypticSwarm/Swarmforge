@@ -24,7 +24,12 @@ from .model import (
     parse_gpus,
 )
 from .mounts import checked_mounts, tmux_secret_env_error
-from .secrets import ENV_NAME_RE, partition_secret_env
+from .secrets import (
+    ENV_NAME_RE,
+    find_secret_refs,
+    partition_secret_env,
+    secret_selector_error,
+)
 
 
 # Anchored per label, so a leading/trailing hyphen or an empty label is rejected.
@@ -146,6 +151,10 @@ def validate_tong(name, defn):
         for secret_name in sorted(secret):
             if not ENV_NAME_RE.match(secret_name):
                 err("invalid secret env name %r (must be a valid identifier)" % secret_name)
+            for found in find_secret_refs(secret[secret_name]):
+                malformed = secret_selector_error(found)
+                if malformed:
+                    err("env %r: %s" % (secret_name, malformed))
         for launcher_name in sorted(filter(is_launcher_env_name, env)):
             err("env %r: the launcher owns the %s* names, so a definition may not "
                 "set them" % (launcher_name, LAUNCHER_ENV_PREFIX))
