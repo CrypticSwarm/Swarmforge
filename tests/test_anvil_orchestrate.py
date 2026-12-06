@@ -435,12 +435,30 @@ class RunWithTongsTests(unittest.TestCase):
         for argv in docker.run_argvs:
             self.assertEqual(argv[argv.index("--user") + 1], "1234:99")
 
-    def test_shared_tong_reused_when_running_and_hash_matches(self):
+    def test_shared_tong_reused_when_running_hash_matches_and_on_its_network(self):
         defn = SHARED_OLLAMA
         states = {"swarmforge-shared-ollama": {"running": True, "label": tongs.config_hash(defn)}}
-        docker = FakeDocker(states=states)
+        networks = {"swarmforge-shared-ollama": {"opencode-net": ["ollama"]}}
+        docker = FakeDocker(states=states, networks=networks)
         self._run(docker, _merged("ollama", defn, source=tongs.REPO))
         self.assertEqual(docker.run_argvs, [])
+        self.assertNotIn(("rm_force", "swarmforge-shared-ollama"), docker.calls)
+
+    def test_matching_shared_tong_on_another_network_is_recreated_on_its_own(self):
+        # The hash covers the definition, not the network it was started on.
+        for name, defn, source, scope in (
+                ("ollama", SHARED_OLLAMA, tongs.REPO, None),
+                ("asana", ORG_ASANA, tongs.ORG, tongs.org_scope_token(self._ACME))):
+            with self.subTest(source=source):
+                container = tongs.shared_container_name(name, scope=scope)
+                states = {container: {"running": True, "label": tongs.config_hash(defn)}}
+                networks = {container: {"bridge": [name]}}
+                docker = FakeDocker(states=states, networks=networks)
+                self._run_org(docker, _merged(name, defn, source=source), self._ACME)
+                self.assertIn(("rm_force", container), docker.calls)
+                (started,) = docker.run_argvs
+                self.assertEqual(started[started.index("--network") + 1],
+                                 tongs.shared_network_name(scope) if scope else "opencode-net")
 
     def test_unusable_mount_reported_as_a_config_error_naming_the_tong(self):
         defn = dict(SHARED_OLLAMA, mounts=["docker-socket", "docker-socket"])
@@ -630,7 +648,8 @@ class RunWithTongsTests(unittest.TestCase):
     def test_no_anvil_image_degrades_tcp_to_running_check(self):
         # Without an anvil image there is no container to dial the port from.
         states = {"swarmforge-shared-ollama": {"running": True, "label": tongs.config_hash(SHARED_OLLAMA)}}
-        docker = FakeDocker(states=states)
+        docker = FakeDocker(states=states,
+                            networks={"swarmforge-shared-ollama": {"opencode-net": ["ollama"]}})
         rc = launcher.run_with_tongs(
             _merged("ollama", SHARED_OLLAMA, source=tongs.REPO), ANVIL_ARGV,
             _opts(anvil_image=None), docker=docker,
@@ -725,7 +744,7 @@ class RunWithTongsTests(unittest.TestCase):
         # Invoking the provider CLI could prompt for an unlock every session.
         states = {"swarmforge-shared-gh":
                   {"running": True, "label": tongs.config_hash(SHARED_SECRET)}}
-        docker = FakeDocker(states=states)
+        docker = FakeDocker(states=states, networks={"swarmforge-shared-gh": {"opencode-net": []}})
         channels = FakeChannels()
         boom = {"echo": [sys.executable, "-c", "import sys; sys.exit(1)"]}
         rc = self._run_secret(

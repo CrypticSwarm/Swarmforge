@@ -318,15 +318,19 @@ def _ensure_shared_tong(docker, name, defn, *, container, network, alias,
 
     A `shared` tong is one long-lived container keyed by `shared_container_name`.
     Its config-hash label answers "did the definition change since it started?":
-    a missing container, a stopped one, or a hash mismatch triggers a fresh start
-    (removing any old container first); a running container with a matching hash
-    is reused untouched. The hash is over the merged (pre-resolution) definition,
-    so the same long-lived container is reused across sessions while the
-    definition is stable -- and deciding to reuse one never runs a secret-provider
-    CLI, so a rotated secret behind an unchanged reference does not churn it.
+    a missing container, a stopped one, a hash mismatch, or one not attached to
+    `network` triggers a fresh start (removing any old container first); a
+    running container with a matching hash on `network` is reused untouched. The
+    network is checked on its own because the hash does not cover it.
+
+    The hash is over the merged (pre-resolution) definition, so the same
+    long-lived container is reused across sessions while the definition is
+    stable, and deciding to reuse one never runs a secret-provider CLI: a rotated
+    secret behind an unchanged reference does not churn it.
     """
     state = docker.inspect_state(container)
-    if state and state["running"] and state["label"] == label_hash:
+    if (state and state["running"] and state["label"] == label_hash
+            and network in (docker.network_aliases(container) or {})):
         return
     _start_one_tong(
         docker, name, defn,
