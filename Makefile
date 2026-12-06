@@ -8,7 +8,8 @@ USER_ORIGINS := environment|environment override|command line
 refuse_removed_dirs = $(call refuse_removed,$(1)_DATA_DIR $(1)_HOME_DIR,set DATA_DIR instead; the home dir is DATA_DIR/home,$(USER_ORIGINS))
 $(call refuse_removed,OPENCODE_CONFIG_DIR,set SWARMFORGE_REPO_CONFIG_DIR or use the user or org config layer)
 
-NETWORK      ?= opencode-net
+# An extra pre-existing network the anvil also joins; the launcher gives it one of its own.
+NETWORK      ?=
 
 BROKER_IMG  ?= swarmforge-docker-broker:latest
 
@@ -102,7 +103,7 @@ TONGS_LAYER_ARGS = \
 	$(if $(and $(strip $(SWARMFORGE_ORG_ASSETS_DIR)),$(wildcard $(SWARMFORGE_ORG_ASSETS_DIR)/tongs)),--org-tongs "$(SWARMFORGE_ORG_ASSETS_DIR)/tongs",) \
 	$(if $(and $(strip $(SWARMFORGE_REPO_TONGS_DIR)),$(wildcard $(SWARMFORGE_REPO_TONGS_DIR))),--repo-tongs "$(SWARMFORGE_REPO_TONGS_DIR)",)
 
-.PHONY: opencode_network build_harnesses build_broker gpu_stat clean test test-skills lint doctor setup
+.PHONY: help build_harnesses build_broker gpu_stat clean test test-skills lint doctor setup
 
 # bin/git-guard prints the git-dir mounts per --target, one docker -v per line; its docstring has the why.
 define run_agent_container
@@ -178,7 +179,7 @@ define run_agent_container
 	  --anvil-image "$(4)" \
 	  -- \
 	  docker run -it --rm --name "$(1)" \
-	  --network "$(NETWORK)" \
+	  $(if $(strip $(NETWORK)),--network "$(NETWORK)") \
 	  -e SWARMFORGE_UID="$(UID)" \
 	  -e SWARMFORGE_GID="$(GID)" \
 	  -e TZ="$(TIMEZONE)" \
@@ -237,7 +238,7 @@ doctor-config_$(1): export SWARMFORGE_DOCTOR_ENV_FILE = $$(ENV_FILE)
 doctor-config_$(1):
 	@$$(PYTHON) -c 'import json,os; print(json.dumps({k[18:].lower(): v for k,v in os.environ.items() if k.startswith("SWARMFORGE_DOCTOR_")}))'
 
-run_$(1): opencode_network
+run_$(1):
 	$(if $($(2)_MKDIRS),@mkdir -p $(foreach dir,$($(2)_MKDIRS),"$(dir)"))
 	$$(call run_agent_container,$$($(2)_CTR),$$($(2)_RUN_ENV),$$($(2)_RUN_MOUNTS),$$($(2)_IMG),$$($(2)_RUN_ARGS),$$($(2)_WORKDIR_MODE),$(1))
 
@@ -252,13 +253,23 @@ name_$(1):
 build_harnesses: build_$(1)
 
 clean: stop_$(1)
+
+HARNESS_NAMES += $(1)
 endef
 
-opencode_network:
-	@docker network inspect $(NETWORK) >/dev/null 2>&1 || docker network create $(NETWORK) >/dev/null
-	@echo "Network ready: $(NETWORK)"
+# Read when the recipe runs, so it lists every harness the fragments below register.
+help:
+	@printf '%s\n' \
+	  'Usage: make <target> [VAR=value ...]' \
+	  '' \
+	  'Run a session:  $(addprefix run_,$(HARNESS_NAMES))' \
+	  'Build an image: $(addprefix build_,$(HARNESS_NAMES)) build_harnesses' \
+	  'Stop a session: $(addprefix stop_,$(HARNESS_NAMES))' \
+	  'Other:          setup doctor clean test lint test-skills build_broker gpu_stat' \
+	  '' \
+	  'Every target and variable: docs/reference/make-targets.md'
 
-# Included after the macros the fragments use, and after opencode_network so it stays the default goal.
+# Included after the macros the fragments use, and after help so it stays the default goal.
 HARNESS_FRAGMENTS := $(wildcard $(SWARMFORGE_DIR)/swarmforge/harness/*/harness.mk)
 # An empty glob would silently drop every harness target.
 ifeq ($(strip $(HARNESS_FRAGMENTS)),)
@@ -273,8 +284,11 @@ build_broker:
 gpu_stat:
 	nvidia-smi
 
+# Best-effort: docker refuses a network a running tong or anvil is still attached to.
 clean:
-	@docker network rm $(NETWORK) >/dev/null 2>&1 || true
+	@docker network ls --format '{{.Name}}' 2>/dev/null \
+	  | grep -E '^swarmforge-(shared-net(-.+)?|session-.+)$$' \
+	  | while read -r net; do docker network rm "$$net" >/dev/null 2>&1 || true; done
 
 # PYTHONPATH makes swarmforge importable regardless of where make was invoked from.
 test:
@@ -285,14 +299,14 @@ lint:
 	$(RUFF) check "$(SWARMFORGE_DIR)"
 
 # Drives a real model in the opencode image; OPENCODE_IMG comes from its harness.mk fragment.
-test-skills: opencode_network
+test-skills:
 	@if [ -z "$(strip $(MODEL))" ]; then \
 		printf '%s\n' "MODEL is required (example: make test-skills MODEL=openai/gpt-5.3-codex)"; \
 		exit 2; \
 	fi
 	@mkdir -p "$(TEST_DATA_DIR)"
 	docker run --rm \
-	  --network $(NETWORK) \
+	  $(if $(strip $(NETWORK)),--network "$(NETWORK)") \
 	  -e HOME=$(ANVIL_HOME) \
 	  -v "$(PROJECT_DIR)":/workspace \
 	  -v "$(TEST_DATA_DIR)":$(ANVIL_HOME)/.local/share/opencode \
@@ -306,7 +320,6 @@ test-skills: opencode_network
 	    $(if $(TEST_ENABLE_JUDGE),--enable-judge,) \
 	    $(if $(TEST_SKILL),--skill "$(TEST_SKILL)",)
 
-# These checks never depend on the network-creation target.
 doctor:
 	$(PYTHON) "$(SWARMFORGE_DIR)/bin/swarmforge" doctor --project "$(PROJECT_DIR)" $(DOCTOR_ARGS)
 

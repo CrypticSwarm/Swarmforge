@@ -52,12 +52,12 @@ class SessionNetworkTests(unittest.TestCase):
 
     def test_shared_only_gets_a_per_session_network_and_connects_the_tong(self):
         merged = {"ollama": {"source": tongs.REPO, "definition": def_of(SHARED_PORT_TONG)}}
-        plan = tongs.plan_network(merged, "opencode-net", "claude-myproject")
+        plan = tongs.plan_network(merged, "user-net", "claude-myproject")
         self.assertEqual(
             plan,
             {
                 "network": "swarmforge-session-claude-myproject",
-                "extra_networks": ["opencode-net"],
+                "extra_networks": ["user-net"],
                 "session_aliases": [],
                 "shared_connect": [("ollama", ["ollama"])],
             },
@@ -65,11 +65,11 @@ class SessionNetworkTests(unittest.TestCase):
 
     def test_session_tong_is_aliased_on_the_per_session_network_beside_the_base(self):
         merged = {"github-creds": {"source": tongs.REPO, "definition": def_of(GITHUB_TONG)}}
-        plan = tongs.plan_network(merged, "opencode-net", "claude-myproject")
+        plan = tongs.plan_network(merged, "user-net", "claude-myproject")
         net = "swarmforge-session-claude-myproject"
         self.assertEqual(plan["network"], net)
         # The anvil also joins the pre-existing base network (the NETWORK= hatch).
-        self.assertEqual(plan["extra_networks"], ["opencode-net"])
+        self.assertEqual(plan["extra_networks"], ["user-net"])
         # Aliased by the MCP server name, not the tong's own name.
         self.assertEqual(plan["session_aliases"], [("github-creds", ["github"])])
 
@@ -78,7 +78,7 @@ class SessionNetworkTests(unittest.TestCase):
             "github-creds": {"source": tongs.REPO, "definition": def_of(GITHUB_TONG)},
             "ollama": {"source": tongs.REPO, "definition": def_of(SHARED_PORT_TONG)},
         }
-        plan = tongs.plan_network(merged, "opencode-net", "wt")
+        plan = tongs.plan_network(merged, "user-net", "wt")
         self.assertEqual(plan["session_aliases"], [("github-creds", ["github"])])
         self.assertEqual(plan["shared_connect"], [("ollama", ["ollama"])])
 
@@ -88,7 +88,7 @@ class SessionNetworkTests(unittest.TestCase):
             "github-creds": {"source": tongs.REPO, "definition": def_of(GITHUB_TONG)},
             "tool": {"source": tongs.REPO, "definition": run},
         }
-        plan = tongs.plan_network(merged, "opencode-net", "wt")
+        plan = tongs.plan_network(merged, "user-net", "wt")
         self.assertEqual(plan["session_aliases"], [("github-creds", ["github"])])
         self.assertEqual(plan["shared_connect"], [])
 
@@ -98,7 +98,7 @@ class SessionNetworkTests(unittest.TestCase):
             "cache": {"source": tongs.REPO, "definition": def_of(VOLUME_TONG)},
             "pg": {"source": tongs.REPO, "definition": def_of(PORT_TONG)},
         }
-        plan = tongs.plan_network(merged, "opencode-net", "wt")
+        plan = tongs.plan_network(merged, "user-net", "wt")
         self.assertEqual(plan["network"], "swarmforge-session-wt")
         self.assertEqual(plan["session_aliases"], [("pg", ["pg"])])
 
@@ -113,7 +113,7 @@ class SessionNetworkTests(unittest.TestCase):
             "a-creds": {"source": tongs.REPO, "definition": def_of(GITHUB_TONG)},
             "github": {"source": tongs.REPO, "definition": def_of(SHARED_PORT_TONG)},
         }
-        plan = tongs.plan_network(merged, "opencode-net", "wt")
+        plan = tongs.plan_network(merged, "user-net", "wt")
         self.assertEqual(plan["session_aliases"], [("a-creds", ["github"])])
         self.assertEqual(plan["shared_connect"], [])
 
@@ -121,7 +121,7 @@ class SessionNetworkTests(unittest.TestCase):
         defn = def_of(GITHUB_TONG)
         defn["interface"]["aliases"] = ["api", "local.example.test"]
         merged = {"github-creds": {"source": tongs.REPO, "definition": defn}}
-        plan = tongs.plan_network(merged, "opencode-net", "wt")
+        plan = tongs.plan_network(merged, "user-net", "wt")
         self.assertEqual(
             plan["session_aliases"],
             [("github-creds", ["github", "api", "local.example.test"])],
@@ -136,7 +136,7 @@ class SessionNetworkTests(unittest.TestCase):
             "a-creds": {"source": tongs.REPO, "definition": first},
             "ollama": {"source": tongs.REPO, "definition": second},
         }
-        plan = tongs.plan_network(merged, "opencode-net", "wt")
+        plan = tongs.plan_network(merged, "user-net", "wt")
         self.assertEqual(plan["session_aliases"], [("a-creds", ["github", "api"])])
         self.assertEqual(plan["shared_connect"], [("ollama", ["ollama", "console"])])
 

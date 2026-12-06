@@ -426,7 +426,7 @@ class RunWithTongsTests(unittest.TestCase):
         self.assertEqual(
             docker.anvil_argv[docker.anvil_argv.index("--network") + 1], SESSION_NET
         )
-        self.assertEqual(docker.anvil_extra_networks, ["opencode-net"])
+        self.assertEqual(docker.anvil_extra_networks, ["user-net"])
 
     def test_host_user_tongs_run_as_the_launcher_after_one_daemon_check(self):
         merged = dict(_merged("pg", dict(SESSION_PORT, user="host")),
@@ -457,7 +457,7 @@ class RunWithTongsTests(unittest.TestCase):
             with self.subTest(source=source):
                 container = tongs.shared_container_name(name, scope=scope)
                 states = {container: {"running": True, "label": tongs.config_hash(defn)}}
-                networks = {container: {"opencode-net": [name]}}
+                networks = {container: {"user-net": [name]}}
                 docker = FakeDocker(states=states, networks=networks)
                 self._run_org(docker, _merged(name, defn, source=source), self._ACME)
                 self.assertIn(("rm_force", container), docker.calls)
@@ -838,7 +838,7 @@ class RunWithTongsTests(unittest.TestCase):
         self._run(docker, _merged("ollama", SHARED_OLLAMA, source=tongs.REPO))
         self.assertEqual(docker.calls.count(("ensure_network", SESSION_NET)), 1)
         self.assertEqual(docker.calls.count(("ensure_network", SHARED_NET)), 1)
-        self.assertEqual(docker.anvil_extra_networks, ["opencode-net"])
+        self.assertEqual(docker.anvil_extra_networks, ["user-net"])
         teardown = docker.calls[[c[0] for c in docker.calls].index("run_foreground_multi") + 1:]
         # The shared network is the tong's home, so it outlives the launch.
         self.assertEqual(teardown, [
@@ -860,7 +860,7 @@ class RunWithTongsTests(unittest.TestCase):
 
     def test_launch_without_tongs_gets_its_own_network_and_tears_it_down(self):
         anvil = ["docker", "run", "-it", "--rm", "--name", "claude-myproject", "img"]
-        for base, extra in ((anvil, []), (ANVIL_ARGV, ["opencode-net"])):
+        for base, extra in ((anvil, []), (ANVIL_ARGV, ["user-net"])):
             with self.subTest(extra=extra):
                 docker = FakeDocker()
                 self.assertEqual(self._run(docker, {}, anvil=base), 0)
@@ -906,7 +906,7 @@ class RunWithTongsTests(unittest.TestCase):
         self.assertEqual(started[started.index("--network") + 1], net)
         self.assertEqual(started[started.index("--network-alias") + 1], "pg")
         self.assertEqual(docker.anvil_argv[docker.anvil_argv.index("--network") + 1], net)
-        self.assertEqual(docker.anvil_extra_networks, ["opencode-net"])
+        self.assertEqual(docker.anvil_extra_networks, ["user-net"])
         self.assertIn("SWARMFORGE_TONG_PG_HOST=pg", docker.anvil_argv)
         # docker refuses a network rm while its endpoints are still attached.
         self.assertIn(("rm_force", "claude-myproject-tong-pg"), docker.calls)
@@ -1073,7 +1073,7 @@ class RunWithTongsTests(unittest.TestCase):
 
     def test_session_tong_without_anvil_name_raises_before_any_docker_call(self):
         docker = FakeDocker()
-        anvil = ["docker", "run", "-it", "--rm", "--network", "opencode-net", "img"]
+        anvil = ["docker", "run", "-it", "--rm", "--network", "user-net", "img"]
         with self.assertRaises(launcher.OrchestrationError):
             launcher.run_with_tongs(
                 _merged("pg", SESSION_PORT, source=tongs.REPO), anvil, _opts(),
@@ -1196,7 +1196,7 @@ class RunWithTongsTests(unittest.TestCase):
         started = docker.run_argvs[0]
         self.assertIn(container, started)
         self.assertEqual(started[started.index("--network") + 1], net)
-        self.assertEqual(docker.anvil_extra_networks, ["opencode-net", net])
+        self.assertEqual(docker.anvil_extra_networks, ["user-net", net])
         self.assertEqual(
             docker.anvil_argv[docker.anvil_argv.index("--network") + 1], SESSION_NET
         )
@@ -1248,7 +1248,7 @@ class RunWithTongsTests(unittest.TestCase):
         started = docker.run_argvs[0]
         self.assertIn("swarmforge-shared-ollama", started)
         self.assertEqual(started[started.index("--network") + 1], SHARED_NET)
-        self.assertEqual(docker.anvil_extra_networks, ["opencode-net"])
+        self.assertEqual(docker.anvil_extra_networks, ["user-net"])
 
     def test_org_and_unscoped_shared_tongs_reach_the_anvil_differently(self):
         docker = FakeDocker()
@@ -1256,7 +1256,7 @@ class RunWithTongsTests(unittest.TestCase):
                   "ollama": {"source": tongs.REPO, "definition": SHARED_OLLAMA}}
         self._run_org(docker, merged, self._ACME)
         org_net = tongs.shared_network_name(tongs.org_scope_token(self._ACME))
-        self.assertEqual(docker.anvil_extra_networks, ["opencode-net", org_net])
+        self.assertEqual(docker.anvil_extra_networks, ["user-net", org_net])
         connects = [c for c in docker.calls if c[0] == "network_connect"]
         self.assertEqual(connects, [
             ("network_connect", SESSION_NET, "swarmforge-shared-ollama", ("ollama",))])
@@ -1273,7 +1273,7 @@ class RunWithTongsTests(unittest.TestCase):
         self.assertEqual(docker.calls.count(("rm_force", container)), 1)
 
     def test_shared_tong_without_anvil_name_raises_before_any_docker_call(self):
-        anvil = ["docker", "run", "-it", "--rm", "--network", "opencode-net", "img"]
+        anvil = ["docker", "run", "-it", "--rm", "--network", "user-net", "img"]
         for source, defn in ((tongs.ORG, ORG_ASANA), (tongs.REPO, SHARED_OLLAMA)):
             with self.subTest(source=source):
                 docker = FakeDocker()

@@ -215,9 +215,8 @@ class DockerCLI:
     def ensure_network(self, name):
         """Create docker network `name` unless it already exists.
 
-        Mirrors the Makefile's inspect-or-create so an existing network -- a
-        leftover from a crashed session, or a shared network another launch made
-        -- is reused rather than failing the launch. A create that fails because
+        An existing network -- a leftover from a crashed session, or a shared
+        network another launch made -- is reused rather than failing the launch. A create that fails because
         a concurrent launch created the network first is accepted too; any other
         failure raises `DockerError`.
         """
