@@ -87,9 +87,8 @@ def gate_workspace_tongs(merged, workspace, approvals_path, prompt=True, out=Non
     `workspace` key is the checkout root, so a git worktree (which has its own
     root) re-approves rather than inheriting another checkout's approval.
 
-    With no workspace-sourced tongs the gate is a no-op, which is what keeps a
-    launch with zero (or only trusted) tongs byte-identical to a direct docker
-    run.
+    With no workspace-sourced tongs the gate is a no-op, so a launch with zero
+    (or only trusted) tongs never prompts.
 
     Raises `ApprovalDenied` -- the launch must not proceed -- when a workspace
     tong is unapproved and the user declines, when `prompt` is False (the

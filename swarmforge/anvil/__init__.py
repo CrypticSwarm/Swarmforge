@@ -36,7 +36,7 @@ Tong lifecycles
 ---------------
 When a tong is discovered, the launcher starts it before the anvil, waits for it
 to report ready, makes it reachable from the anvil, then runs the anvil in the
-foreground. Every such launch gets its own per-session network, which the anvil
+foreground. Every launch gets its own per-session network, which the anvil
 runs on (also joining the base `NETWORK=` network when one is given). A `session`
 tong is per-session: it starts on that network under its canonical aliases. A
 `shared` tong is one long-lived container keyed by a stable name, living on a
@@ -108,17 +108,15 @@ change re-prompts) and persists in the user-layer store passed as
 `--approvals`. The scripted `--no-prompt` mode fails closed (refusing the run)
 rather than auto-approving an unapproved tong.
 
-Passthrough invariant
----------------------
-With **no tong definitions discovered across all four layers**, the launcher
-execs the anvil argv verbatim -- byte-identical to the direct `docker run` Make
-would otherwise have issued. Existing repos ship no tong layers, so discovery is
-empty, the approval gate sees nothing to gate, and this wrapper is a transparent
-exec. `tests/test_anvil_cli.py` asserts this byte-for-byte.
-
-The anvil argv (everything after `--`) is forwarded to `os.execvp` unchanged, so
-the anvil process replaces this one and keeps the controlling tty, signal
-delivery, and `--rm` cleanup it had before.
+Launches without tongs
+----------------------
+With **no tong definitions discovered across all four layers**, the launch
+still goes through the orchestrator, so the anvil gets its own per-session
+network, which no other anvil joins. Discovery is empty, the approval gate
+sees nothing to gate, the secret provider table is never read, and the anvil
+argv (everything after `--`) is forwarded unchanged apart from its
+`--network`. The anvil keeps the controlling tty, and the network is removed
+on every exit the teardown covers.
 """
 
 from .approval import (
@@ -145,7 +143,6 @@ from .orchestrate import (
     MCP_FILE_ENV,
     check_tmux_socket_dir,
     ensure_mcp_harness_supported,
-    exec_anvil,
     resolve_host_user,
     run_tong,
     run_with_tongs,
@@ -180,7 +177,6 @@ __all__ = [
     "MCP_FILE_ENV",
     "check_tmux_socket_dir",
     "ensure_mcp_harness_supported",
-    "exec_anvil",
     "resolve_host_user",
     "run_tong",
     "run_with_tongs",

@@ -250,22 +250,16 @@ class DockerCLI:
         """Remove a network (best-effort, for teardown)."""
         self._quiet(["docker", "network", "rm", network])
 
-    def run_foreground(self, argv):
-        """Run the anvil in the foreground and return its exit code.
-
-        Popen + wait (rather than exec) so the launcher regains control after the
-        anvil exits. On Ctrl-C the SIGINT reaches both this process and the anvil
-        through the controlling terminal's process group; the anvil handles it and
-        exits, we reap it, and the KeyboardInterrupt propagates to the caller.
-        """
-        return self._wait_foreground(argv)
-
     def run_foreground_multi(self, argv, extra_networks, container, on_created=None):
-        """Create the anvil, join the extra networks, then start it attached.
+        """Create the anvil, join any extra networks, then start it attached.
 
-        `docker run` attaches only one network at creation, so an anvil that joins
-        more than one is created on its primary network, connected to each extra
-        network, then started in the foreground. Returns the anvil's exit code.
+        `docker run` attaches only one network at creation, so the anvil is
+        created on its primary network, connected to each extra network, then
+        started in the foreground, with the launcher waiting rather than exec'd
+        away so it regains control after the anvil exits. On Ctrl-C the SIGINT
+        reaches both this process and the anvil through the controlling
+        terminal's process group; the anvil handles it and exits, we reap it, and
+        the KeyboardInterrupt propagates. Returns the anvil's exit code.
         The container is left for the caller's teardown to remove, so a created
         container is not orphaned if `connect` or `start` fails before its `--rm`
         could fire. `on_created()`, if given, runs once `docker create` succeeds:

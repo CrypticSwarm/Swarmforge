@@ -3,8 +3,8 @@
 `parse_args` splits the launcher's own options from the anvil command at the
 first `--`. `main` discovers tong definitions across the layers it was given,
 leaving out `run` tongs, gates the workspace-sourced ones on approval, refuses
-a set it cannot start, and then either execs the anvil argv verbatim (no tongs
-left) or hands the launch to the orchestrator. Every failure the launcher
+a set it cannot start, and then hands the launch to the orchestrator, which
+gives it its own network even with no tongs left. Every failure the launcher
 reports is mapped to a process exit code here.
 
 While the orchestrator runs, SIGHUP and SIGTERM unwind it through its teardown
@@ -23,7 +23,6 @@ from .docker import DockerCLI, DockerError
 from .errors import OrchestrationError, TerminationSignal
 from .orchestrate import (
     ensure_mcp_harness_supported,
-    exec_anvil,
     run_with_tongs,
     unsupported_tong_reasons,
 )
@@ -285,10 +284,6 @@ def main(argv):
         tongs.warn(str(exc))
         return 1
 
-    # Passthrough invariant: no tongs, so the anvil argv is exec'd byte-for-byte.
-    if not merged:
-        return exec_anvil(anvil_cmd)
-
     # Validate before touching docker: a bad definition must not fail mid-orchestration.
     errors = tongs.validate_tongs(merged)
     if errors:
@@ -318,12 +313,14 @@ def main(argv):
         tongs.warn(str(exc))
         return 1
 
-    # A malformed table stops the launch; a missing one is fine until a secret is used.
-    try:
-        providers = tongs.load_secret_providers(opts.providers or default_providers_path())
-    except ValueError as exc:
-        tongs.warn(str(exc))
-        return 1
+    # A malformed table stops a launch with tongs; a missing one is fine until a secret is used.
+    providers = {}
+    if merged:
+        try:
+            providers = tongs.load_secret_providers(opts.providers or default_providers_path())
+        except ValueError as exc:
+            tongs.warn(str(exc))
+            return 1
 
     return run_trapped(lambda teardown_guard: run_with_tongs(
         merged, anvil_cmd, opts, docker=DockerCLI(), providers=providers,

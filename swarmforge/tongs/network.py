@@ -44,7 +44,7 @@ def plan_network(merged, base_network, session_id):
                              The launcher skips an org's `shared` tongs, which
                              are reached only on their org's network.
 
-    Every launch with tongs gets its own per-session network, so anvils of
+    Every launch gets its own per-session network, tongs or not, so anvils of
     different launches never share it.
     """
     net = session_network_name(session_id)
