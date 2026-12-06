@@ -132,5 +132,4 @@ alias ccd='make -C PATH_TO_SWARMFORGE run_claude PROJECT_DIR=$(pwd) DATA_DIR=$HO
 
 - `GITCONFIG_FILE` points at an agent-specific git config instead of `~/.gitconfig`.
 - Separate `DATA_DIR` roots isolate work and personal logins and session state, for every harness. Give each harness its own: Claude Code, Grok, and Codex mount `$DATA_DIR/home` as the whole container home. An exported `DATA_DIR` applies to every harness launched from that shell, so set it per alias instead.
-- Before `DATA_DIR` reached Claude Code, Grok, and Codex, their runs used the default dir whatever it was set to, so an existing login and history sit in `~/.local/share/<harness>/home`. Copy or move that dir to `$DATA_DIR/home` before the first launch, or log in again.
 - Config layering uses `SWARMFORGE_USER_CONFIG_DIR`, `SWARMFORGE_ORG_CONFIG_DIR`, and `SWARMFORGE_REPO_CONFIG_DIR` (their defaults differ per harness — see [Config layers](configuration.md#config-layers)). Set `SWARMFORGE_ORG_CONFIG_ROOT=/path/to/org-repo` to resolve org defaults to each harness's own directory under that root.
