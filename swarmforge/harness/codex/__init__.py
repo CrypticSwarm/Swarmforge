@@ -16,6 +16,7 @@ from swarmforge.harness.spec import (
     HarnessSpec,
     Waiver,
     copy_dir_entries,
+    prompt_operand,
     toml_mcp_fragment,
 )
 
@@ -222,6 +223,7 @@ SPEC = HarnessSpec(
     finalize_agents=finalize_agents,
     install_assets=install_assets,
     extra_chown_paths=("/run/swarmforge/codex-agents",),
+    opening_prompt=prompt_operand,
     org_settings={"data_dir": "DATA_DIR", "args": "CODEX_ARGS"},
     build_config=build_config,
     publish_config=publish_config,

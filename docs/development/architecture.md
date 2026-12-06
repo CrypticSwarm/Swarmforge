@@ -17,7 +17,10 @@ Every run walks the same phases against that spec:
 - **link-state** — link the state that has to outlive the container back into the config destination.
 - **root-setup** — whatever container preparation the harness needs root for (Claude's git worktree wrapper).
 - **handover** — chown the home, the paths the harness builds outside it, and the workspace to the anvil uid.
+- **opening-prompt** — when `SWARMFORGE_OPENING_MESSAGE_FILE` names a file, the harness's `opening_prompt` hook adds its text to the argv as the session's opening prompt. A file that cannot be read, holds more than 64 KiB, is not UTF-8, or holds a NUL byte stops the session before the harness starts.
 - **pre-exec** — after privileges drop, the harness's `pre_exec` hook has the last word on the argv and the environment the binary is exec'd with.
+
+`opening_prompt` is either a hook or a `Waiver`. A hook takes the argv and the text and returns the new argv. It must keep a message that starts with `-` from reading as an option: `spec.prompt_operand` puts `--` before a positional prompt, which suits a CLI that honours `--`, and OpenCode joins the text to its flag as `--prompt=TEXT`. A harness that waives the field refuses a session given a message rather than starting it without one.
 
 `anvil/entrypoint.sh` carries no harness-specific logic: it configures the timezone, creates the user, and invokes the two drivers — `swarmforge.harness.init` as root, then `swarmforge.harness.execute` as the anvil user.
 

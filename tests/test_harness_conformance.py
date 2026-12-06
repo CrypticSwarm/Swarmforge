@@ -48,13 +48,20 @@ if HERE not in sys.path:
 from swarmforge import harness
 from swarmforge.harness import execute, init
 from swarmforge.harness.spec import (
+    OPENING_MESSAGE_FILE_ENV,
     HarnessSpec,
     Waiver,
     pre_exec as default_pre_exec,
     provided,
 )
 
-from harness_fixtures import read_file, redirected, staged, write_file
+from harness_fixtures import (
+    read_file,
+    redirected,
+    refused_exec,
+    staged,
+    write_file,
+)
 from make_argv_fixtures import MAKEFILE, RUN_ARGV, make_assignments
 
 # The layer variables every run target hands the container, whatever the harness.
@@ -269,6 +276,14 @@ class DescriptorContract(unittest.TestCase):
                     self.assertTrue(callable(spec.agent_emitter))
                 else:
                     self.assertIsInstance(spec.agent_emitter, Waiver)
+
+    def test_the_opening_prompt_is_callable_or_waived(self):
+        for name, spec in specs():
+            with self.subTest(harness=name):
+                if provided(spec.opening_prompt):
+                    self.assertTrue(callable(spec.opening_prompt))
+                else:
+                    self.assertIsInstance(spec.opening_prompt, Waiver)
 
     def test_extra_chown_paths_are_absolute(self):
         """These are run through chown -Rh as root; a relative one would
@@ -694,6 +709,28 @@ class ExecPassthrough(unittest.TestCase):
                 self.assertEqual(env["HOME"], self.home)
                 for var in execute.LAUNCH_VARS:
                     self.assertNotIn(var, env)
+
+    def test_an_opening_message_is_carried_or_refused(self):
+        """A harness that takes the message gets it whole in one argv word
+        and keeps every word it had without it, in order; one that waives it
+        is never started, so the message is not silently dropped."""
+        text = "--help, then fix the test"
+        message = write_file(os.path.join(self.tmp, "message"), text)
+        environ = dict(CONTAINER_ENV, **{OPENING_MESSAGE_FILE_ENV: message})
+        for name, spec in specs():
+            with self.subTest(harness=name):
+                if not provided(spec.opening_prompt):
+                    refused_exec(self, name, self.home, environ, self.tmp)
+                    continue
+                _, without, _ = self.run_driver(name)
+                _, argv, _ = self.run_driver(name, environ)
+                carrying = [word for word in argv if text in word]
+                self.assertEqual(len(carrying), 1, argv)
+                remaining = list(without)
+                for word in argv:
+                    if remaining and word == remaining[0]:
+                        remaining.pop(0)
+                self.assertEqual(remaining, [], argv)
 
 
 def launcher_argv(argv):
