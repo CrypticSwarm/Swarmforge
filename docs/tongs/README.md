@@ -4,6 +4,7 @@ A **tong** is a Swarmforge-managed sidecar container started alongside the anvil
 The name captures the primary use case: holding something hot — usually credentials — so the agent never touches it directly.
 A credential-holding tong runs as a sibling container exposing an **MCP server** the agent calls over the session network; the secret material lives only in the tong's process space.
 Tongs can also be plain network services (a throwaway Postgres, a fixture server), volume providers, or background side-effect processes.
+A `run` tong is the exception: a one-off tool container you run in the foreground, never beside an anvil.
 
 Tongs are YAML files discovered across the same four [asset layers](../configuration.md#asset-layers).
 The host-side launcher (`swarmforge/anvil/`, run through `bin/run-anvil`) discovers, approves, starts, and tears them down; `make run_opencode` / `make run_claude` already delegate to it.
@@ -31,6 +32,7 @@ The workspace layer is gated by [first-run approval](approval.md).
 
 - **`session`** — started with the anvil, torn down when it exits. Per-session isolation; the default for credential tongs.
 - **`shared`** — long-lived, survives across anvil sessions. Started on first use, connected to each session's network via a network alias, and left running on teardown (no refcounting). A running `shared` container whose config-hash docker label still matches the current definition is reused untouched; a missing, stopped, or stale one is recreated automatically. A rotated secret behind an unchanged reference does **not** churn it — force a restart with `docker rm -f <container>`. Recreating the container loses what the tong wrote inside it; state worth keeping, such as a model store, belongs in a [`volume:` mount](definitions.md#mounts). A `shared` tong may not mount the `workspace` or the `tmux-socket`, since its container would carry one session's workspace or tmux server into the next; use a `session` tong for either.
+- **`run`** — a one-off foreground tool, started by [`swarmforge run`](../cli.md#running-a-tong) and removed when it exits. An anvil launch drops `run` tongs before approval and validation, so one never starts beside an anvil and never prompts on, or blocks, an anvil launch. It gets the same discovery, approval, mounts, volumes, and secret delivery as a sidecar; [Run tongs](definitions.md#run-tongs) covers what one may declare.
 
 ## Reference
 

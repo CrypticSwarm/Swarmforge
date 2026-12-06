@@ -19,7 +19,7 @@ paths, even when several harnesses use those paths.
 | `swarmforge/harness/spec.py`, `swarmforge/harness/init.py` | Container startup merges config, copies assets, translates agents, and fixes ownership; the smoke test deliberately bypasses this lifecycle |
 | `swarmforge/tongs/discovery.py`, `validate.py` | Four asset layers merge by name; trusted definitions cannot be redefined by the workspace; doctor uses those same discovery and schema functions |
 | `swarmforge/tongs/secrets.py` | Providers execute on the host; doctor checks mappings and executable availability without fetching values |
-| `swarmforge/anvil/approval.py` | Workspace tong approval belongs to normal launch; setup cannot grant or bypass it |
+| `swarmforge/anvil/approval.py` | Workspace tong approval belongs to normal launch and `swarmforge run`; setup cannot grant or bypass it |
 | `docs/windows.md` | Native Windows shells are unsupported; run the tool and its prerequisites inside WSL 2 |
 
 ## Interaction and failure rules

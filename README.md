@@ -64,6 +64,6 @@ is worth it once one build has populated that cache (`-O` keeps the parallel log
 - [Installation](docs/installation.md), [Windows (WSL)](docs/windows.md), [swarmforge CLI](docs/cli.md), [Orgs](docs/orgs.md), and [Git repos and worktrees](docs/git-guard.md) — getting a session running, and what the read-only git mounts change about it.
 - [OpenCode](docs/harnesses/opencode.md), [Claude Code](docs/harnesses/claude-code.md), [Grok Build CLI](docs/harnesses/grok.md), [Codex CLI](docs/harnesses/codex.md) — one page per harness.
 - [Configuration and assets](docs/configuration.md), [Agents](docs/authoring/agents.md), [Skills](docs/authoring/skills.md), [Commands](docs/authoring/commands.md) — what every harness picks up, and how to write it once.
-- [Tongs](docs/tongs/README.md) — sidecar containers that hold what the agent must not, such as credentials.
+- [Tongs](docs/tongs/README.md) — sidecar containers that hold what the agent must not, such as credentials, and tool containers you run by hand.
 - [Harness lifecycle](docs/development/architecture.md) and [Testing](docs/development/testing.md) — working on Swarmforge itself.
 - [Environment variables](docs/reference/environment.md) and [Make targets](docs/reference/make-targets.md) — every knob and every target, for looking one up.
