@@ -98,7 +98,8 @@ class MakeRecipeCase(unittest.TestCase):
 
         `TIMEZONE` is pinned, so the host's zone never reaches the recorded
         argv; `environ` overrides it, and a value of None unsets the name.
-        `make_args` go on the make command line.
+        `make_args` go on the make command line, where a later assignment
+        wins. Stdin is empty, so a prompt reads end-of-file rather than a terminal.
         """
         env = {
             "TIMEZONE": "Etc/UTC",
@@ -117,7 +118,7 @@ class MakeRecipeCase(unittest.TestCase):
         return subprocess.run(
             ["make", "-C", project_dir, "-f", MAKEFILE, target,
              "PYTHON=" + self.capture] + list(make_args),
-            env=env, capture_output=True, text=True,
+            env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
         )
 
     def launcher_argv(self, target, project_dir, make_args=(), **environ):
@@ -581,13 +582,26 @@ if [ "$1 $2" = "network ls" ]; then printf '%s\\n' $DOCKER_NETWORKS; fi
 """
 
 
-class OtherTargets(MakeRecipeCase):
-    """The default goal, `clean` and `test-skills`, against a docker that records its calls."""
+class RecordingDockerCase(MakeRecipeCase):
+    """A `docker` on PATH that logs each call to `docker_log` instead of running it."""
 
     def setUp(self):
         super().setUp()
         _write_exec(os.path.join(self.bin, "docker"), RECORDING_DOCKER)
         self.docker_log = os.path.join(self.tmp, "docker.log")
+
+    def docker_calls(self):
+        if not os.path.exists(self.docker_log):
+            return []
+        with open(self.docker_log) as handle:
+            return handle.read().splitlines()
+
+
+class OtherTargets(RecordingDockerCase):
+    """The default goal, `clean` and `test-skills`, against a docker that records its calls."""
+
+    def setUp(self):
+        super().setUp()
         self.project = os.path.join(self.tmp, make_argv_fixtures.PROJECT_SUBDIR)
         os.makedirs(self.project)
 
@@ -604,12 +618,6 @@ class OtherTargets(MakeRecipeCase):
         self.assertEqual(completed.returncode, 0,
                          "make failed:\n%s\n%s" % (completed.stdout, completed.stderr))
         return completed.stdout
-
-    def docker_calls(self):
-        if not os.path.exists(self.docker_log):
-            return []
-        with open(self.docker_log) as handle:
-            return handle.read().splitlines()
 
     def test_help_is_the_default_goal_and_touches_no_docker(self):
         out = self.make()
@@ -636,6 +644,53 @@ class OtherTargets(MakeRecipeCase):
                 self.make("test-skills", "MODEL=provider/model", *make_args)
                 (run,) = [c.split() for c in self.docker_calls() if c.startswith("run ")]
                 self.assertEqual(_networks(run), expected)
+
+
+class NoPromptFlag(MakeRecipeCase):
+    """`NO_PROMPT` reaches the launcher as `--no-prompt` only when set."""
+
+    def launcher_options(self, project, make_args):
+        argv = self.launcher_argv("run_claude", project, make_args)
+        return argv[:argv.index("--")]
+
+    def test_an_unset_or_empty_no_prompt_passes_no_flag(self):
+        project = self.make_repo()
+        for make_args in ((), ("NO_PROMPT=",)):
+            with self.subTest(make_args=make_args):
+                self.assertNotIn("--no-prompt", self.launcher_options(project, make_args))
+
+    def test_a_set_no_prompt_is_a_launcher_option(self):
+        self.assertIn("--no-prompt", self.launcher_options(self.make_repo(), ("NO_PROMPT=1",)))
+
+
+class NoPromptGate(RecordingDockerCase):
+    """With the real launcher, `NO_PROMPT` refuses an unapproved workspace tong before docker run."""
+
+    def setUp(self):
+        super().setUp()
+        self.project = self.make_repo()
+        tongs_dir = os.path.join(self.project, ".swarmforge", "tongs")
+        os.makedirs(tongs_dir)
+        with open(os.path.join(tongs_dir, "gh.yaml"), "w") as handle:
+            handle.write("lifecycle: session\nimage: x\ninterface:\n  kind: none\n")
+
+    def refusal(self, *make_args):
+        """make's stderr from a run that must fail without starting the anvil."""
+        completed = self.run_make(
+            "run_opencode", self.project, ("PYTHON=" + sys.executable,) + make_args,
+            DOCKER_LOG=self.docker_log)
+        self.assertNotEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual([c for c in self.docker_calls() if c.startswith("run ")], [])
+        return completed.stderr
+
+    def test_no_prompt_fails_closed(self):
+        self.assertIn("'gh' is unapproved and --no-prompt fails closed",
+                      self.refusal("NO_PROMPT=1"))
+
+    def test_without_it_the_gate_asks_and_reads_no(self):
+        stderr = self.refusal()
+        self.assertIn("Approve workspace tong 'gh'?", stderr)
+        self.assertNotIn("fails closed", stderr)
 
 
 class RunArgvBaseline(MakeRecipeCase):
