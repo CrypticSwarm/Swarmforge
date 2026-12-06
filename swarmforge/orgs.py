@@ -20,6 +20,9 @@ exist. Every other harness setting is a string, passed verbatim.
 Only the user layer and the listed repos are read, never the workspace: a
 repository that could name its org would be handed that org's trusted tongs.
 
+It also states where each tong layer's directory defaults to, as the
+Makefile does.
+
 `create` writes a new file and never overwrites one. `add_repo` and
 `remove_repo` change one `repos` entry and keep every other line of the file
 as written, since these files are edited by hand.
@@ -35,6 +38,8 @@ import tempfile
 from swarmforge import harness, worktrees, yamlite
 
 USER_ASSETS_ENV = "SWARMFORGE_USER_ASSETS_DIR"
+ORG_ASSETS_ENV = "SWARMFORGE_ORG_ASSETS_DIR"
+REPO_TONGS_ENV = "SWARMFORGE_REPO_TONGS_DIR"
 ORG_ENV = "SWARMFORGE_ORG"
 
 KEYS = ("root", "gitconfig", "harnesses", "repos")
@@ -76,11 +81,59 @@ def _require_name(file, label, text, hint=""):
                        % (file, label, text, NAME_RULE, hint))
 
 
+def _env_dir(env, variable, default):
+    """The directory `env` names in `variable`; `default` when unset or empty."""
+    return env.get(variable) or default
+
+
+def assets_dir(root):
+    """The `.swarmforge` dir under `root`: a home, an org root or a workspace."""
+    return os.path.join(root, ".swarmforge")
+
+
+def tongs_dir(root):
+    """The tong definitions under `root`; "" when `root` is ""."""
+    return os.path.join(root, "tongs") if root else ""
+
+
 def user_assets_dir(env=None):
     """The user layer root, as the Makefile defaults it (~/.swarmforge)."""
     env = os.environ if env is None else env
-    return env.get(USER_ASSETS_ENV) or os.path.join(
-        os.path.expanduser("~"), ".swarmforge")
+    return _env_dir(env, USER_ASSETS_ENV, assets_dir(os.path.expanduser("~")))
+
+
+def org_assets_dir(org_root, env=None):
+    """The org layer root for `org_root`, as the Makefile defaults it.
+
+    The default is `assets_dir(org_root)`, or "" when there is no org root.
+    """
+    env = os.environ if env is None else env
+    return _env_dir(env, ORG_ASSETS_ENV,
+                    assets_dir(org_root) if org_root else "")
+
+
+def repo_tongs_dir(checkout, env=None):
+    """The repo layer's tongs dir, `tongs/` in the Swarmforge `checkout`."""
+    env = os.environ if env is None else env
+    return _env_dir(env, REPO_TONGS_ENV, tongs_dir(checkout))
+
+
+def tong_layer_dirs(env, org_root, checkout, workspace):
+    """The (layer, directory) pairs a launch discovers tongs in, lowest first.
+
+    The layers are those `swarmforge.tongs.LAYERS` names, filtered as the
+    Makefile's launch passes them: user, org and repo only when their
+    directory is set and exists, the workspace layer always. `workspace` is
+    the checkout's top level, as the Makefile's `git rev-parse --show-toplevel`.
+    """
+    trusted = (
+        ("user", tongs_dir(user_assets_dir(env))),
+        ("org", tongs_dir(org_assets_dir(org_root, env))),
+        ("repo", repo_tongs_dir(checkout, env)),
+    )
+    present = [(layer, directory) for layer, directory in trusted
+               if directory and os.path.exists(directory)]
+    return present + [("workspace", tongs_dir(assets_dir(workspace)))]
 
 
 def orgs_dir(env=None):
