@@ -123,9 +123,8 @@ import hashlib
 import os
 import subprocess
 import sys
-import tempfile
 
-from swarmforge.privatefile import PrivateFileError, write_private_file
+from swarmforge.privatefile import PrivateFileError, user_temp_dir, write_private_file
 
 # Made read-only in every git dir that holds a repository's config and hooks.
 # The value is written when the file is absent: an empty `config` is inert, and
@@ -502,8 +501,7 @@ def gitdir_record_source(workspace, container_checkout):
     """
     key = "%s\0%s" % (workspace, container_checkout)
     return os.path.join(
-        tempfile.gettempdir(),
-        "swarmforge-gitdir-%d" % os.getuid(),
+        user_temp_dir("gitdir"),
         hashlib.sha256(key.encode("utf-8", "surrogateescape")).hexdigest())
 
 
