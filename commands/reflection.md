@@ -13,12 +13,12 @@ Current working tree:
 !`git status --short`
 
 Available global skills (if present):
-!`ls skills 2>/dev/null || ls ~/.config/opencode/skills 2>/dev/null || true`
+!`ls skills 2>/dev/null || ls ~/.agents/skills 2>/dev/null || true`
 
 Available local skills (if present):
-!`test -d .opencode/skills && ls .opencode/skills || true`
+!`test -d .agents/skills && ls .agents/skills || true`
 
 Available commands (if present):
-!`ls commands 2>/dev/null || ls ~/.config/opencode/command 2>/dev/null || true`
+!`ls commands 2>/dev/null || ls ~/.agents/commands 2>/dev/null || true`
 
 Reflect on the current conversation following the skill-reflection output contract.
