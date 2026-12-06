@@ -30,15 +30,13 @@ from swarmforge.anvil import (
     run_trapped,
 )
 
-from .args import configure_org
+from .args import configure_no_prompt, configure_org
 
 
 def configure(parser):
     """The org, the approval posture, the tong, and its arguments."""
     configure_org(parser, "Org whose tongs to use")
-    parser.add_argument(
-        "--no-prompt", action="store_true",
-        help="Refuse an unapproved workspace tong instead of asking")
+    configure_no_prompt(parser)
     parser.add_argument("tong", nargs="?", metavar="TONG",
                         help="Tong to run; omit it to list the runnable ones")
     parser.add_argument("args", nargs=argparse.REMAINDER, metavar="ARGS",

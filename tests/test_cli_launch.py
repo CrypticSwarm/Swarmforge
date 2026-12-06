@@ -107,6 +107,14 @@ class ArgvTests(LaunchCase):
         self.assertEqual(self.launch("opencode", "--org", "other")[1], self.argv(
             "opencode", self.tmp, "GITCONFIG_FILE=/other/gitconfig"))
 
+    def test_no_prompt_sets_its_variable_after_the_org_ones(self):
+        self.assertEqual(self.launch("opencode", "--no-prompt")[1], self.argv(
+            "opencode", self.repo, "SWARMFORGE_ORG_CONFIG_ROOT=/org/root",
+            "GITCONFIG_FILE=/org/git$$config", "DATA_DIR=/org/opencode",
+            "OPENCODE_ARGS=--profile work", "NO_PROMPT=1"))
+        argv = self.launch("opencode", "--no-prompt", "--", "NO_PROMPT=")[1]
+        self.assertEqual(argv[-2:], ["NO_PROMPT=1", "NO_PROMPT="])
+
     def test_make_arguments_after_the_separator_come_last(self):
         argv = self.launch("opencode", "--", "-n", "OPENCODE_ARGS=--profile mine")[1]
         self.assertEqual(argv[-3:], ["OPENCODE_ARGS=--profile work", "-n",

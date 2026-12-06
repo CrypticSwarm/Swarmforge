@@ -10,6 +10,8 @@ $(call refuse_removed,OPENCODE_CONFIG_DIR,set SWARMFORGE_REPO_CONFIG_DIR or use 
 
 # An extra pre-existing network the anvil also joins; the launcher gives it one of its own.
 NETWORK      ?=
+# Non-empty refuses an unapproved workspace tong instead of asking.
+NO_PROMPT    ?=
 
 BROKER_IMG  ?= swarmforge-docker-broker:latest
 
@@ -177,6 +179,7 @@ define run_agent_container
 	  --providers "$(SWARMFORGE_USER_ASSETS_DIR)/secret-providers.yaml" \
 	  --harness "$(7)" \
 	  --anvil-image "$(4)" \
+	  $(if $(strip $(NO_PROMPT)),--no-prompt) \
 	  -- \
 	  docker run -it --rm --name "$(1)" \
 	  $(if $(strip $(NETWORK)),--network "$(NETWORK)") \
