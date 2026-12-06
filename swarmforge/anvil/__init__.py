@@ -143,10 +143,13 @@ from .errors import OrchestrationError, TerminationSignal
 from .opening import (
     OPENING_MESSAGE_CONTAINER_PATH,
     OpeningMessageError,
+    check_opening_message,
     discard_opening_message_copy,
     opening_message_args,
     opening_message_dir,
     opening_message_source,
+    read_opening_message_file,
+    write_opening_message_copy,
 )
 from .orchestrate import (
     MCP_CONFIG_CONTAINER_PATH,
@@ -185,10 +188,13 @@ __all__ = [
     "TerminationSignal",
     "OPENING_MESSAGE_CONTAINER_PATH",
     "OpeningMessageError",
+    "check_opening_message",
     "discard_opening_message_copy",
     "opening_message_args",
     "opening_message_dir",
     "opening_message_source",
+    "read_opening_message_file",
+    "write_opening_message_copy",
     "MCP_CONFIG_CONTAINER_PATH",
     "MCP_FILE_ENV",
     "check_tmux_socket_dir",

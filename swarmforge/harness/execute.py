@@ -25,8 +25,8 @@ from swarmforge import harness
 from swarmforge.harness import init
 from swarmforge.harness.spec import (
     OPENING_MESSAGE_FILE_ENV,
-    OPENING_MESSAGE_MAX_BYTES,
     provided,
+    read_opening_message,
 )
 
 USAGE = "usage: python3 -m swarmforge.harness.execute HARNESS HOME -- [ARG...]"
@@ -44,43 +44,22 @@ class OpeningMessageRefused(Exception):
     """The opening message cannot reach the harness, so the session must not start."""
 
 
-def read_opening_message(path):
-    """The text of the opening-message file at `path`.
-
-    Refused when the file cannot be read, holds more than
-    OPENING_MESSAGE_MAX_BYTES, is not UTF-8, or holds a NUL byte, which no
-    argv word can carry. A refusal never quotes the file's contents.
-    """
-    try:
-        with open(path, "rb") as handle:
-            data = handle.read(OPENING_MESSAGE_MAX_BYTES + 1)
-    except OSError as err:
-        raise OpeningMessageRefused(
-            "cannot read the opening message %s: %s" % (path, err.strerror)
-        ) from None
-    if len(data) > OPENING_MESSAGE_MAX_BYTES:
-        raise OpeningMessageRefused(
-            "the opening message is over %d bytes" % OPENING_MESSAGE_MAX_BYTES)
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        raise OpeningMessageRefused("the opening message is not UTF-8") from None
-    if "\x00" in text:
-        raise OpeningMessageRefused("the opening message holds a NUL byte")
-    return text
-
-
 def with_opening_message(spec, argv, path):
     """`argv` with the message in the file at `path` as its opening prompt.
 
-    A harness that waives `opening_prompt` is refused rather than started
-    without the message.
+    The file is read by `read_opening_message`, whose refusals stop the
+    session, as does a harness that waives `opening_prompt`: it is refused
+    rather than started without the message.
     """
     if not provided(spec.opening_prompt):
         raise OpeningMessageRefused(
             "%s takes no opening message: %s"
             % (spec.name, spec.opening_prompt.reason))
-    return spec.opening_prompt(argv, read_opening_message(path))
+    try:
+        text = read_opening_message(path)
+    except ValueError as err:
+        raise OpeningMessageRefused(str(err)) from None
+    return spec.opening_prompt(argv, text)
 
 
 def run(name, home, args, environ, execv=os.execve):

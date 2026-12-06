@@ -2,9 +2,11 @@
 """Unit tests for swarmforge.anvil.opening. Run: python3 tests/test_anvil_opening.py"""
 
 import contextlib
+import errno
 import io
 import os
 import signal
+import stat
 import sys
 import unittest
 from unittest import mock
@@ -22,6 +24,7 @@ if HERE not in sys.path:
 
 # `anvil` is already these tests' word for the container the launcher wraps.
 from swarmforge import anvil as launcher
+from swarmforge.harness.spec import OPENING_MESSAGE_MAX_BYTES
 from swarmforge.privatefile import write_private_file
 
 from anvil_fixtures import ANVIL_ARGV, OPENING_TEXT, private_tempdir, write_message
@@ -47,6 +50,46 @@ class OpeningCase(unittest.TestCase):
             call(*args)
         self.assertNotIn("start here", str(caught.exception))
         return str(caught.exception)
+
+
+class CheckTests(OpeningCase):
+    def test_a_message_file_reads_as_its_bytes(self):
+        path = write_message(os.path.join(self.outside, "message"))
+        self.assertEqual(launcher.read_opening_message_file(path), OPENING_TEXT.encode())
+
+    def test_refusals_never_quote_the_message(self):
+        big = write_message(os.path.join(self.outside, "big"),
+                            b"start here" * (OPENING_MESSAGE_MAX_BYTES // 10 + 1))
+        for call, arg, reason in (
+                (launcher.read_opening_message_file, big, "over 65536 bytes"),
+                (launcher.check_opening_message, b"start here \xff", "not UTF-8"),
+                (launcher.check_opening_message, b"start here \x00", "NUL byte")):
+            with self.subTest(reason=reason):
+                self.assertIn(reason, self.assert_refused(call, arg))
+
+    def test_each_copy_is_a_new_owner_only_file_in_the_private_directory(self):
+        first = launcher.write_opening_message_copy(b"one")
+        second = launcher.write_opening_message_copy(b"two")
+        self.assertNotEqual(first, second)
+        for path, data in ((first, b"one"), (second, b"two")):
+            self.assertEqual(os.path.dirname(path), launcher.opening_message_dir())
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+            with open(path, "rb") as handle:
+                self.assertEqual(handle.read(), data)
+
+    def test_a_refused_message_writes_nothing(self):
+        self.assert_refused(launcher.write_opening_message_copy, b"start here \x00")
+        self.assertFalse(os.path.exists(launcher.opening_message_dir()))
+
+    def test_a_write_that_fails_part_way_leaves_no_copy(self):
+        def full_disk(descriptor, mode):
+            os.close(descriptor)
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        with mock.patch.object(os, "fdopen", side_effect=full_disk):
+            self.assertIn("No space left", self.assert_refused(
+                launcher.write_opening_message_copy, b"x"))
+        self.assertEqual(os.listdir(launcher.opening_message_dir()), [])
 
 
 class SourceTests(OpeningCase):
@@ -147,12 +190,14 @@ class RunAnvilTests(OpeningCase):
         fifo = os.path.join(self.outside, "fifo")
         os.mkfifo(fifo)
         unmountable = self.private_copy(b"start here", name="message:x")
-        for path in (fifo, os.path.join(self.outside, "missing"), unmountable):
+        nul = self.private_copy(b"start here \x00")
+        for path in (fifo, os.path.join(self.outside, "missing"), unmountable, nul):
             with self.subTest(path=path):
                 code, err = self.main(path)
                 self.assertEqual((code, self.seen), (1, []))
                 self.assertIn("opening message", err)
         self.assertFalse(os.path.exists(unmountable))
+        self.assertFalse(os.path.exists(nul))
 
 
 if __name__ == "__main__":
