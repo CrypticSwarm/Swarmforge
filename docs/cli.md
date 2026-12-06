@@ -83,7 +83,7 @@ swarmforge run npm ls --json < /dev/null > deps.json
 
 `run [--org NAME] [--no-prompt] [TONG [ARGS...]]` runs a [`lifecycle: run` tong](tongs/definitions.md#run-tongs) as a one-off container attached to your terminal, and removes it when it exits.
 TONG is looked up in the tongs a launch from the current directory sees: the user, org, repo, and workspace [layers](tongs/README.md#where-definitions-live), merged, with the org picked as `launch` picks it or named by `--org`.
-With no TONG it lists the runnable tongs, each with the layer it comes from.
+With no TONG it lists the runnable tongs, each with the layer it comes from; the repo layer ships [`npm`](tongs/definitions.md#run-tongs), so the examples above work in any checkout.
 Only TONG is validated, so a broken definition elsewhere does not stop it.
 
 Options go before TONG; everything after it goes to the tong, so `--` is optional.

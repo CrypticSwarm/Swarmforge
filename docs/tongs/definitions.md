@@ -24,6 +24,7 @@ networks:                     # optional extra pre-existing networks to also joi
   - some-existing-net
 # entrypoint: [...]           # optional argv override of the image ENTRYPOINT
 # command: [...]              # optional argv override of the image CMD
+# user: host                  # optional: run as you rather than the image's user (see User)
 ```
 
 Required fields: `lifecycle`, `image`, and `interface` (with a valid `kind`); a [`run` tong](definitions.md#run-tongs) may leave out `interface`. Unknown keys are tolerated for forward compatibility.
@@ -105,6 +106,12 @@ Docker's other `--gpus` keys are deliberately refused. `driver=`, `capabilities=
 GPU access needs a docker host set up for GPU containers — the NVIDIA Container Toolkit on Linux; Docker Desktop's WSL 2 backend provides GPU support itself. Without it `docker run` fails and the launch stops.
 A workspace tong's GPU request is called out in its [approval prompt](approval.md).
 
+## User
+
+`user: host`, the only value, runs the tong as you, so what it writes into the workspace is yours rather than the image user's: docker gets the launcher's `--user <uid>:<gid>`, or `--user 0:0` under rootless docker, where container root already maps to you (the uid if `docker info` fails).
+A daemon with userns-remap maps no container user to you, so such a launch is refused, as is `user: host` with a `docker-socket` mount, since `--user` drops the docker group the socket needs.
+That uid may have no writable home in the image, so set `HOME` to a writable path such as `/tmp`.
+
 ## Example: a GPU model server
 
 A `shared` `port` tong that serves models from the host's GPUs and keeps its multi-GB model store in a volume, so a recreated container does not download it again:
@@ -127,26 +134,17 @@ The anvil gets `SWARMFORGE_TONG_MODELS_HOST=models` and `SWARMFORGE_TONG_MODELS_
 ## Run tongs
 
 A `lifecycle: run` tong is a tool you run by hand with [`swarmforge run`](../cli.md#running-a-tong), not a sidecar.
-Package installs are the common case: the install scripts they run, a compromised dependency's included, see only the tong's mounts — here the checkout and the npm cache — not your home directory, SSH keys, cloud credentials, or browser profiles.
+Package installs are the common case: the install scripts they run, a compromised dependency's included, see only the tong's mounts, not your home directory, SSH keys, cloud credentials, or browser profiles.
+Swarmforge ships one in its repo layer, [`tongs/npm.yaml`](../../tongs/npm.yaml): a digest-pinned Alpine `node` image, the checkout as its only mount, no secrets, and [`user: host`](definitions.md#user) with `HOME: /tmp`, so `node_modules` is yours and npm's cache is dropped with the container.
+That image has no git, python, make or g++, so git-URL dependencies and node-gyp source builds fail, and its native packages are musl builds, so a `node_modules` it installs is not for running directly on a glibc host or macOS: run the project's scripts through it too, as `swarmforge run npm run build`.
 
-```yaml
-# ~/.swarmforge/tongs/npm.yaml
-lifecycle: run
-image: node@sha256:7cac8c49096be811e6fd4b965ace0998580f863837b09ad882cc236c461ac48a  # node:26 (26.14.0, Debian trixie)
-entrypoint: [npm]             # ARGS then replace command:, as in docker
-mounts:
-  - workspace
-  - volume:cache:/root/.npm   # the image runs as root
-```
-
-No anvil reaches it, so the definition is narrower:
+No anvil reaches a `run` tong, so its definition is narrower:
 
 - `interface` is optional and, if present, must be `kind: none`.
 - `readiness` and `interface.aliases` are refused.
 - `networks` is optional. Without it the tong is on docker's default bridge, which gives it outbound access; with it the tong joins every network listed, under no alias.
 - `workspace`, `volume:`, and `docker-socket` mounts are allowed, and volumes are named and scoped [as above](definitions.md#volume-naming-and-scope). `tmux-socket` is refused: there is no anvil session for the grant to name.
 
-The arguments after the tong's name replace `command:` (or the image CMD when it declares none) and keep the entrypoint, as `docker run IMAGE ARGS` does; with none, `command:` applies. So `swarmforge run npm install` needs an image whose entrypoint is `npm`, or `entrypoint: [npm]` in the definition.
+The arguments after the tong's name replace `command:` (or the image CMD when it declares none) and keep the entrypoint, as `docker run IMAGE ARGS` does; with none, `command:` applies. So `swarmforge run npm install` reaches npm because that tong declares `entrypoint: [npm]`; under the `node` image's own entrypoint, `install` is a command of its own and would run instead.
 
 A tong that mounts `workspace` starts in the current directory's place under the first such mount: run from `<workspace>/web`, it starts in `/workspace/web`.
-No field sets the container's user, so under rootful docker on Linux what the tong writes there, `node_modules` here, is owned by the image's user: root in the official `node` images.

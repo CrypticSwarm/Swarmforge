@@ -12,10 +12,12 @@ import re
 
 from .model import (
     DEFAULT_READINESS_TIMEOUT_S,
+    HOST_USER,
     INTERFACE_KINDS,
     LAUNCHER_ENV_PREFIX,
     LIFECYCLES,
     READINESS_MODES,
+    SOCKET_MOUNT,
     TRANSPORTS,
     _is_int,
     is_launcher_env_name,
@@ -23,7 +25,7 @@ from .model import (
     parse_duration,
     parse_gpus,
 )
-from .mounts import checked_mounts, tmux_secret_env_error
+from .mounts import checked_mounts, mounts_word, tmux_secret_env_error
 from .secrets import (
     ENV_NAME_RE,
     find_secret_refs,
@@ -68,6 +70,13 @@ def validate_tong(name, defn):
     image = defn.get("image")
     if not image or not isinstance(image, str):
         err("missing required 'image' (string)")
+
+    user = defn.get("user")
+    if user is not None and user != HOST_USER:
+        err("user %r must be %r, the user running the launcher" % (user, HOST_USER))
+    elif user == HOST_USER and mounts_word(defn, SOCKET_MOUNT):
+        err("user %r cannot mount '%s': --user drops the docker group, so the "
+            "socket would be unreadable" % (HOST_USER, SOCKET_MOUNT))
 
     run = is_run_tong(defn)
     interface = defn.get("interface")

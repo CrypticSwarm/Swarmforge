@@ -99,6 +99,25 @@ class DockerCLI:
             return None
         return _decode(completed.stdout).strip() or None
 
+    def security_options(self):
+        """The daemon's security option names, such as `rootless`; empty if `docker info` fails."""
+        try:
+            completed = self._run(
+                ["docker", "info", "--format", "{{json .SecurityOptions}}"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            )
+            options = json.loads(_decode(completed.stdout)) if completed.returncode == 0 else []
+        except (OSError, ValueError):
+            return frozenset()
+        names = set()
+        # Each option is `name=<name>[,key=value...]`.
+        for option in options if isinstance(options, list) else []:
+            for field in str(option).split(","):
+                key, _, value = field.partition("=")
+                if key == "name":
+                    names.add(value)
+        return frozenset(names)
+
     def exec_ok(self, container, command):
         return self._quiet(["docker", "exec", container] + list(command)) == 0
 

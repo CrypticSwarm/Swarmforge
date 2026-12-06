@@ -19,6 +19,7 @@ SHARED_TONG = ("lifecycle: shared\nimage: x\ninterface:\n  kind: none\n"
                "readiness:\n  mode: none\n")
 BROKEN_TONG = "lifecycle: run\ninterface:\n  kind: mcp\n"
 LAYER_ENV = {orgs.ORG_ASSETS_ENV, orgs.REPO_TONGS_ENV}
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 class RunCase(LayoutCase):
@@ -113,6 +114,11 @@ class SelectionTests(RunCase):
         self.assertEqual(self.out.getvalue(),
                          "aws\tuser\nlint\\x1b\tworkspace\npulumi\trepo\n")
         self.assertEqual(self.calls, [])
+
+    def test_this_checkout_ships_npm(self):
+        self.checkout = REPO_ROOT
+        self.assertEqual(self.swarmforge(), 0, self.err.getvalue())
+        self.assertIn("npm\trepo\n", self.out.getvalue())
 
     def test_an_unknown_or_non_run_tong_names_the_runnable_ones(self):
         self.repo_layer("pulumi", RUN_TONG)
