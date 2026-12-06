@@ -48,8 +48,6 @@ Read by every `run_<harness>` target.
 | `DATA_DIR` | `$(HOME)/.local/share/<harness>` | The launched harness's login and session state, for every harness. OpenCode mounts it at `/home/anvil/.local/share/opencode`; Claude Code, Grok and Codex mount its `home/` as the whole `/home/anvil`. [One per harness](../installation.md#multiple-aliases-workpersonal). |
 | `*_ARGS` | empty | Appended to the harness binary's argv, word-split by the shell. |
 
-`PROFILE` was removed too: pass `OPENCODE_ARGS='--profile NAME'` instead. Set from the environment or the command line, it is refused with that pointer.
-
 ## Asset layers
 
 The roots the four skill, command, and agent layers resolve against; [Asset layers](../configuration.md#asset-layers) has the precedence.

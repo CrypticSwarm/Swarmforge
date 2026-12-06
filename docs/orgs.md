@@ -31,7 +31,7 @@ Every org file is loaded on each launch and `tmux open`, and one invalid file fa
 A file is refused for:
 
 - a key other than the four above, or a key repeated within one mapping;
-- a harness that does not exist, or a setting that harness does not declare, such as OpenCode's removed `profile` (move it to `args: --profile NAME`);
+- a harness that does not exist, or a setting that harness does not declare;
 - a relative path, or a non-string `args` (quote it);
 - the same path under two repo names;
 - the same org name in both a `.yaml` and a `.yml` file.
