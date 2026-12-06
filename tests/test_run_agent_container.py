@@ -408,6 +408,22 @@ class RemovedVariables(MakeRecipeCase):
             "run_opencode", self.make_repo(), OPENCODE_CONFIG_DIR=layer))
         self.assertFalse([m for m in mounts if m.startswith(layer + ":")], mounts)
 
+    def test_profile_is_refused_from_the_command_line_and_environment(self):
+        project = self.make_repo()
+        for make_args, environ in ((["PROFILE=work"], {}), ((), {"PROFILE": "work"})):
+            with self.subTest(environment=bool(environ)):
+                completed = self.run_make("run_opencode", project, make_args, **environ)
+                self.assertNotEqual(completed.returncode, 0)
+                self.assertIn(
+                    "PROFILE was removed: use OPENCODE_ARGS='--profile NAME'",
+                    completed.stderr)
+
+    def test_a_profile_in_opencode_args_reaches_opencode(self):
+        argv = self.docker_argv("run_opencode", self.make_repo(),
+                                ["OPENCODE_ARGS=--profile work"])
+        image = argv.index("opencode:local")
+        self.assertEqual(argv[image + 1:], ["--profile", "work"])
+
 
 class CodexConfigMounts(MakeRecipeCase):
     """Codex config and native state use the writable persistent home."""

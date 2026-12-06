@@ -52,7 +52,7 @@ is worth it once one build has populated that cache (`-O` keeps the parallel log
 - Claude Code: `make run_claude PROJECT_DIR=$(pwd)`
 - Grok Build: `make run_grok PROJECT_DIR=$(pwd)`
 - Codex CLI: `make run_codex PROJECT_DIR=$(pwd)`
-- Pass OpenCode overrides as arguments (`oc PROFILE=work DATA_DIR=...`) or env vars (`PROFILE=work oc`).
+- Pass OpenCode overrides as arguments (`oc OPENCODE_ARGS='--profile work' DATA_DIR=...`) or env vars (`DATA_DIR=... oc`).
 - Containers take the host's timezone, which git commit timestamps use; override it per run with `oc TIMEZONE=America/New_York`.
 
 [Installation](docs/installation.md) carries the rest: which rc file `install.sh` writes, pinning OpenCode to a release, and pointing several aliases at one checkout.

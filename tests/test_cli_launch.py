@@ -32,7 +32,7 @@ class LaunchCase(LayoutCase):
             "    args: --model opus\n"
             "  opencode:\n"
             "    data_dir: /org/opencode\n"
-            "    profile: work\n"
+            "    args: --profile work\n"
             "repos:\n"
             "  repo: %s\n" % self.repo))
         self.write_org("other", "gitconfig: /other/gitconfig\n")
@@ -75,7 +75,7 @@ class ArgvTests(LaunchCase):
         self.assertEqual(self.launch("opencode")[1], self.argv(
             "opencode", self.repo, "SWARMFORGE_ORG_CONFIG_ROOT=/org/root",
             "GITCONFIG_FILE=/org/git$$config", "DATA_DIR=/org/opencode",
-            "PROFILE=work"))
+            "OPENCODE_ARGS=--profile work"))
         self.assertEqual(self.launch("claude")[1][-2:], [
             "DATA_DIR=/org/claude", "CLAUDE_ARGS=--model opus"])
 
@@ -83,7 +83,7 @@ class ArgvTests(LaunchCase):
         os.environ.update(DATA_DIR="/mine", GITCONFIG_FILE="")
         self.assertEqual(self.launch("opencode")[1], self.argv(
             "opencode", self.repo, "SWARMFORGE_ORG_CONFIG_ROOT=/org/root",
-            "PROFILE=work"))
+            "OPENCODE_ARGS=--profile work"))
         self.assertEqual(self.launch("claude")[1][-1], "CLAUDE_ARGS=--model opus")
 
     def test_the_environment_replaces_the_org_args(self):
@@ -103,13 +103,14 @@ class ArgvTests(LaunchCase):
     def test_the_org_can_be_named_by_option_or_environment(self):
         os.chdir(self.tmp)
         os.environ.update(PWD=self.tmp, SWARMFORGE_ORG="acme")
-        self.assertIn("PROFILE=work", self.launch("opencode")[1])
+        self.assertIn("OPENCODE_ARGS=--profile work", self.launch("opencode")[1])
         self.assertEqual(self.launch("opencode", "--org", "other")[1], self.argv(
             "opencode", self.tmp, "GITCONFIG_FILE=/other/gitconfig"))
 
     def test_make_arguments_after_the_separator_come_last(self):
-        argv = self.launch("opencode", "--", "-n", "PROFILE=mine")[1]
-        self.assertEqual(argv[-3:], ["PROFILE=work", "-n", "PROFILE=mine"])
+        argv = self.launch("opencode", "--", "-n", "OPENCODE_ARGS=--profile mine")[1]
+        self.assertEqual(argv[-3:], ["OPENCODE_ARGS=--profile work", "-n",
+                                     "OPENCODE_ARGS=--profile mine"])
 
 
 class ProjectDirTests(LaunchCase):
@@ -118,7 +119,7 @@ class ProjectDirTests(LaunchCase):
         os.environ["PWD"] = self.path("link")
         argv = self.launch("opencode")[1]
         self.assertEqual(argv[4], "PROJECT_DIR=" + self.path("link"))
-        self.assertIn("PROFILE=work", argv)
+        self.assertIn("OPENCODE_ARGS=--profile work", argv)
 
     def test_a_stale_or_relative_pwd_falls_back_to_getcwd(self):
         for pwd in (self.path("repo", "sub"), "repo", self.path("repo", ".")):

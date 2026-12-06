@@ -18,7 +18,7 @@ harnesses:                             # per harness, for this org
     args: --model opus
   opencode:
     data_dir: ~/.local/share/opencode-acme
-    profile: work
+    args: --profile work
 repos:                                 # name: repository root
   api: ~/code/acme/api
   infra: ~/src/acme-infra
@@ -32,7 +32,7 @@ A file is refused for:
 
 - a key other than the four above, or a key repeated within one mapping;
 - a harness that does not exist, or a setting that harness does not declare;
-- a relative path, or a non-string `profile` or `args` (quote it);
+- a relative path, or a non-string `args` (quote it);
 - the same path under two repo names;
 - the same org name in both a `.yaml` and a `.yml` file.
 
@@ -52,7 +52,7 @@ swarmforge org add --name acme --path ~/code/acme/org-config/main \
 - Paths are stored absolute, `~` expanded even after `=`.
 
 Anything `org repo add` or loading would refuse is refused before any file or dir is made.
-Other keys, such as `gitconfig` or a harness's `profile`, are added to the file by hand.
+Other keys, such as `gitconfig` or a harness's `args`, are added to the file by hand.
 
 ## What each key sets
 
@@ -61,7 +61,6 @@ Other keys, such as `gitconfig` or a harness's `profile`, are added to the file 
 | `root` | `SWARMFORGE_ORG_CONFIG_ROOT` | The org config checkout, from which the org's [asset layers](configuration.md#asset-layers), [config layers](configuration.md#config-layers), and [tongs](tongs/README.md#where-definitions-live) derive. |
 | `gitconfig` | `GITCONFIG_FILE` | The git config mounted into the container, so commits carry the org's identity. |
 | `harnesses.<harness>.data_dir` | `DATA_DIR` | The harness's login and state: OpenCode's data dir, and the parent of the container home for the others. |
-| `harnesses.opencode.profile` | `PROFILE` | OpenCode's `--profile`. |
 | `harnesses.<harness>.args` | `CLAUDE_ARGS`, `CODEX_ARGS`, `GROK_ARGS`, `OPENCODE_ARGS` | Extra flags for the harness binary. |
 | `repos` | none | Which directories belong to the org; see below. |
 
@@ -115,7 +114,7 @@ A variable already set in the environment, even to an empty value, beats the org
 
 ```bash
 GITCONFIG_FILE=$HOME/.gitconfig-personal oc  # the org's other settings still apply
-swarmforge launch opencode PROFILE=review  # overrides the org's profile
+swarmforge launch opencode OPENCODE_ARGS='--profile review'  # replaces the org's args
 ```
 
 ## Checking it

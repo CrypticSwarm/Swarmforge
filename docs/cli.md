@@ -62,13 +62,13 @@ An unknown repo is an error before anything opens, and one whose path is missing
 ```bash
 swarmforge launch opencode
 swarmforge launch claude --org acme
-swarmforge launch opencode PROFILE=work   # extra make variables
+swarmforge launch opencode TIMEZONE=UTC   # extra make variables
 swarmforge launch opencode -- -n          # make options go after --
 ```
 
 `launch HARNESS` runs `make run_HARNESS PROJECT_DIR=$(pwd)` against this checkout's Makefile, replacing itself with make.
 When the directory belongs to an [org](orgs.md#which-org-applies), it adds [that org's variables](orgs.md#what-each-key-sets).
-The `oc` alias that `install.sh` adds is `swarmforge launch opencode`, so make options need `--` there too: `oc -- -n`, while `oc PROFILE=x` works as before.
+The `oc` alias that `install.sh` adds is `swarmforge launch opencode`, so make options need `--` there too: `oc -- -n`, while `oc TIMEZONE=UTC` works as before.
 
 ## Running a tong
 

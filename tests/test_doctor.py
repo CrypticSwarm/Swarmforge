@@ -68,7 +68,7 @@ class DoctorTests(unittest.TestCase):
 
     def write_acme(self, repo):
         self.write_org("acme", "root: /org/root\nharnesses:\n  opencode:\n"
-                       "    data_dir: /org/opencode\n    profile: work\n"
+                       "    data_dir: /org/opencode\n    args: --profile work\n"
                        "repos:\n  api: %s\n" % repo)
 
     def check(self, report, name):
@@ -254,15 +254,15 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(org.detail, "acme (repo api): %s" % (self.root / "assets/orgs/acme.yaml"))
         self.assertEqual(self.config_argv("opencode")[-4:], [
             "PROJECT_DIR=" + str(self.root), "SWARMFORGE_ORG_CONFIG_ROOT=/org/root",
-            "DATA_DIR=/org/opencode", "PROFILE=work"])
-        self.assertNotIn("PROFILE=work", self.config_argv("codex"))
+            "DATA_DIR=/org/opencode", "OPENCODE_ARGS=--profile work"])
+        self.assertNotIn("OPENCODE_ARGS=--profile work", self.config_argv("codex"))
 
     def test_variables_the_environment_sets_are_left_to_it(self):
         self.write_acme(self.root)
         os.environ.update(DATA_DIR="/mine", SWARMFORGE_ORG_CONFIG_ROOT="")
         self.inspect(["opencode"])
         self.assertEqual(self.config_argv("opencode")[-2:], [
-            "PROJECT_DIR=" + str(self.root), "PROFILE=work"])
+            "PROJECT_DIR=" + str(self.root), "OPENCODE_ARGS=--profile work"])
 
     def test_no_org_passes_and_adds_no_variables(self):
         self.write_acme(self.root / "elsewhere")
@@ -275,7 +275,7 @@ class DoctorTests(unittest.TestCase):
         self.write_acme(self.root / "elsewhere")
         report = self.inspect(["opencode"], org="acme")
         self.assertIn("(picked by --org)", self.check(report, "org").detail)
-        self.assertIn("PROFILE=work", self.config_argv("opencode"))
+        self.assertIn("OPENCODE_ARGS=--profile work", self.config_argv("opencode"))
         os.environ[orgs.ORG_ENV] = "acme"
         self.assertIn("(picked by SWARMFORGE_ORG)", self.check(self.inspect(), "org").detail)
 

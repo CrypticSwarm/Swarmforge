@@ -118,7 +118,7 @@ class InspectTests(OrgCase):
         self.write("zeta.yaml", "repos:\n  x: /x\n")
         self.write("acme.yaml", "root: /cfg/acme\nharnesses:\n  claude:\n"
                    "    data_dir: /d/claude\n  grok:\n  opencode:\n"
-                   "    profile: work\nrepos:\n  a: /a\n  b: /b\n")
+                   "    args: --profile work\nrepos:\n  a: /a\n  b: /b\n")
         self.assertEqual(self.main("list"), (0, (
             "acme  /cfg/acme  claude,opencode  2 repos\n"
             "zeta  -          -                1 repo\n"), ""))
@@ -129,11 +129,11 @@ class InspectTests(OrgCase):
         os.makedirs(inner)
         os.makedirs(self.path("plain"))
         file = self.write("acme.yaml", (
-            "gitconfig: /g\nharnesses:\n  opencode:\n    profile: work\n"
+            "gitconfig: /g\nharnesses:\n  opencode:\n    args: --profile work\n"
             "repos:\n  api: %s\n  gone: %s\n  plain: %s\n  inner: %s\n")
             % (api, self.path("gone"), self.path("plain"), inner))
         self.assertEqual(self.main("show", "acme"), (0, (
-            "file: %s\nroot: -\ngitconfig: /g\nharnesses.opencode.profile: work\n"
+            "file: %s\nroot: -\ngitconfig: /g\nharnesses.opencode.args: --profile work\n"
             "repos:\n  api    %s\n  gone   %s   (missing)\n"
             "  plain  %s  (not a repository)\n  inner  %s  (not a repository)\n")
             % (file, api, self.path("gone"), self.path("plain"), inner), ""))

@@ -8,14 +8,15 @@ An org is one YAML file, `$SWARMFORGE_USER_ASSETS_DIR/orgs/<name>.yaml` (or
     harnesses:                          # settings each harness declares
       opencode:
         data_dir: ~/.local/share/opencode-acme
-        profile: work
+        args: --profile work
     repos:                              # name: repository root
       api: ~/code/acme/api
 
 Every key is optional and any other is refused. A harness accepts the keys its
-spec's `org_settings` declares; `data_dir`, like `root`, `gitconfig` and every
-repo, is a path: `~` expands and a relative path is refused. Paths need not
-exist. Every other harness setting is a string, passed verbatim.
+spec's `org_settings` declares; one its `removed_org_settings` names is refused
+with that key's hint. `data_dir`, like `root`, `gitconfig` and every repo, is
+a path: `~` expands and a relative path is refused. Paths need not exist.
+Every other harness setting is a string, passed verbatim.
 
 Only the user layer and the listed repos are read, never the workspace: a
 repository that could name its org would be handed that org's trusted tongs.
@@ -187,8 +188,9 @@ def _harness_settings(file, name, settings):
     for setting, value in _map(file, "harnesses." + name, settings).items():
         key = "harnesses.%s.%s" % (name, setting)
         if setting not in declared:
-            raise OrgError("%s: %s: not a %s setting (known: %s)"
-                           % (file, key, name, ", ".join(sorted(declared))))
+            hint = module.SPEC.removed_org_settings.get(
+                setting, "known: " + ", ".join(sorted(declared)))
+            raise OrgError("%s: %s: not a %s setting (%s)" % (file, key, name, hint))
         if setting in PATH_SETTINGS:
             out[setting] = _path(file, key, value)
         elif isinstance(value, str):

@@ -204,6 +204,9 @@ class HarnessSpec:
     # Per-org setting key -> the harness.mk variable it sets.
     org_settings: object = dataclasses.field(hash=False)
 
+    # Removed org setting key -> what the refusal tells the file to say instead.
+    removed_org_settings: object = dataclasses.field(default_factory=dict, hash=False)
+
     # Hook `(dest_dir, emitted, home)` run after every agent file is written.
     finalize_agents: object = finalize_agents
 
@@ -229,6 +232,7 @@ class HarnessSpec:
     pre_exec: object = pre_exec
 
     def __post_init__(self):
-        """Freeze `org_settings` into a read-only mapping."""
-        object.__setattr__(
-            self, "org_settings", types.MappingProxyType(dict(self.org_settings)))
+        """Freeze `org_settings` and `removed_org_settings` into read-only mappings."""
+        for field in ("org_settings", "removed_org_settings"):
+            object.__setattr__(
+                self, field, types.MappingProxyType(dict(getattr(self, field))))

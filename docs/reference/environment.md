@@ -46,7 +46,6 @@ Read by every `run_<harness>` target.
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `DATA_DIR` | `$(HOME)/.local/share/<harness>` | The launched harness's login and session state, for every harness. OpenCode mounts it at `/home/anvil/.local/share/opencode`; Claude Code, Grok and Codex mount its `home/` as the whole `/home/anvil`. [One per harness](../installation.md#multiple-aliases-workpersonal). |
-| `PROFILE` | empty | Becomes `--profile <name>` on OpenCode's command line, ahead of `OPENCODE_ARGS`. |
 | `*_ARGS` | empty | Appended to the harness binary's argv, word-split by the shell. |
 
 ## Asset layers
