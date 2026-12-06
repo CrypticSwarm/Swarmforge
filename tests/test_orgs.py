@@ -23,7 +23,7 @@ class LoadTests(OrgCase):
             "    args: --model opus --effort high\n"
             "  opencode:\n"
             "    data_dir: /data/opencode-acme/\n"
-            "    profile: work\n"
+            "    args: --profile work\n"
             "repos:\n"
             "  api: ~/code/api\n"
             "  infra: /src/acme-infra\n"))
@@ -37,7 +37,7 @@ class LoadTests(OrgCase):
                 "claude": {"data_dir": "/home/me/.local/share/claude-acme",
                            "args": "--model opus --effort high"},
                 "opencode": {"data_dir": "/data/opencode-acme",
-                             "profile": "work"},
+                             "args": "--profile work"},
             },
             repos={"api": "/home/me/code/api", "infra": "/src/acme-infra"},
         )})
@@ -75,8 +75,8 @@ class LoadTests(OrgCase):
              "harnesses.vim: unknown harness"),
             ("acme.yaml", "harnesses:\n  claude:\n    profile: work\n",
              "harnesses.claude.profile: not a claude setting"),
-            ("acme.yaml", "harnesses:\n  opencode:\n    profile: 2024\n",
-             "harnesses.opencode.profile must be a string"),
+            ("acme.yaml", "harnesses:\n  opencode:\n    args: 2024\n",
+             "harnesses.opencode.args must be a string"),
             ("acme.yaml", "harnesses:\n  codex:\n    args: [--model, o3]\n",
              "harnesses.codex.args must be a string"),
             ("acme.yaml", "harnesses:\n  claude: /x\n",
@@ -112,10 +112,10 @@ class MakeVariablesTests(unittest.TestCase):
         org = orgs.Org("acme", "/o/acme.yaml", root="/r", gitconfig="/g",
                        harnesses={"claude": {"data_dir": "/c",
                                              "args": "--model opus"},
-                                  "opencode": {"data_dir": "/d", "profile": "work"}})
+                                  "opencode": {"data_dir": "/d", "args": "--profile work"}})
         self.assertEqual(orgs.make_variables(org, "opencode"), {
             "SWARMFORGE_ORG_CONFIG_ROOT": "/r", "GITCONFIG_FILE": "/g",
-            "DATA_DIR": "/d", "PROFILE": "work"})
+            "DATA_DIR": "/d", "OPENCODE_ARGS": "--profile work"})
         self.assertEqual(orgs.make_variables(org, "claude"), {
             "SWARMFORGE_ORG_CONFIG_ROOT": "/r", "GITCONFIG_FILE": "/g",
             "DATA_DIR": "/c", "CLAUDE_ARGS": "--model opus"})

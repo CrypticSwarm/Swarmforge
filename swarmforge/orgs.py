@@ -8,7 +8,7 @@ An org is one YAML file, `$SWARMFORGE_USER_ASSETS_DIR/orgs/<name>.yaml` (or
     harnesses:                          # settings each harness declares
       opencode:
         data_dir: ~/.local/share/opencode-acme
-        profile: work
+        args: --profile work
     repos:                              # name: repository root
       api: ~/code/acme/api
 
