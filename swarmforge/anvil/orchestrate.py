@@ -615,7 +615,8 @@ def run_tong(name, defn, args, *, docker, resolver, workspace, cwd, volume_scope
     alias: it joins the first of `networks:` at creation and the rest before
     it starts, or docker's default bridge without any. A tong mounting
     `workspace` starts in `cwd`'s place under that mount (see
-    `_workspace_workdir`).
+    `_workspace_workdir`). `resolver` is one `make_secret_resolver` built,
+    cleared once the secret payload is rendered.
 
     The client is started with `docker start --attach --interactive`; any
     secret env is delivered through `make_channel` once the container is
@@ -637,6 +638,8 @@ def run_tong(name, defn, args, *, docker, resolver, workspace, cwd, volume_scope
     workdir = _workspace_workdir(defn, workspace, cwd)
     secret_wiring, payload = (
         _secret_wrapper(docker, defn, secrets) if secrets else ({}, None))
+    # The payload is all delivery needs; hold no provider output while the tong runs.
+    resolver.clear()
     networks = list(defn.get("networks") or [])
     container = tongs.run_container_name(name, launch_id)
     argv = _tong_argv(
