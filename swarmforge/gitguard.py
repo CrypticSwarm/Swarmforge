@@ -473,6 +473,10 @@ def spellable(path):
     return ":" not in path and "\n" not in path
 
 
+# Follows the path a `spellable` check refused.
+UNSPELLABLE = "cannot be expressed as a docker mount (it contains a colon or newline)"
+
+
 def mountable(path, warn):
     """True if `path` can be guarded, reporting it when it cannot.
 
@@ -482,8 +486,7 @@ def mountable(path, warn):
     modified.
     """
     if not spellable(path):
-        warn("%s cannot be expressed as a docker mount (it contains a colon or "
-             "newline); leaving it writable in the container" % path)
+        warn("%s %s; leaving it writable in the container" % (path, UNSPELLABLE))
         return False
     return True
 
@@ -545,9 +548,7 @@ def gitdir_records(workspace, common, targets, worktree_at, container_paths,
             % (worktree_at, ", ".join(targets))))
         return []
     if not spellable(worktree_at):
-        warn(registration_refused(
-            "%s cannot be expressed as a docker mount (it contains a colon or "
-            "newline)" % worktree_at))
+        warn(registration_refused("%s %s" % (worktree_at, UNSPELLABLE)))
         return []
     record = os.path.join(git_dir, "gitdir")
     if os.path.islink(record):
@@ -564,9 +565,7 @@ def gitdir_records(workspace, common, targets, worktree_at, container_paths,
         return []
     source = gitdir_record_source(workspace, worktree_at)
     if not spellable(source):
-        warn(registration_refused(
-            "%s cannot be expressed as a docker mount (it contains a colon or "
-            "newline)" % source))
+        warn(registration_refused("%s %s" % (source, UNSPELLABLE)))
         return []
     # TMPDIR may sit in the workspace, where the container could rewrite the
     # source and a host `git clean -fdx` could delete it mid-session.

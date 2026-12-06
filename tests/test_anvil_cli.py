@@ -101,6 +101,15 @@ class ParseArgsTests(unittest.TestCase):
         with self.assertRaises(launcher.UsageError):
             launcher.parse_args(["--anvil-image"])
 
+    def test_parses_opening_message(self):
+        self.assertIsNone(launcher.parse_args(["--", "x"])[0].opening_message)
+        opts, _ = launcher.parse_args(["--opening-message", "/m", "--", "x"])
+        self.assertEqual(opts.opening_message, "/m")
+
+    def test_opening_message_without_value_raises(self):
+        with self.assertRaises(launcher.UsageError):
+            launcher.parse_args(["--opening-message"])
+
     def test_workspace_without_value_raises(self):
         with self.assertRaises(launcher.UsageError):
             launcher.parse_args(["--workspace"])

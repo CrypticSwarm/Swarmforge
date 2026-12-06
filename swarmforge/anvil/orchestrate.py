@@ -30,6 +30,7 @@ from swarmforge import harness as harnesses
 from swarmforge.harness.spec import provided
 
 from .errors import OrchestrationError
+from .opening import opening_message_args
 from .readiness import explain_unready, wait_ready
 from .secretchan import DELIVERY_TIMEOUT_S, SecretChannel, make_secret_resolver
 
@@ -413,7 +414,8 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
     is probed on the network the anvil dials it on, then reachability is
     injected into the anvil argv -- `port` env vars and, for `mcp` tongs, the
     per-harness MCP config -- and the anvil is created, joined to its extra
-    networks, and started in the foreground.
+    networks, and started in the foreground. An `opts.opening_message` file is
+    mounted into it read-only.
 
     On exit -- including SIGINT, and SIGHUP/SIGTERM once `cli.main` makes them
     raise -- the anvil, the `session` tongs and the per-session network are
@@ -546,7 +548,8 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
                     % (name, "".join("\n  " + reason for reason in reasons))
                 )
 
-        pre_image_args = _injection_pre_image_args(injection)
+        pre_image_args = (_injection_pre_image_args(injection)
+                          + opening_message_args(opts.opening_message))
         post_image_args = []
         if injection["mcp"]:
             mcp_dir = tempfile.mkdtemp(prefix="swarmforge-mcp-")

@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Unit tests for swarmforge.anvil.opening. Run: python3 tests/test_anvil_opening.py"""
+
+import contextlib
+import io
+import os
+import signal
+import sys
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(HERE)
+
+# Standing in for the launcher's entry-point shim keeps this file runnable on its own.
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+
+# `python3 -m unittest tests.<module>` does not put this directory on the path.
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+# `anvil` is already these tests' word for the container the launcher wraps.
+from swarmforge import anvil as launcher
+from swarmforge.privatefile import write_private_file
+
+from anvil_fixtures import ANVIL_ARGV, OPENING_TEXT, private_tempdir, write_message
+
+
+class OpeningCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = private_tempdir(self)
+        self.outside = os.path.join(self.tmp, "outside")
+        os.mkdir(self.outside)
+
+    def enter(self, directory):
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(directory)
+
+    def private_copy(self, data, name="message-test"):
+        path = os.path.join(launcher.opening_message_dir(), name)
+        write_private_file(path, data)
+        return path
+
+    def assert_refused(self, call, *args):
+        with self.assertRaises(launcher.OpeningMessageError) as caught:
+            call(*args)
+        self.assertNotIn("start here", str(caught.exception))
+        return str(caught.exception)
+
+
+class SourceTests(OpeningCase):
+    def test_a_mount_source_is_absolute_and_spellable(self):
+        path = write_message(os.path.join(self.outside, "message"))
+        self.enter(self.outside)
+        self.assertEqual(launcher.opening_message_source("message"), path)
+        colon = write_message(os.path.join(self.outside, "a:b"))
+        self.assertIn("cannot be expressed as a docker mount",
+                      self.assert_refused(launcher.opening_message_source, colon))
+
+    def test_a_fifo_is_refused_without_blocking(self):
+        fifo = os.path.join(self.outside, "fifo")
+        os.mkfifo(fifo)
+        self.assertIn("not a regular file",
+                      self.assert_refused(launcher.opening_message_source, fifo))
+
+    def test_a_directory_or_missing_file_is_refused(self):
+        self.assert_refused(launcher.opening_message_source, self.outside)
+        self.assertIn("cannot read", self.assert_refused(
+            launcher.opening_message_source, os.path.join(self.outside, "nope")))
+
+
+class PrivateCopyTests(OpeningCase):
+    def test_a_private_copy_is_discarded(self):
+        path = self.private_copy(b"x")
+        launcher.discard_opening_message_copy(path)
+        self.assertFalse(os.path.exists(path))
+
+    def test_nothing_outside_the_private_directory_is_discarded(self):
+        self.private_copy(b"x")
+        private = launcher.opening_message_dir()
+        victim = write_message(os.path.join(self.outside, "victim"))
+        os.symlink(self.outside, os.path.join(private, "link"))
+        os.symlink(victim, os.path.join(private, "victim-link"))
+        for path in (victim,
+                     os.path.join(private, "..", "outside", "victim"),
+                     os.path.join(private, "link", "victim"),
+                     os.path.join(private, "link", "..", "outside", "victim"),
+                     os.path.join(private, "victim-link")):
+            with self.subTest(path=path):
+                launcher.discard_opening_message_copy(path)
+                self.assertTrue(os.path.exists(victim))
+        self.assertTrue(os.path.islink(os.path.join(private, "victim-link")))
+
+    def test_nothing_is_discarded_through_a_symlinked_private_directory(self):
+        os.symlink(self.outside, launcher.opening_message_dir())
+        victim = write_message(os.path.join(self.outside, "message"))
+        launcher.discard_opening_message_copy(
+            os.path.join(launcher.opening_message_dir(), "message"))
+        self.assertTrue(os.path.exists(victim))
+
+
+class RunAnvilTests(OpeningCase):
+    """`run-anvil --opening-message`, with the orchestrator faked."""
+
+    def main(self, path, fake_run=lambda *args, **kwargs: 0):
+        self.seen = []
+
+        def record(merged, anvil_cmd, opts, **kwargs):
+            self.seen.append(opts.opening_message)
+            return fake_run()
+
+        err = io.StringIO()
+        with mock.patch.object(launcher.cli, "run_with_tongs", side_effect=record), \
+                contextlib.redirect_stderr(err):
+            code = launcher.main(["--opening-message", path, "--"] + ANVIL_ARGV)
+        self.assertNotIn("start here", err.getvalue())
+        return code, err.getvalue()
+
+    def test_the_orchestrator_gets_the_absolute_path(self):
+        path = write_message(os.path.join(self.outside, "message"))
+        self.enter(self.outside)
+        self.assertEqual(self.main("message")[0], 0)
+        self.assertEqual(self.seen, [path])
+
+    def test_a_private_copy_is_removed_once_the_anvil_exits(self):
+        path = self.private_copy(OPENING_TEXT.encode())
+        self.assertEqual(self.main(path)[0], 0)
+        self.assertEqual(self.seen, [path])
+        self.assertFalse(os.path.exists(path))
+
+    def test_a_private_copy_is_removed_after_a_hangup(self):
+        path = self.private_copy(OPENING_TEXT.encode())
+
+        def hang_up():
+            signal.getsignal(signal.SIGHUP)(signal.SIGHUP, None)
+
+        self.assertEqual(self.main(path, hang_up)[0], 129)
+        self.assertFalse(os.path.exists(path))
+
+    def test_a_file_named_elsewhere_is_kept(self):
+        path = write_message(os.path.join(self.outside, "message"))
+        self.assertEqual(self.main(path)[0], 0)
+        self.assertTrue(os.path.exists(path))
+
+    def test_a_refused_file_stops_the_launch_and_a_private_one_is_removed(self):
+        fifo = os.path.join(self.outside, "fifo")
+        os.mkfifo(fifo)
+        unmountable = self.private_copy(b"start here", name="message:x")
+        for path in (fifo, os.path.join(self.outside, "missing"), unmountable):
+            with self.subTest(path=path):
+                code, err = self.main(path)
+                self.assertEqual((code, self.seen), (1, []))
+                self.assertIn("opening message", err)
+        self.assertFalse(os.path.exists(unmountable))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -6,7 +6,8 @@ delegates the actual launch to this package:
 
     run-anvil [--user-tongs DIR] [--org-tongs DIR] [--repo-tongs DIR]
               [--workspace-tongs DIR] [--workspace PATH] [--approvals PATH]
-              [--anvil-image IMAGE] [--no-prompt] -- docker run -it --rm ... <image> ...
+              [--anvil-image IMAGE] [--no-prompt] [--opening-message PATH]
+              -- docker run -it --rm ... <image> ...
 
 Tongs are sibling containers that must be orchestrated from the host (they are
 started alongside the anvil, not from inside it), which is why this wrapper sits
@@ -18,6 +19,7 @@ Package layout
 One module per concern, in the order a launch passes through them:
 
     cli         options, their defaults, and the entry point that sequences a run
+    opening     mounting the opening message file, and removing a private one after
     approval    the first-run gate for workspace-sourced tongs
     secretchan  resolving secret references, and the channel that delivers them
     docker      the one seam every docker invocation goes through
@@ -138,6 +140,14 @@ from .cli import (
 )
 from .docker import DockerCLI, DockerError
 from .errors import OrchestrationError, TerminationSignal
+from .opening import (
+    OPENING_MESSAGE_CONTAINER_PATH,
+    OpeningMessageError,
+    discard_opening_message_copy,
+    opening_message_args,
+    opening_message_dir,
+    opening_message_source,
+)
 from .orchestrate import (
     MCP_CONFIG_CONTAINER_PATH,
     MCP_FILE_ENV,
@@ -173,6 +183,12 @@ __all__ = [
     "DockerError",
     "OrchestrationError",
     "TerminationSignal",
+    "OPENING_MESSAGE_CONTAINER_PATH",
+    "OpeningMessageError",
+    "discard_opening_message_copy",
+    "opening_message_args",
+    "opening_message_dir",
+    "opening_message_source",
     "MCP_CONFIG_CONTAINER_PATH",
     "MCP_FILE_ENV",
     "check_tmux_socket_dir",
