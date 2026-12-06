@@ -72,7 +72,7 @@ Both org defaults are empty while `SWARMFORGE_ORG_CONFIG_ROOT` is. Every asset m
 
 Where a harness's config is merged from and where it lands; [Config layers](../configuration.md#config-layers) has the precedence and the per-harness directories.
 
-The first five are target-specific `?=` assignments on each `run_<harness>` rule, defaulted from that harness's `harness.mk`. An environment or command-line value replaces the default — so a `make` run from inside an anvil inherits `SWARMFORGE_CONFIG_DEST` and `SWARMFORGE_CONFIG_RESET` from the session around it.
+All five are target-specific `?=` assignments on each `run_<harness>` rule, defaulted from that harness's `harness.mk`. An environment or command-line value replaces the default — so a `make` run from inside an anvil inherits `SWARMFORGE_CONFIG_DEST` and `SWARMFORGE_CONFIG_RESET` from the session around it.
 
 | Variable | Default | What it does |
 | --- | --- | --- |
@@ -81,7 +81,6 @@ The first five are target-specific `?=` assignments on each `run_<harness>` rule
 | `SWARMFORGE_REPO_CONFIG_DIR` | per harness | Mounted at `/tmp/swarmforge-config/repo` when present. |
 | `SWARMFORGE_CONFIG_DEST` | per harness, below | Where the merge lands in the container. Empty skips the config phase. |
 | `SWARMFORGE_CONFIG_RESET` | per harness, below | `1` deletes the destination before merging. |
-| `OPENCODE_CONFIG_DIR` | `$(SWARMFORGE_DIR)/opencode` | OpenCode's repo config layer, which `SWARMFORGE_REPO_CONFIG_DIR` defaults to for `run_opencode`. |
 
 | Harness | Config destination | From `SWARMFORGE_CONFIG_DEST`? | Reset | From `SWARMFORGE_CONFIG_RESET`? |
 | --- | --- | --- | --- | --- |

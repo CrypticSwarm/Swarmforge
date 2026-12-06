@@ -6,7 +6,6 @@ DATA_DIR     ?= $(HOME)/.local/share/opencode
 OPENCODE_ARGS ?=
 # Optional OpenCode version pin (example: 1.4.14)
 OPENCODE_VERSION ?=
-OPENCODE_CONFIG_DIR ?= $(SWARMFORGE_DIR)/opencode
 
 PROFILE_FLAG :=
 ifneq ($(strip $(PROFILE)),)
@@ -25,13 +24,12 @@ OPENCODE_RUN_ARGS = $(PROFILE_FLAG) $(OPENCODE_ARGS)
 OPENCODE_WORKDIR_MODE =
 OPENCODE_USER_CONFIG_DIR = $(HOME)/.config/opencode
 OPENCODE_ORG_CONFIG_DIR = $(if $(strip $(SWARMFORGE_ORG_CONFIG_ROOT)),$(SWARMFORGE_ORG_CONFIG_ROOT)/.opencode,)
-OPENCODE_REPO_CONFIG_DIR = $(OPENCODE_CONFIG_DIR)
+OPENCODE_REPO_CONFIG_DIR =
 OPENCODE_CONFIG_DEST = $(ANVIL_HOME)/.config/opencode
 OPENCODE_CONFIG_RESET = 1
 # $$-escaped: these expand in the run_opencode recipe, not here.
 OPENCODE_MKDIRS = \
 	$$(SWARMFORGE_USER_CONFIG_DIR) \
-	$$(SWARMFORGE_REPO_CONFIG_DIR) \
 	$$(DATA_DIR)
 
 $(eval $(call harness_rules,opencode,OPENCODE))

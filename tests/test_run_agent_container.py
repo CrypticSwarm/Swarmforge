@@ -311,6 +311,17 @@ class MaskedAssetDirs(MakeRecipeCase):
         self.assertIn("/home/anvil/.agents/skills", masked)
 
 
+class RepoConfigMount(MakeRecipeCase):
+    """A repo config dir that exists is mounted read-only as the repo layer."""
+
+    def test_an_existing_repo_config_dir_is_mounted_read_only(self):
+        layer = os.path.join(self.tmp, "repo-layer")
+        os.makedirs(layer)
+        mounts = self.mounts(self.docker_argv(
+            "run_opencode", self.make_repo(), SWARMFORGE_REPO_CONFIG_DIR=layer))
+        self.assertIn("%s:/tmp/swarmforge-config/repo:ro" % layer, mounts)
+
+
 class CodexConfigMounts(MakeRecipeCase):
     """Codex config and native state use the writable persistent home."""
 

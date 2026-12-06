@@ -74,7 +74,7 @@ literal dollar signs in variable values require Make escaping (`$$`).
 | Docker | Reachable Linux daemon and available Buildx plugin; the optional smoke test exercises a project bind mount |
 | Harness images | Selected image tags exist on the active daemon; missing images include a build command |
 | Storage | Data, home, user-assets, and user-config directories are writable, or their nearest existing parent allows creation |
-| Config layers | Config directory paths are reported; absent optional org/repo layers warn |
+| Config layers | Config directory paths are reported; absent optional org/repo layers warn when a path is set |
 | Shared assets | Shared skills and commands directories exist and are readable |
 | Git | The mounted `GITCONFIG_FILE` contains `user.name` and `user.email`; values are not printed |
 | Environment file | An existing `ENV_FILE` is a readable file; contents are not printed |
