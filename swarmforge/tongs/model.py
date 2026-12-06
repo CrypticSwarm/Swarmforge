@@ -28,6 +28,8 @@ TRANSPORTS = frozenset({"http"})  # http only in v1 (stdio defeats the purpose)
 
 LABEL_TONG_NAME = "swarmforge.tong.name"
 LABEL_CONFIG_HASH = "swarmforge.tong.config-hash"
+# One foreground run's container, so a killed run's leftover can be found.
+LABEL_RUN_LAUNCH = "swarmforge.run.launch"
 
 ENV_PREFIX = "SWARMFORGE_TONG"
 

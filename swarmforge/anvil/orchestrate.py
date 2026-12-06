@@ -189,6 +189,40 @@ def ensure_mcp_harness_supported(merged, harness):
     )
 
 
+def _tong_git_dir_specs(name, defn, workspace):
+    """`_workspace_git_dir_specs` for tong `name`, warning and refusing under its name."""
+    try:
+        return _workspace_git_dir_specs(
+            defn, workspace,
+            warn=lambda message: tongs.warn("tong '%s': %s" % (name, message)))
+    except ValueError as exc:
+        raise OrchestrationError("tong '%s': %s" % (name, exc))
+
+
+def _tong_argv(name, defn, **options):
+    """`tongs.tong_run_argv`, with a refused definition as an `OrchestrationError`."""
+    try:
+        return tongs.tong_run_argv(name, defn, **options)
+    except ValueError as exc:
+        raise OrchestrationError("tong '%s': %s" % (name, exc))
+
+
+def _secret_wrapper(docker, defn, secrets):
+    """`(argv options, payload)` that run `defn` behind the secret FIFO wrapper.
+
+    The wrapper execs the tong's real entrypoint+command, read from the image
+    unless the definition declares them; `payload` is what to deliver.
+    """
+    image_entrypoint, image_cmd = docker.image_exec_config(defn["image"])
+    try:
+        target = tongs.resolve_exec_target(defn, image_entrypoint, image_cmd)
+    except ValueError as exc:
+        raise OrchestrationError(str(exc))
+    entrypoint, command = tongs.secret_inject_argv(target)
+    options = {"secret_channel": True, "entrypoint": entrypoint, "command": command}
+    return options, tongs.render_secret_exports(secrets)
+
+
 def _start_one_tong(docker, name, defn, *, container, network, alias,
                     resolver, workspace, label_hash, make_channel, volume_scope,
                     tmux_server=None, session_handle=None):
@@ -220,25 +254,17 @@ def _start_one_tong(docker, name, defn, *, container, network, alias,
     plain_env = plan["env"]
     secrets = plan["secrets"]
 
-    try:
-        git_dir_specs = _workspace_git_dir_specs(
-            defn, workspace,
-            warn=lambda message: tongs.warn("tong '%s': %s" % (name, message)))
-    except ValueError as exc:
-        raise OrchestrationError("tong '%s': %s" % (name, exc))
+    git_dir_specs = _tong_git_dir_specs(name, defn, workspace)
 
     def run_argv(**secret_wiring):
-        try:
-            return tongs.tong_run_argv(
-                name, defn,
-                container_name=container, network=network, alias=alias,
-                env=plain_env, label_hash=label_hash, workspace=workspace,
-                extra_mount_specs=git_dir_specs, volume_scope=volume_scope,
-                tmux_server=tmux_server, session_handle=session_handle,
-                **secret_wiring,
-            )
-        except ValueError as exc:
-            raise OrchestrationError("tong '%s': %s" % (name, exc))
+        return _tong_argv(
+            name, defn,
+            container_name=container, network=network, alias=alias,
+            env=plain_env, label_hash=label_hash, workspace=workspace,
+            extra_mount_specs=git_dir_specs, volume_scope=volume_scope,
+            tmux_server=tmux_server, session_handle=session_handle,
+            **secret_wiring,
+        )
 
     if not secrets:
         argv = run_argv()
@@ -246,16 +272,9 @@ def _start_one_tong(docker, name, defn, *, container, network, alias,
         docker.run_detached(argv)
         return
 
-    image_entrypoint, image_cmd = docker.image_exec_config(defn["image"])
-    try:
-        target = tongs.resolve_exec_target(defn, image_entrypoint, image_cmd)
-    except ValueError as exc:
-        raise OrchestrationError(str(exc))
-    entrypoint, command = tongs.secret_inject_argv(target)
-    payload = tongs.render_secret_exports(secrets)
-
+    secret_wiring, payload = _secret_wrapper(docker, defn, secrets)
     # Assembled before the rm_force below: a refused definition must remove nothing.
-    argv = run_argv(secret_channel=True, entrypoint=entrypoint, command=command)
+    argv = run_argv(**secret_wiring)
     try:
         docker.rm_force(container)
         docker.run_detached(argv)

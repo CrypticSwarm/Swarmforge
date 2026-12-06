@@ -307,6 +307,34 @@ class DockerArgvTests(unittest.TestCase):
         argv = tongs.tong_run_argv("g", def_of(NONE_TONG), container_name="c", network="n", alias="g")
         self.assertNotIn("swarmforge.tong.config-hash=", " ".join(argv))
 
+    def test_run_container_name_carries_the_launch(self):
+        self.assertEqual(tongs.run_container_name("my tool", "ab12"), "swarmforge-run-my-tool-ab12")
+        self.assertEqual(tongs.run_container_name("@@@", "ab12"), "swarmforge-run-ab12")
+
+    def test_run_argv_defaults_to_a_detached_run(self):
+        argv = tongs.tong_run_argv("g", def_of(NONE_TONG), container_name="c", network="n", alias="g")
+        self.assertEqual(argv[:3], ["docker", "run", "-d"])
+        self.assertNotIn("-w", argv)
+        self.assertNotIn(tongs.LABEL_RUN_LAUNCH, " ".join(argv))
+
+    def test_foreground_run_argv_creates_attachable(self):
+        for attach in ("i", "it"):
+            argv = tongs.tong_run_argv(
+                "g", def_of(NONE_TONG), container_name="c", network=None, alias=None,
+                attach=attach, launch_id="ab12", workdir="/workspace/infra",
+            )
+            self.assertEqual(argv[:5], ["docker", "create", "-" + attach, "--name", "c"])
+            self.assertNotIn("-d", argv)
+            self.assertNotIn("--network", argv)
+            self.assertIn("%s=ab12" % tongs.LABEL_RUN_LAUNCH, argv)
+            self.assertIn("%s=g" % tongs.LABEL_TONG_NAME, argv)
+            self.assertEqual(argv[argv.index("-w") + 1], "/workspace/infra")
+
+    def test_unknown_attach_mode_is_refused(self):
+        with self.assertRaises(ValueError):
+            tongs.tong_run_argv("g", def_of(NONE_TONG), container_name="c", network=None,
+                                alias=None, attach="t")
+
     def test_run_argv_injects_workspace_host_path_for_socket_tong(self):
         # The broker bind-mounts the workspace into the workers it spawns.
         defn = def_of(NONE_TONG)

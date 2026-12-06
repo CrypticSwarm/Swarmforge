@@ -67,6 +67,9 @@ class DockerCLI:
     def run_detached(self, argv):
         self._checked(argv)
 
+    def create(self, argv):
+        self._checked(argv)
+
     def inspect_state(self, container):
         """`{"running": bool, "label": str|None}` for a container, or None if absent."""
         completed = self._run(
@@ -235,26 +238,45 @@ class DockerCLI:
         container is not orphaned if `connect` or `start` fails before its `--rm`
         could fire.
         """
-        self._checked(tongs.to_create_argv(argv))
+        self.create(tongs.to_create_argv(argv))
         for network in extra_networks:
-            self._checked(["docker", "network", "connect", network, container])
+            self.network_connect(network, container)
+        return self.start_attached(container)
+
+    def start_attached(self, container, on_start=None):
+        """Start a created container attached to this terminal; return its exit code.
+
+        `on_start(client_running)`, if given, runs once the attached client is
+        launched and before the wait, so the container's first output is not
+        missed; `client_running()` is true while that client has not exited.
+        The container may not be running yet when it is called.
+        """
         return self._wait_foreground(
-            ["docker", "start", "--attach", "--interactive", container]
+            ["docker", "start", "--attach", "--interactive", container], on_start
         )
 
-    def _wait_foreground(self, argv):
+    def _wait_foreground(self, argv, on_start=None):
         """Run a foreground command, reaping it on any interrupt before re-raising.
 
         A SIGHUP/SIGTERM may have reached this process alone, so it is forwarded
         to the child, which gets `_FOREGROUND_STOP_GRACE_S` to exit before it is
         killed. The child is always reaped before the exception propagates, so
-        teardown never races a live client.
+        teardown never races a live client. Anything else `on_start` raises,
+        Ctrl-C included, gives the child the same grace, unsignalled, before it
+        is killed: the caller is expected to have ended its stream, and a client
+        left to exit restores the terminal it took.
         """
         try:
             proc = subprocess.Popen(argv)
         except OSError as exc:
-            raise DockerError("cannot run anvil %r: %s" % (argv[:2], exc))
+            raise DockerError("cannot run %r: %s" % (argv[:2], exc))
         try:
+            if on_start is not None:
+                try:
+                    on_start(lambda: proc.poll() is None)
+                except (Exception, KeyboardInterrupt):
+                    _wait_out_grace(proc)
+                    raise
             try:
                 return proc.wait()
             except KeyboardInterrupt:
@@ -262,15 +284,19 @@ class DockerCLI:
                 raise
         except TerminationSignal as exc:
             proc.send_signal(exc.signum)
-            try:
-                proc.wait(timeout=_FOREGROUND_STOP_GRACE_S)
-            except subprocess.TimeoutExpired:
-                pass
+            _wait_out_grace(proc)
             raise
         finally:
             if proc.poll() is None:
                 proc.kill()
             proc.wait()
+
+
+def _wait_out_grace(proc):
+    try:
+        proc.wait(timeout=_FOREGROUND_STOP_GRACE_S)
+    except subprocess.TimeoutExpired:
+        pass
 
 
 def _tcp_probe_argv(network, host, port, image):
