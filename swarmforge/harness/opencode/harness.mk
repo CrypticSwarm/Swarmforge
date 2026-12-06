@@ -2,7 +2,6 @@
 OPENCODE_IMG ?= opencode:local
 OPENCODE_CTR ?= opencode-$(PROJECT_NAME)
 PROFILE      ?=
-DATA_DIR     ?= $(HOME)/.local/share/opencode
 OPENCODE_ARGS ?=
 # Optional OpenCode version pin (example: 1.4.14)
 OPENCODE_VERSION ?=
@@ -14,7 +13,7 @@ endif
 
 OPENCODE_RUN_MOUNTS = \
 	$(SWARMFORGE_LAYER_MOUNTS) \
-	-v "$(DATA_DIR)":$(ANVIL_HOME)/.local/share/opencode
+	-v "$(OPENCODE_DATA_PATH)":$(ANVIL_HOME)/.local/share/opencode
 
 OPENCODE_RUN_ENV = \
 	$(SWARMFORGE_LAYER_ENV)
@@ -30,6 +29,6 @@ OPENCODE_CONFIG_RESET = 1
 # $$-escaped: these expand in the run_opencode recipe, not here.
 OPENCODE_MKDIRS = \
 	$$(SWARMFORGE_USER_CONFIG_DIR) \
-	$$(DATA_DIR)
+	$$(OPENCODE_DATA_PATH)
 
 $(eval $(call harness_rules,opencode,OPENCODE))

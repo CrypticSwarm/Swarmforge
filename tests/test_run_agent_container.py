@@ -9,6 +9,7 @@ that records the argv the recipe hands the launcher. Nothing is started; the
 assertions are about which `-v` flags the recipe builds.
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -25,7 +26,8 @@ MAKEFILE = os.path.join(REPO_ROOT, "Makefile")
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-from swarmforge import names, tongs  # noqa: E402  (needs the path above)
+from swarmforge import names, orgs, tongs  # noqa: E402  (needs the path above)
+from swarmforge.harness import names as harness_names  # noqa: E402
 
 DOCKER_STUB = "#!/bin/sh\nexit 0\n"
 
@@ -117,9 +119,9 @@ class MakeRecipeCase(unittest.TestCase):
             env=env, capture_output=True, text=True,
         )
 
-    def launcher_argv(self, target, project_dir, **environ):
+    def launcher_argv(self, target, project_dir, make_args=(), **environ):
         """The whole argv the recipe handed PYTHON, launcher path included."""
-        completed = self.run_make(target, project_dir, **environ)
+        completed = self.run_make(target, project_dir, make_args, **environ)
         self.assertEqual(
             completed.returncode, 0,
             "make failed:\n%s\n%s" % (completed.stdout, completed.stderr),
@@ -143,9 +145,9 @@ class MakeRecipeCase(unittest.TestCase):
         )
         return completed.stdout.strip()
 
-    def docker_argv(self, target, project_dir, **environ):
+    def docker_argv(self, target, project_dir, make_args=(), **environ):
         """The argv after the launcher's `--`, i.e. the anvil's `docker run`."""
-        recorded = self.launcher_argv(target, project_dir, **environ)
+        recorded = self.launcher_argv(target, project_dir, make_args, **environ)
         self.assertIn("--", recorded, "launcher argv had no `--` separator")
         return recorded[recorded.index("--") + 1:]
 
@@ -327,8 +329,59 @@ class RepoConfigMount(MakeRecipeCase):
         self.assertIn("%s:/tmp/swarmforge-config/repo:ro" % layer, mounts)
 
 
+class DataDir(MakeRecipeCase):
+    """Every harness mounts DATA_DIR, else its own dir under ~/.local/share.
+
+    A harness whose doctor-config reports a home dir mounts the dir's home/
+    as the whole home; any other mounts the dir as its ~/.local/share/<name>.
+    """
+
+    def data_mount(self, project, name, data_dir):
+        settings = json.loads(self.make_output("doctor-config_" + name, project))
+        if settings["home_dir"]:
+            return "%s/home:/home/anvil" % data_dir
+        return "%s:/home/anvil/.local/share/%s" % (data_dir, name)
+
+    def test_data_dir_replaces_the_default_for_every_harness(self):
+        project = self.make_repo()
+        data_dir = os.path.join(self.tmp, "data")
+        for name in harness_names():
+            default = orgs.shared_data_dir(self.home, name)
+            for make_args, environ in ((["DATA_DIR=" + data_dir], {}),
+                                       ((), {"DATA_DIR": data_dir})):
+                with self.subTest(harness=name, environment=bool(environ)):
+                    mounts = self.mounts(self.docker_argv(
+                        "run_" + name, project, make_args, **environ))
+                    self.assertIn(self.data_mount(project, name, data_dir), mounts)
+                    self.assertFalse([m for m in mounts if default in m], mounts)
+
+    def test_an_unset_data_dir_mounts_the_harness_default(self):
+        project = self.make_repo()
+        for name in harness_names():
+            with self.subTest(harness=name):
+                default = orgs.shared_data_dir(self.home, name)
+                mounts = self.mounts(self.docker_argv("run_" + name, project))
+                self.assertIn(self.data_mount(project, name, default), mounts)
+
+
 class RemovedVariables(MakeRecipeCase):
-    """A removed variable on the command line fails; in the environment it is ignored."""
+    """A removed variable fails wherever a user could have set it, unless it
+    names something else outside Swarmforge."""
+
+    PER_HARNESS_DIRS = ("CLAUDE_DATA_DIR", "CLAUDE_HOME_DIR", "CODEX_DATA_DIR",
+                        "CODEX_HOME_DIR", "GROK_DATA_DIR", "GROK_HOME_DIR")
+
+    def test_a_per_harness_dir_is_refused_from_the_command_line_and_environment(self):
+        project = self.make_repo()
+        for variable in self.PER_HARNESS_DIRS:
+            target = "run_" + variable.split("_")[0].lower()
+            for make_args, environ in ((["%s=/srv/x" % variable], {}),
+                                       ((), {variable: "/srv/x"})):
+                with self.subTest(variable=variable, environment=bool(environ)):
+                    completed = self.run_make(target, project, make_args, **environ)
+                    self.assertNotEqual(completed.returncode, 0)
+                    self.assertIn("%s was removed" % variable, completed.stderr)
+                    self.assertIn("set DATA_DIR", completed.stderr)
 
     def test_opencode_config_dir_on_the_command_line_is_refused(self):
         completed = self.run_make(

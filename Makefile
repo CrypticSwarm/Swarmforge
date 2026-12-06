@@ -4,6 +4,8 @@ SHELL := /bin/bash
 refuse_removed = $(foreach removed,$(1),$(if $(findstring |$(origin $(removed))|,|$(or $(3),command line)|),$(error $(removed) was removed: $(2))))
 # Every origin a user's own setting can have.
 USER_ORIGINS := environment|environment override|command line
+# Refuses a fragment's $(1)_DATA_DIR and $(1)_HOME_DIR, which DATA_DIR replaced.
+refuse_removed_dirs = $(call refuse_removed,$(1)_DATA_DIR $(1)_HOME_DIR,set DATA_DIR instead; the home dir is DATA_DIR/home,$(USER_ORIGINS))
 $(call refuse_removed,OPENCODE_CONFIG_DIR,set SWARMFORGE_REPO_CONFIG_DIR or use the user or org config layer)
 
 NETWORK      ?= opencode-net
@@ -18,11 +20,14 @@ ENV_FILE ?= $(PROJECT_DIR)/.swarmforge/env
 # Change the value to bust the install layer of the image being built.
 SWARMFORGE_HARNESS_INSTALL_BUST ?= 0
 
+# Every harness's data dir; harness_rules falls back to $(HOME)/.local/share/<harness>.
+DATA_DIR     ?=
+
 MODEL        ?=
 EVAL_MODEL   ?= $(MODEL)
 TEST_SKILL   ?=
-# DATA_DIR is opencode's data-dir knob, declared in its harness.mk fragment.
-TEST_DATA_DIR ?= $(DATA_DIR)
+# OPENCODE_DATA_PATH is defined by harness_rules for opencode.
+TEST_DATA_DIR ?= $(OPENCODE_DATA_PATH)
 TEST_ENABLE_JUDGE ?=
 TEST_TIMEOUT_S ?= 600
 DEBIAN_TAG   ?= trixie-slim
@@ -200,6 +205,8 @@ endef
 define harness_rules
 .PHONY: build_$(1) update_$(1) run_$(1) stop_$(1) name_$(1) doctor-config_$(1)
 
+$(2)_DATA_PATH = $$(or $$(DATA_DIR),$$(HOME)/.local/share/$(1))
+
 build_$(1):
 	docker build --target harness-runtime --build-arg AGENT=$(1)$(if $($(2)_EXTRA_BUILD_ARGS), $$($(2)_EXTRA_BUILD_ARGS)) --build-arg DEBIAN_TAG=$$(DEBIAN_TAG) --build-arg SWARMFORGE_HARNESS_INSTALL_BUST=$$(SWARMFORGE_HARNESS_INSTALL_BUST) -f "$$(SWARMFORGE_DIR)/anvil/Dockerfile" -t $$($(2)_IMG) "$$(SWARMFORGE_DIR)"
 
@@ -215,8 +222,8 @@ run_$(1) doctor-config_$(1): SWARMFORGE_CONFIG_RESET ?= $$($(2)_CONFIG_RESET)
 
 # Export resolved values without passing paths through shell syntax.
 doctor-config_$(1): export SWARMFORGE_DOCTOR_IMAGE = $$($(2)_IMG)
-doctor-config_$(1): export SWARMFORGE_DOCTOR_DATA_DIR = $$(if $$($(2)_DATA_DIR),$$($(2)_DATA_DIR),$$(DATA_DIR))
-doctor-config_$(1): export SWARMFORGE_DOCTOR_HOME_DIR = $$($(2)_HOME_DIR)
+doctor-config_$(1): export SWARMFORGE_DOCTOR_DATA_DIR = $$($(2)_DATA_PATH)
+doctor-config_$(1): export SWARMFORGE_DOCTOR_HOME_DIR = $$($(2)_HOME_PATH)
 doctor-config_$(1): export SWARMFORGE_DOCTOR_USER_CONFIG = $$(SWARMFORGE_USER_CONFIG_DIR)
 doctor-config_$(1): export SWARMFORGE_DOCTOR_ORG_CONFIG = $$(SWARMFORGE_ORG_CONFIG_DIR)
 doctor-config_$(1): export SWARMFORGE_DOCTOR_REPO_CONFIG = $$(SWARMFORGE_REPO_CONFIG_DIR)

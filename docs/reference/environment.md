@@ -4,7 +4,7 @@ Every knob, its default, and where it is read. The reasoning behind a knob is on
 
 Three kinds, set three different ways:
 
-- **Make variables** — `make run_claude CLAUDE_DATA_DIR=/srv/claude`, or exported before the call. Nearly all are `?=`, so either wins over the default.
+- **Make variables** — `make run_claude DATA_DIR=/srv/claude`, or exported before the call. Nearly all are `?=`, so either wins over the default.
 - **Host environment** — read by [`install.sh`](../installation.md), `bin/swarmforge`, or the launcher; exporting is the only way to set them.
 - **Container environment** — set for you, and read inside the anvil by the [lifecycle drivers](../development/architecture.md).
 
@@ -36,19 +36,20 @@ Read by every `run_<harness>` target.
 
 ## Per-harness storage and arguments
 
-| Harness | Image | Container | Data dir | Home dir | Extra arguments |
-| --- | --- | --- | --- | --- | --- |
-| [OpenCode](../harnesses/opencode.md) | `OPENCODE_IMG` = `opencode:local` | `OPENCODE_CTR` = `opencode-$(PROJECT_NAME)` | `DATA_DIR` = `$(HOME)/.local/share/opencode` | — | `OPENCODE_ARGS` |
-| [Claude Code](../harnesses/claude-code.md) | `CLAUDE_IMG` = `claude-code:local` | `CLAUDE_CTR` = `claude-$(PROJECT_NAME)` | `CLAUDE_DATA_DIR` = `$(HOME)/.local/share/claude` | `CLAUDE_HOME_DIR` = `$(CLAUDE_DATA_DIR)/home` | `CLAUDE_ARGS` |
-| [Grok Build CLI](../harnesses/grok.md) | `GROK_IMG` = `grok-build:local` | `GROK_CTR` = `grok-$(PROJECT_NAME)` | `GROK_DATA_DIR` = `$(HOME)/.local/share/grok` | `GROK_HOME_DIR` = `$(GROK_DATA_DIR)/home` | `GROK_ARGS` |
-| [Codex CLI](../harnesses/codex.md) | `CODEX_IMG` = `codex-cli:local` | `CODEX_CTR` = `codex-$(PROJECT_NAME)` | `CODEX_DATA_DIR` = `$(HOME)/.local/share/codex` | `CODEX_HOME_DIR` = `$(CODEX_DATA_DIR)/home` | `CODEX_ARGS` |
-
-`*_HOME_DIR` is what gets mounted at `/home/anvil`; `*_DATA_DIR` is only its parent. OpenCode has neither: `DATA_DIR` is mounted at `/home/anvil/.local/share/opencode` on its own.
+| Harness | Image | Container | Extra arguments |
+| --- | --- | --- | --- |
+| [OpenCode](../harnesses/opencode.md) | `OPENCODE_IMG` = `opencode:local` | `OPENCODE_CTR` = `opencode-$(PROJECT_NAME)` | `OPENCODE_ARGS` |
+| [Claude Code](../harnesses/claude-code.md) | `CLAUDE_IMG` = `claude-code:local` | `CLAUDE_CTR` = `claude-$(PROJECT_NAME)` | `CLAUDE_ARGS` |
+| [Grok Build CLI](../harnesses/grok.md) | `GROK_IMG` = `grok-build:local` | `GROK_CTR` = `grok-$(PROJECT_NAME)` | `GROK_ARGS` |
+| [Codex CLI](../harnesses/codex.md) | `CODEX_IMG` = `codex-cli:local` | `CODEX_CTR` = `codex-$(PROJECT_NAME)` | `CODEX_ARGS` |
 
 | Variable | Default | What it does |
 | --- | --- | --- |
+| `DATA_DIR` | `$(HOME)/.local/share/<harness>` | The launched harness's login and session state, for every harness. OpenCode mounts it at `/home/anvil/.local/share/opencode`; Claude Code, Grok and Codex mount its `home/` as the whole `/home/anvil`. [One per harness](../installation.md#multiple-aliases-workpersonal). |
 | `PROFILE` | empty | Becomes `--profile <name>` on OpenCode's command line, ahead of `OPENCODE_ARGS`. |
 | `*_ARGS` | empty | Appended to the harness binary's argv, word-split by the shell. |
+
+`CLAUDE_DATA_DIR`, `GROK_DATA_DIR`, `CODEX_DATA_DIR` and their `*_HOME_DIR` siblings were removed. Set from the environment or the command line, each is refused with a pointer to `DATA_DIR`.
 
 ## Asset layers
 
@@ -134,7 +135,7 @@ What each target runs is in [Testing](../development/testing.md).
 | `TEST_ENABLE_JUDGE` | empty | Non-empty adds `--enable-judge`. |
 | `TEST_SKILL` | empty | Non-empty adds `--skill <name>`. |
 | `TEST_TIMEOUT_S` | `600` | The per-scenario timeout. |
-| `TEST_DATA_DIR` | `$(DATA_DIR)` | The OpenCode data dir the eval container gets. |
+| `TEST_DATA_DIR` | `DATA_DIR`, else `$(HOME)/.local/share/opencode` | The OpenCode data dir the eval container gets. |
 | `FORCE_COLOR` | unset | Host environment. `make test-skills` passes `--color always` and forwards nothing, so `1` reaches a hand-run `scripts/skill_eval.py --color auto` only. |
 
 ## On the host

@@ -206,24 +206,43 @@ class DoctorTests(unittest.TestCase):
                 self.assertEqual(doctor.probe(["docker", "info"]).returncode, 1)
 
     def test_make_exports_actual_defaults_for_every_harness(self):
+        env = {key: value for key, value in os.environ.items() if key != "DATA_DIR"}
         for name in harness.names():
             with self.subTest(harness=name):
                 result = subprocess.run(doctor.make_command(REPO_ROOT, self.root, "doctor-config_" + name),
-                                        capture_output=True, text=True, check=True)
+                                        capture_output=True, text=True, check=True, env=env)
                 settings = json.loads(result.stdout)
                 self.assertTrue(settings["image"])
                 self.assertTrue(settings["data_dir"].endswith("/" + name))
                 if settings["home_dir"]:
                     self.assertEqual(settings["home_dir"], settings["data_dir"] + "/home")
 
+    def test_a_make_error_is_reported_with_the_failure(self):
+        os.environ["CLAUDE_HOME_DIR"] = str(self.root)
+        real_probe = doctor.probe
+
+        def probe(argv, **kwargs):
+            if "doctor-config_claude" in argv:
+                return real_probe(argv, **kwargs)
+            return self.fake_probe(argv, **kwargs)
+
+        with mock.patch.object(doctor, "probe", side_effect=probe), \
+                mock.patch.object(doctor.shutil, "which", return_value="/bin/tool"):
+            report = doctor.inspect(REPO_ROOT, self.root, ["claude"])
+        settings = self.check(report, "claude.settings")
+        self.assertEqual(settings.status, "FAIL")
+        self.assertEqual(settings.detail, "Could not resolve Makefile settings. CLAUDE_HOME_DIR "
+                         "was removed: set DATA_DIR instead; the home dir is DATA_DIR/home.")
+
     def test_make_export_preserves_environment_overrides_and_shell_characters(self):
         strange_path = str(self.root / "space ' dollar $ backtick ` quote \"")
-        env = dict(os.environ, CODEX_HOME_DIR=strange_path.replace("$", "$$"),
+        env = dict(os.environ, DATA_DIR=strange_path.replace("$", "$$"),
                    CODEX_IMG="custom:tag", SWARMFORGE_USER_CONFIG_DIR=strange_path.replace("$", "$$"))
         result = subprocess.run(doctor.make_command(REPO_ROOT, self.root, "doctor-config_codex"),
                                 capture_output=True, text=True, check=True, env=env)
         settings = json.loads(result.stdout)
-        self.assertEqual(settings["home_dir"], strange_path)
+        self.assertEqual(settings["data_dir"], strange_path)
+        self.assertEqual(settings["home_dir"], strange_path + "/home")
         self.assertEqual(settings["user_config"], strange_path)
         self.assertEqual(settings["image"], "custom:tag")
 

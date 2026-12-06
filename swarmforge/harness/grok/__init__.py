@@ -24,5 +24,5 @@ SPEC = HarnessSpec(
         "no emitter is defined, so the translator rejects grok as a target"
     ),
     extra_chown_paths=(),
-    org_settings={"data_dir": "GROK_DATA_DIR", "args": "GROK_ARGS"},
+    org_settings={"data_dir": "DATA_DIR", "args": "GROK_ARGS"},
 )

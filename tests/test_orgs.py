@@ -118,7 +118,7 @@ class MakeVariablesTests(unittest.TestCase):
             "DATA_DIR": "/d", "PROFILE": "work"})
         self.assertEqual(orgs.make_variables(org, "claude"), {
             "SWARMFORGE_ORG_CONFIG_ROOT": "/r", "GITCONFIG_FILE": "/g",
-            "CLAUDE_DATA_DIR": "/c", "CLAUDE_ARGS": "--model opus"})
+            "DATA_DIR": "/c", "CLAUDE_ARGS": "--model opus"})
 
     def test_an_empty_org_sets_nothing(self):
         self.assertEqual(orgs.make_variables(orgs.Org("solo", "/o"), "codex"), {})
