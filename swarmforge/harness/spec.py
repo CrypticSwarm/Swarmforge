@@ -3,12 +3,63 @@
 import dataclasses
 import os
 import shutil
+import stat
 import types
 
 OPENING_MESSAGE_FILE_ENV = "SWARMFORGE_OPENING_MESSAGE_FILE"
 
 # Well under Linux's 128 KiB limit on a single argv word.
 OPENING_MESSAGE_MAX_BYTES = 64 * 1024
+
+
+def decode_opening_message(data):
+    """The text of the opening message whose bytes are `data`.
+
+    Raises ValueError, never quoting the message, when it holds more than
+    OPENING_MESSAGE_MAX_BYTES, is not UTF-8, or holds a NUL byte, which no
+    argv word can carry.
+    """
+    if len(data) > OPENING_MESSAGE_MAX_BYTES:
+        raise ValueError(
+            "the opening message is over %d bytes" % OPENING_MESSAGE_MAX_BYTES)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError("the opening message is not UTF-8") from None
+    if "\x00" in text:
+        raise ValueError("the opening message holds a NUL byte")
+    return text
+
+
+def read_opening_message(path):
+    """The text of the opening-message file at `path`.
+
+    Raises ValueError, never quoting the file, when it cannot be read, is not
+    a regular file, or `decode_opening_message` refuses its contents. It is
+    opened without blocking, so a FIFO named here cannot hang the reader.
+    """
+    def unreadable(err):
+        return ValueError("cannot read the opening message %s: %s"
+                          % (path, err.strerror or err))
+
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError as err:
+        raise unreadable(err) from None
+    try:
+        regular = stat.S_ISREG(os.fstat(descriptor).st_mode)
+    except OSError as err:
+        os.close(descriptor)
+        raise unreadable(err) from None
+    if not regular:
+        os.close(descriptor)
+        raise ValueError("the opening message %s is not a regular file" % path)
+    try:
+        with os.fdopen(descriptor, "rb") as handle:
+            data = handle.read(OPENING_MESSAGE_MAX_BYTES + 1)
+    except OSError as err:
+        raise unreadable(err) from None
+    return decode_opening_message(data)
 
 
 @dataclasses.dataclass(frozen=True)

@@ -6,10 +6,11 @@ import os
 import unittest
 from unittest import mock
 
+from anvil_fixtures import OPENING_TEXT, private_tempdir, write_message
 from git_fixtures import LayoutCase
 from harness_fixtures import ORG_VARIABLES
 
-from swarmforge import cli, command
+from swarmforge import anvil, cli, command
 from swarmforge.cli import launch
 
 REAL_EXEC = launch.exec_make
@@ -135,6 +136,74 @@ class ProjectDirTests(LaunchCase):
                 os.environ["PWD"] = pwd
                 self.assertEqual(self.launch("opencode")[1][4],
                                  "PROJECT_DIR=" + self.repo)
+
+
+class OpeningMessageTests(LaunchCase):
+    """`-m` and `--message-file` hand make only the path of a private copy."""
+
+    def setUp(self):
+        super().setUp()
+        private_tempdir(self)
+        self.private = anvil.opening_message_dir()
+        self.copies = []
+
+        def exec_make(argv):
+            self.execs.append(argv)
+            name, _, path = argv[-1].partition("=")
+            if name == "OPENING_MESSAGE_FILE":
+                with open(path, "rb") as handle:
+                    self.copies.append((path, handle.read()))
+
+        patch = mock.patch.object(launch, "exec_make", exec_make)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def message_file(self, data=OPENING_TEXT.encode()):
+        return write_message(self.path("message"), data)
+
+    def assert_handed_over(self, *argv):
+        make = self.launch("claude", *argv)[1]
+        self.assertEqual(self.err.getvalue(), "")
+        self.assertEqual(make[:-1], self.launch("claude")[1])
+        ((path, data),) = self.copies
+        self.assertEqual(make[-1], "OPENING_MESSAGE_FILE=" + path)
+        self.assertEqual(os.path.dirname(path), self.private)
+        self.assertEqual(data, OPENING_TEXT.encode())
+        for word in make:
+            self.assertNotIn("start here", word)
+
+    def test_text_reaches_make_only_as_a_private_copy(self):
+        self.assert_handed_over("--message=" + OPENING_TEXT)
+
+    def test_a_file_reaches_make_only_as_a_private_copy(self):
+        self.assert_handed_over("--message-file", self.message_file())
+
+    def test_the_private_copy_is_removed_if_make_cannot_start(self):
+        with mock.patch.object(launch, "exec_make",
+                               side_effect=command.CommandError("no make")):
+            self.assertEqual(self.launch("claude", "-m", "hi"), (1, None))
+        self.assertEqual(os.listdir(self.private), [])
+
+    def test_a_refused_message_writes_nothing_and_never_quotes_it(self):
+        fifo = self.path("fifo")
+        os.mkfifo(fifo)
+        too_big = b"start here" * 7000
+        for argv in (("-m", "start here \udcff"),
+                     ("--message-file", self.message_file(too_big)),
+                     ("--message-file", self.message_file(b"start here \xff")),
+                     ("--message-file", self.message_file(b"start here \x00")),
+                     ("--message-file", fifo),
+                     ("--message-file", self.path("missing"))):
+            with self.subTest(argv=argv[0]):
+                self.err = io.StringIO()
+                self.assertEqual(self.launch("claude", *argv), (1, None))
+                self.assertRegex(self.err.getvalue(), r"\Aswarmforge: .*opening message")
+                self.assertNotIn("start here", self.err.getvalue())
+                self.assertFalse(os.path.exists(self.private))
+
+    def test_the_two_options_exclude_each_other(self):
+        code, _ = self.launch("claude", "-m", "hi", "--message-file", self.message_file())
+        self.assertEqual(code, 2)
 
 
 class RefusalTests(LaunchCase):

@@ -4,19 +4,26 @@ The text never rides a host command line, where `ps` shows it and a recipe's
 shell would expand it; only the file's path does. run-anvil mounts the file
 read-only at OPENING_MESSAGE_CONTAINER_PATH, names that path in
 OPENING_MESSAGE_FILE_ENV, and once the launch is over removes it if it is a
-private copy: a file in this user's own directory under the system temp dir.
+private copy: a file in this user's own directory under the system temp dir,
+where `swarmforge launch` writes one for each `-m` or `--message-file`.
 A file anywhere else is mounted the same way and never removed.
 """
 
 import os
+import secrets
 import stat
 
 from swarmforge.gitguard import UNSPELLABLE, spellable
-from swarmforge.harness.spec import OPENING_MESSAGE_FILE_ENV
+from swarmforge.harness.spec import (
+    OPENING_MESSAGE_FILE_ENV,
+    decode_opening_message,
+    read_opening_message,
+)
 from swarmforge.privatefile import (
     PrivateFileError,
     check_private_directory,
     user_temp_dir,
+    write_private_file,
 )
 
 OPENING_MESSAGE_CONTAINER_PATH = "/tmp/swarmforge-opening-message"
@@ -31,31 +38,43 @@ def opening_message_dir():
     return user_temp_dir("opening-message")
 
 
-def _check_readable_regular_file(path):
-    """Raise OpeningMessageError unless `path` opens for reading as a regular file.
-
-    Opened without blocking, so a FIFO named here cannot hang the launch.
-    """
+def check_opening_message(data):
+    """`data` if `decode_opening_message` accepts it; else raises OpeningMessageError."""
     try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
-        try:
-            regular = stat.S_ISREG(os.fstat(descriptor).st_mode)
-        finally:
-            os.close(descriptor)
-    except OSError as exc:
-        raise OpeningMessageError("cannot read the opening message %s (%s)"
-                                  % (path, exc.strerror or exc)) from None
-    if not regular:
-        raise OpeningMessageError(
-            "the opening message %s is not a regular file" % path)
+        decode_opening_message(data)
+    except ValueError as exc:
+        raise OpeningMessageError(str(exc)) from None
+    return data
+
+
+def read_opening_message_file(path):
+    """The UTF-8 bytes `read_opening_message` gives for `path`, refusing as OpeningMessageError."""
+    try:
+        return read_opening_message(path).encode("utf-8")
+    except ValueError as exc:
+        raise OpeningMessageError(str(exc)) from None
+
+
+def write_opening_message_copy(data):
+    """Write `data` to a new unguessable name in `opening_message_dir()`; its path.
+
+    A write that fails part way leaves no copy behind.
+    """
+    path = os.path.join(opening_message_dir(), "message-" + secrets.token_hex(16))
+    try:
+        write_private_file(path, check_opening_message(data))
+    except PrivateFileError as exc:
+        discard_opening_message_copy(path)
+        raise OpeningMessageError(str(exc)) from None
+    return path
 
 
 def opening_message_source(path):
-    """`path` made absolute, once it is a readable regular file a docker `-v` can name."""
+    """`path` made absolute, once a docker `-v` can name it and its message reads."""
     path = os.path.abspath(path)
     if not spellable(path):
         raise OpeningMessageError("the opening message %s %s" % (path, UNSPELLABLE))
-    _check_readable_regular_file(path)
+    read_opening_message_file(path)
     return path
 
 

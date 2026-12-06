@@ -472,6 +472,14 @@ class OpeningMessage(ExecuteCase):
 
         self.assertIn(missing, self.refused("codex", environ))
 
+    def test_a_fifo_or_directory_is_refused_without_blocking(self):
+        fifo = os.path.join(self.tmp, "fifo")
+        os.mkfifo(fifo)
+        for path in (fifo, self.tmp):
+            with self.subTest(path=path):
+                environ = self.env(**{spec.OPENING_MESSAGE_FILE_ENV: path})
+                self.assertIn("not a regular file", self.refused("codex", environ))
+
     def test_a_harness_that_waives_the_prompt_refuses_a_message(self):
         waived = fake_spec(
             opening_prompt=spec.Waiver("its CLI takes no prompt"))

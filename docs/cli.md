@@ -65,11 +65,18 @@ swarmforge launch claude --org acme
 swarmforge launch opencode TIMEZONE=UTC   # extra make variables
 swarmforge launch opencode -- -n          # make options go after --
 swarmforge launch claude --no-prompt      # never stop to ask for approval
+swarmforge launch claude -m "Fix the failing test"
+swarmforge launch codex --message-file task.md
+swarmforge launch opencode --message='-v is broken; look at the parser'
 ```
 
 `launch HARNESS` runs `make run_HARNESS PROJECT_DIR=$(pwd)` against this checkout's Makefile, replacing itself with make.
 When the directory belongs to an [org](orgs.md#which-org-applies), it adds [that org's variables](orgs.md#what-each-key-sets).
 `--no-prompt` adds `NO_PROMPT=1`, so a workspace tong that needs [approval](tongs/approval.md) refuses the launch instead of asking; use it when no one is at the terminal to answer.
+`-m TEXT` or `--message-file FILE` starts the harness with that text as its opening prompt; a message starting with `-` needs the `=` form, `--message=-...`.
+The text never reaches make's, run-anvil's or docker's command line: `launch` writes a private copy into a directory only you can write under the system temp dir, passes make only its path as `OPENING_MESSAGE_FILE`, and the copy is removed when the session ends.
+`-m TEXT` is still on `swarmforge`'s own command line, in `ps` until it hands over to make and in your shell history; `--message-file` keeps the text off every command line.
+A message over 64 KiB, one that is not UTF-8 or holds a NUL byte, and a FILE that is not a readable regular file are refused before anything starts.
 The `oc` alias that `install.sh` adds is `swarmforge launch opencode`, so make options need `--` there too: `oc -- -n`, while `oc TIMEZONE=UTC` works as before.
 
 ## Running a tong
