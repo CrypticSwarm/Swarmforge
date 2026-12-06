@@ -22,6 +22,7 @@ from .model import (
     TMUX_MOUNT,
     WORKSPACE_HOST_ENV,
     parse_gpus,
+    runs_as_host_user,
 )
 from .mounts import (
     DEFAULT_DOCKER_SOCKET,
@@ -157,6 +158,7 @@ def tong_run_argv(
     attach=None,
     launch_id=None,
     workdir=None,
+    host_user=None,
 ):
     """Full argv that creates one tong container: detached, or to start attached.
 
@@ -205,6 +207,9 @@ def tong_run_argv(
     `"it"` builds `docker create -i`/`-it` instead, for a container started
     attached; any other value is a `ValueError`. `launch_id` labels the
     container with `LABEL_RUN_LAUNCH` and `workdir` is its `-w`.
+
+    A `user: host` tong runs as `host_user`, from
+    `swarmforge.anvil.resolve_host_user`; None passes no `--user`.
     """
     if entrypoint is None and command is None:
         entrypoint, command = declared_run_override(defn)
@@ -230,6 +235,8 @@ def tong_run_argv(
         argv += ["--label", "%s=%s" % (LABEL_RUN_LAUNCH, launch_id)]
     if workdir:
         argv += ["-w", workdir]
+    if host_user and runs_as_host_user(defn):
+        argv += ["--user", host_user]
     if secret_channel:
         argv += ["--tmpfs", SECRET_FIFO_TMPFS]
     effective_env = dict(env or {})

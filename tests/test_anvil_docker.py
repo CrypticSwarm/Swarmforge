@@ -265,6 +265,20 @@ class DockerCLITests(unittest.TestCase):
         cli = launcher.DockerCLI(run=self._canned_run(1))
         self.assertIsNone(cli.network_aliases("c"))
 
+    def test_security_options_are_the_daemon_option_names(self):
+        info = b'["name=seccomp,profile=builtin","name=rootless","name=cgroupns"]\n'
+        cli = launcher.DockerCLI(run=self._canned_run(0, stdout=info))
+        self.assertEqual(cli.security_options(), {"seccomp", "rootless", "cgroupns"})
+
+    def test_security_options_are_empty_when_docker_info_fails(self):
+        def missing(argv, **kwargs):
+            raise FileNotFoundError(argv[0])
+
+        for run in (self._canned_run(1, stdout=b'["name=rootless"]'), missing,
+                    self._canned_run(0, stdout=b"null\n"),
+                    self._canned_run(0, stdout=b"not json")):
+            self.assertEqual(launcher.DockerCLI(run=run).security_options(), frozenset())
+
     def test_exec_stdin_feeds_payload_and_returns_exit_and_stderr(self):
         seen = {}
 

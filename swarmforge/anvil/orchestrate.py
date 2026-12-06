@@ -201,6 +201,30 @@ def _tong_git_dir_specs(name, defn, workspace):
         raise OrchestrationError("tong '%s': %s" % (name, exc))
 
 
+def resolve_host_user(docker, defns):
+    """The `--user` that runs each `user: host` tong in `defns` as the launcher's user.
+
+    `defns` maps tong names to definitions. None when none declares it, and
+    docker is not asked. A rootless daemon's container root already is the
+    invoking user, so it gets `0:0`, which also overrides an image's non-root
+    `USER`; any other daemon gets this process's `uid:gid`. Raises
+    `OrchestrationError` under userns-remap, where no container uid maps to
+    the invoking user.
+    """
+    names = sorted(name for name in defns if tongs.runs_as_host_user(defns[name]))
+    if not names:
+        return None
+    options = docker.security_options()
+    if "rootless" in options:
+        return "0:0"
+    if "userns" in options:
+        raise OrchestrationError(
+            "tong(s) %s declare 'user: %s', but the docker daemon remaps user "
+            "namespaces, so no container user is you and the files they write "
+            "would not be yours" % (", ".join(names), tongs.HOST_USER))
+    return "%d:%d" % (os.getuid(), os.getgid())
+
+
 def _tong_argv(name, defn, **options):
     """`tongs.tong_run_argv`, with a refused definition as an `OrchestrationError`."""
     try:
@@ -227,7 +251,7 @@ def _secret_wrapper(docker, defn, secrets):
 
 def _start_one_tong(docker, name, defn, *, container, network, alias,
                     resolver, workspace, label_hash, make_channel, volume_scope,
-                    tmux_server=None, session_handle=None):
+                    tmux_server=None, session_handle=None, host_user=None):
     """Start one tong container detached, delivering any secret env over a FIFO.
 
     Resolves the definition's secret references through `resolver` and splits the
@@ -242,7 +266,8 @@ def _start_one_tong(docker, name, defn, *, container, network, alias,
     the bytes live only in docker's API stream and the container kernel's pipe
     buffer -- never `-e`, argv, or disk.
 
-    `tmux_server` and `session_handle` pass through to `tongs.tong_run_argv`.
+    `tmux_server`, `session_handle` and `host_user` pass through to
+    `tongs.tong_run_argv`.
 
     Once the argv is assembled, any existing container of the same name is removed
     so a stale or stopped one is replaced cleanly -- but a definition the argv
@@ -265,7 +290,7 @@ def _start_one_tong(docker, name, defn, *, container, network, alias,
             env=plain_env, label_hash=label_hash, workspace=workspace,
             extra_mount_specs=git_dir_specs, volume_scope=volume_scope,
             tmux_server=tmux_server, session_handle=session_handle,
-            **secret_wiring,
+            host_user=host_user, **secret_wiring,
         )
 
     if not secrets:
@@ -288,7 +313,7 @@ def _start_one_tong(docker, name, defn, *, container, network, alias,
 
 def _ensure_shared_tong(docker, name, defn, *, container, network, alias,
                         resolver, workspace, label_hash, make_channel,
-                        volume_scope):
+                        volume_scope, host_user=None):
     """Start a `shared` tong, or reuse the running one, recreating it if stale.
 
     A `shared` tong is one long-lived container keyed by `shared_container_name`.
@@ -307,7 +332,7 @@ def _ensure_shared_tong(docker, name, defn, *, container, network, alias,
         docker, name, defn,
         container=container, network=network, alias=alias,
         resolver=resolver, workspace=workspace, label_hash=label_hash,
-        make_channel=make_channel, volume_scope=volume_scope,
+        make_channel=make_channel, volume_scope=volume_scope, host_user=host_user,
     )
 
 
@@ -396,8 +421,9 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
 
     Returns the anvil's exit code. Raises `OrchestrationError` if a tong never
     becomes ready (the anvil does not run against a half-up environment), a
-    `session` tong is discovered with no anvil `--name` to key the session by, or
-    the launcher's tmux server fails those checks, and `SecretResolutionError` if
+    `session` tong is discovered with no anvil `--name` to key the session by,
+    the launcher's tmux server fails those checks, or `resolve_host_user`
+    refuses, and `SecretResolutionError` if
     a secret reference cannot be resolved.
     """
     ensure_mcp_harness_supported(merged, opts.harness)
@@ -441,6 +467,8 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
             "join their isolated network"
         )
 
+    host_user = resolve_host_user(
+        docker, {name: merged[name]["definition"] for name in merged})
     volume_scopes = {
         name: tongs.volume_scope(merged[name]["source"], org_tongs_dir=org_tongs_dir,
                                  workspace=opts.workspace)
@@ -476,6 +504,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
                     label_hash=tongs.config_hash(defn), make_channel=make_channel,
                     volume_scope=volume_scopes[name],
                     tmux_server=tmux_server, session_handle=session_id,
+                    host_user=host_user,
                 )
                 probe_network = plan["network"]
             else:
@@ -495,7 +524,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
                     container=container, network=tong_network, alias=alias,
                     resolver=resolver, workspace=opts.workspace,
                     label_hash=tongs.config_hash(defn), make_channel=make_channel,
-                    volume_scope=volume_scopes[name],
+                    volume_scope=volume_scopes[name], host_user=host_user,
                 )
             ready_checks.append((name, defn, alias, container, probe_network))
         # Every tong has its secrets now; hold no provider output while the anvil runs.
@@ -631,6 +660,7 @@ def run_tong(name, defn, args, *, docker, resolver, workspace, cwd, volume_scope
         raise ValueError("run_tong needs a non-empty launch_id")
     if args:
         defn = dict(defn, command=list(args))
+    host_user = resolve_host_user(docker, {name: defn})
     plan = tongs.plan_tong_secrets(defn.get("env"), resolver)
     secrets = plan["secrets"]
     git_dir_specs = _tong_git_dir_specs(name, defn, workspace)
@@ -648,7 +678,7 @@ def run_tong(name, defn, args, *, docker, resolver, workspace, cwd, volume_scope
         alias=None, env=plan["env"], workspace=workspace,
         extra_mount_specs=git_dir_specs, volume_scope=volume_scope,
         attach="it" if stdin_isatty else "i", launch_id=launch_id, workdir=workdir,
-        **secret_wiring,
+        host_user=host_user, **secret_wiring,
     )
 
     def deliver(client_running):

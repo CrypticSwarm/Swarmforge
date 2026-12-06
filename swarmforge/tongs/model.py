@@ -48,6 +48,9 @@ WORKSPACE_HOST_ENV = "SWARMFORGE_WORKSPACE_HOST_PATH"
 # A tmux-socket tong's handle on the session it serves: the anvil's `--name`.
 SESSION_HANDLE_ENV = "SWARMFORGE_SESSION_HANDLE"
 
+# The one `user:` value: run as the user running the launcher.
+HOST_USER = "host"
+
 
 def is_launcher_env_name(name):
     """True if `name` is in the `LAUNCHER_ENV_PREFIX` namespace, which no definition may set.
@@ -69,6 +72,11 @@ def workspace_key(workspace):
 def is_run_tong(defn):
     """True if a definition declares `lifecycle: run`."""
     return isinstance(defn, dict) and defn.get("lifecycle") == RUN_LIFECYCLE
+
+
+def runs_as_host_user(defn):
+    """True if a definition declares `user: host`."""
+    return isinstance(defn, dict) and defn.get("user") == HOST_USER
 
 
 def warn(message):

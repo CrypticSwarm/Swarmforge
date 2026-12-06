@@ -330,6 +330,21 @@ class DockerArgvTests(unittest.TestCase):
             self.assertIn("%s=g" % tongs.LABEL_TONG_NAME, argv)
             self.assertEqual(argv[argv.index("-w") + 1], "/workspace/infra")
 
+    def test_user_host_tong_runs_as_the_given_host_user(self):
+        defn = dict(def_of(NONE_TONG), user="host")
+        argv = tongs.tong_run_argv("g", defn, container_name="c", network=None,
+                                   alias=None, host_user="1000:100")
+        self.assertEqual(argv[argv.index("--user") + 1], "1000:100")
+        self.assertLess(argv.index("--user"), argv.index(defn["image"]))
+
+    def test_user_flag_needs_both_the_field_and_a_host_user(self):
+        cases = ((def_of(NONE_TONG), "1000:100"),
+                 (dict(def_of(NONE_TONG), user="host"), None))
+        for defn, host_user in cases:
+            argv = tongs.tong_run_argv("g", defn, container_name="c", network=None,
+                                       alias=None, host_user=host_user)
+            self.assertNotIn("--user", argv, (defn, host_user))
+
     def test_unknown_attach_mode_is_refused(self):
         with self.assertRaises(ValueError):
             tongs.tong_run_argv("g", def_of(NONE_TONG), container_name="c", network=None,

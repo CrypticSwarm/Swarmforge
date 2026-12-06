@@ -403,6 +403,28 @@ class ValidationTests(unittest.TestCase):
         })
         self.assertEqual(errors, [])
 
+    def test_user_host_accepted_on_every_lifecycle(self):
+        for lifecycle in sorted(tongs.LIFECYCLES):
+            defn = self._base(lifecycle=lifecycle, user="host")
+            if lifecycle == tongs.RUN_LIFECYCLE:
+                del defn["readiness"]
+            self.assertEqual(tongs.validate_tong("t", defn), [], lifecycle)
+
+    def test_any_other_user_refused(self):
+        for user in ("root", "1000:1000", "Host", "", 1000, True, ["host"], {}):
+            self.assertEqual(
+                tongs.validate_tong("t", self._base(user=user)),
+                ["t: user %r must be 'host', the user running the launcher" % (user,)],
+                user)
+
+
+    def test_user_host_with_the_docker_socket_refused(self):
+        errors = tongs.validate_tong(
+            "t", self._base(user="host", mounts=["docker-socket:ro"]))
+        self.assertEqual(errors, ["t: user 'host' cannot mount 'docker-socket': --user "
+                                  "drops the docker group, so the socket would be "
+                                  "unreadable"])
+
 
 class RunLifecycleTests(unittest.TestCase):
     """A `run` tong serves no anvil, so it drops the anvil-facing fields."""

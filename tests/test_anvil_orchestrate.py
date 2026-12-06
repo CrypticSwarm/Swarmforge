@@ -133,8 +133,10 @@ class FakeDocker:
     results, so orchestration is tested without a docker daemon."""
 
     def __init__(self, states=None, ready=True, anvil_rc=0,
-                 image_config=(["app"], []), probe_error="refused", networks=None):
+                 image_config=(["app"], []), probe_error="refused", networks=None,
+                 security_options=()):
         self.calls = []
+        self._security_options = frozenset(security_options)
         self._states = states or {}
         self._ready = ready
         self._probe_error = probe_error
@@ -168,6 +170,10 @@ class FakeDocker:
         if self.wait_error is not None:
             raise self.wait_error
         return self._anvil_rc
+
+    def security_options(self):
+        self.calls.append(("security_options",))
+        return self._security_options
 
     def exec_stdin(self, container, command, payload, timeout=None):
         self.calls.append(("exec_stdin", container))
@@ -414,6 +420,18 @@ class RunWithTongsTests(unittest.TestCase):
         self.assertEqual(
             docker.anvil_argv[docker.anvil_argv.index("--network") + 1], "opencode-net"
         )
+
+    def test_host_user_tongs_run_as_the_launcher_after_one_daemon_check(self):
+        merged = dict(_merged("pg", dict(SESSION_PORT, user="host")),
+                      **_merged("log", dict(SHARED_NONE, user="host"), source=tongs.REPO))
+        docker = FakeDocker()
+        with mock.patch.object(os, "getuid", return_value=1234), \
+                mock.patch.object(os, "getgid", return_value=99):
+            self._run(docker, merged)
+        self.assertEqual(docker.calls.count(("security_options",)), 1)
+        self.assertEqual(len(docker.run_argvs), 2)
+        for argv in docker.run_argvs:
+            self.assertEqual(argv[argv.index("--user") + 1], "1234:99")
 
     def test_shared_tong_reused_when_running_and_hash_matches(self):
         defn = SHARED_OLLAMA
@@ -1547,6 +1565,23 @@ class RunTongTests(unittest.TestCase):
         for absent in ("-t", "--network", "--network-alias", "-w"):
             self.assertNotIn(absent, argv)
         self.assertEqual(argv[-2:], ["tool", "--help"])
+
+    def test_a_host_user_tong_runs_as_the_launcher_or_as_rootless_root(self):
+        # Rootless container root already is the invoking user; a host uid would map elsewhere.
+        for options, expected in (((), "1234:99"), (("rootless",), "0:0")):
+            docker = FakeDocker(security_options=options)
+            with mock.patch.object(os, "getuid", return_value=1234), \
+                    mock.patch.object(os, "getgid", return_value=99):
+                self._run(docker, defn=dict(RUN_TOOL, user="host"))
+            argv = docker.run_argvs[0]
+            self.assertEqual(argv[argv.index("--user") + 1], expected, options)
+            self.assertEqual(docker.calls.count(("security_options",)), 1)
+
+    def test_a_host_user_tong_is_refused_under_userns_remap(self):
+        docker = FakeDocker(security_options=("seccomp", "userns"))
+        with self.assertRaisesRegex(launcher.OrchestrationError, "tool.*remaps user"):
+            self._run(docker, defn=dict(RUN_TOOL, user="host"))
+        self.assertEqual(docker.run_argvs, [])
 
     def test_a_terminal_gets_a_tty(self):
         docker = FakeDocker()

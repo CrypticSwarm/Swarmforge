@@ -24,6 +24,7 @@ networks:                     # optional extra pre-existing networks to also joi
   - some-existing-net
 # entrypoint: [...]           # optional argv override of the image ENTRYPOINT
 # command: [...]              # optional argv override of the image CMD
+# user: host                  # optional: run as you rather than the image's user (see User)
 ```
 
 Required fields: `lifecycle`, `image`, and `interface` (with a valid `kind`); a [`run` tong](definitions.md#run-tongs) may leave out `interface`. Unknown keys are tolerated for forward compatibility.
@@ -104,6 +105,12 @@ Both are optional and passed to `docker run` as written. `gpus` grants the tong 
 Docker's other `--gpus` keys are deliberately refused. `driver=`, `capabilities=`, and `options=` can grant more than GPU access — `driver=cdi`, for one, injects any device registered on the host — and `count=` is redundant with a plain count.
 GPU access needs a docker host set up for GPU containers — the NVIDIA Container Toolkit on Linux; Docker Desktop's WSL 2 backend provides GPU support itself. Without it `docker run` fails and the launch stops.
 A workspace tong's GPU request is called out in its [approval prompt](approval.md).
+
+## User
+
+`user: host`, the only value, runs the tong as you, so what it writes into the workspace is yours rather than the image user's: docker gets the launcher's `--user <uid>:<gid>`, or `--user 0:0` under rootless docker, where container root already maps to you (the uid if `docker info` fails).
+A daemon with userns-remap maps no container user to you, so such a launch is refused, as is `user: host` with a `docker-socket` mount, since `--user` drops the docker group the socket needs.
+That uid may have no writable home in the image, so set `HOME` to a writable path such as `/tmp`.
 
 ## Example: a GPU model server
 
