@@ -92,7 +92,7 @@ The first five are target-specific `?=` assignments on each `run_<harness>` rule
 
 Each harness also has plain-`=` `<PREFIX>_`-named defaults in its fragment: `CLAUDE_USER_CONFIG_DIR=/srv/x` overrides one harness, the `SWARMFORGE_` name whichever is running.
 
-`scripts/skill_eval.py` sets its own `OPENCODE_CONFIG_DIR` inside the eval container: a throwaway directory assembled once per run from the checkout's `opencode/`, `skills/`, and `commands/`.
+`scripts/skill_eval.py` sets its own `OPENCODE_CONFIG_DIR` inside the eval container: a throwaway directory assembled once per run from `scripts/skill_eval_opencode.json` and the checkout's `skills/` and `commands/`.
 
 ## Building images
 
