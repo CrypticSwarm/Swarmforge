@@ -1,10 +1,9 @@
 # Claude Code
 
 `make run_claude` starts a Claude Code container with the same workspace and git-worktree mounting as `make run_opencode`.
-Claude state persists by mounting `$(CLAUDE_HOME_DIR)` to `/home/anvil`, keeping account/session files like `~/.claude/` and `~/.claude.json`.
+Claude state persists by mounting [`$DATA_DIR`](../reference/environment.md#per-harness-storage-and-arguments)`/home` (by default `~/.local/share/claude/home`) to `/home/anvil`, keeping account/session files like `~/.claude/` and `~/.claude.json`.
 The repo is mounted at a stable path derived from the git remote slug (with `/workspace` still mounted for compatibility), which groups sessions consistently across worktrees without host-specific absolute paths.
 
-- To reuse existing host-native Claude sessions directly, run with `CLAUDE_HOME_DIR=$HOME`.
 - Remote slugs map deterministically, e.g. `git@github.com:crypticswarm/Swarmforge.git` -> `/repos/crypticswarm/Swarmforge`.
 
 ## Claude config layering
@@ -25,7 +24,6 @@ The result never touches the host or the shared home: it is built at a container
 
 - The built file sits at command-line precedence, above the workspace's own `.claude/settings.json` and `settings.local.json` (both still load natively) — a key an org layer sets cannot be overridden from a checkout.
 - A key edited from inside a session (`/config`, the statusline-setup skill) lands in the container-local `settings.json` and dies with the container. Put it in a config layer instead.
-- Under `CLAUDE_HOME_DIR=$HOME`, your real `~/.claude/settings.json` is read as the user config layer and never written.
 
 A layer whose `settings.json` is not valid JSON, or not a JSON object, is skipped with a message on stderr; the rest of the layers still apply.
 

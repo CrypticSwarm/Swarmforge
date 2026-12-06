@@ -3,7 +3,7 @@
 `make run_codex` starts an [OpenAI Codex CLI](https://developers.openai.com/codex/cli) container with the same workspace, git-worktree, and repo-slug mounting as `make run_claude`.
 The image installs the official CLI via `curl -fsSL https://chatgpt.com/codex/install.sh | sh`.
 That release is a package rather than a lone binary -- `bin/codex` resolves ripgrep, `bwrap`, and a bundled zsh beside itself -- so it stays whole under `/opt/codex` and the installer's symlink is what lands on `PATH`.
-Codex state persists by mounting `$(CODEX_HOME_DIR)` to `/home/anvil`, keeping credentials, sessions, and the project trust levels a stable mount path keeps valid.
+Codex state persists by mounting [`$DATA_DIR`](../reference/environment.md#per-harness-storage-and-arguments)`/home` (by default `~/.local/share/codex/home`) to `/home/anvil`, keeping credentials, sessions, and the project trust levels a stable mount path keeps valid.
 
 Codex reads the repo-root `AGENTS.md` family natively from the git root down, so it picks up this repo's instructions with no extra config.
 Shared skills and commands arrive through the [asset pipeline](../configuration.md#asset-layers).

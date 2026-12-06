@@ -60,10 +60,7 @@ Other keys, such as `gitconfig` or a harness's `profile`, are added to the file 
 | --- | --- | --- |
 | `root` | `SWARMFORGE_ORG_CONFIG_ROOT` | The org config checkout, from which the org's [asset layers](configuration.md#asset-layers), [config layers](configuration.md#config-layers), and [tongs](tongs/README.md#where-definitions-live) derive. |
 | `gitconfig` | `GITCONFIG_FILE` | The git config mounted into the container, so commits carry the org's identity. |
-| `harnesses.claude.data_dir` | `CLAUDE_DATA_DIR` | Claude Code's container home and login. |
-| `harnesses.codex.data_dir` | `CODEX_DATA_DIR` | Codex CLI's container home and login. |
-| `harnesses.grok.data_dir` | `GROK_DATA_DIR` | Grok Build CLI's container home and login. |
-| `harnesses.opencode.data_dir` | `DATA_DIR` | OpenCode's data dir and login. |
+| `harnesses.<harness>.data_dir` | `DATA_DIR` | The harness's login and state: OpenCode's data dir, and the parent of the container home for the others. |
 | `harnesses.opencode.profile` | `PROFILE` | OpenCode's `--profile`. |
 | `harnesses.<harness>.args` | `CLAUDE_ARGS`, `CODEX_ARGS`, `GROK_ARGS`, `OPENCODE_ARGS` | Extra flags for the harness binary. |
 | `repos` | none | Which directories belong to the org; see below. |
@@ -76,7 +73,7 @@ The YAML reader strips a matching outer pair of quotes, so wrap a value that hol
 ### Data dirs
 
 A data dir holds a harness's login, history, and state, so it belongs to both a harness and an org.
-A harness the org does not list keeps its shared default, `~/.local/share/<harness>`, the same dir every org without its own uses.
+A harness the org does not list keeps its shared default, `~/.local/share/<harness>`, the same dir every org without its own uses, unless `DATA_DIR` is set in the environment.
 Giving a harness its own dir is a deliberate line in the org file, and a dir that is new means logging in again there.
 For a separate dir, `~/.local/share/<harness>-<org>` is the recommended name: it is the layout per-org aliases already use, so an existing dir is picked up as it is.
 The file always holds the full path.
@@ -143,7 +140,7 @@ Aliases like these:
 
 ```bash
 alias oca='make -C ~/Swarmforge run_opencode PROJECT_DIR=$(pwd) DATA_DIR=$HOME/.local/share/opencode-acme GITCONFIG_FILE=$HOME/.gitconfig-acme'
-alias cca='make -C ~/Swarmforge run_claude PROJECT_DIR=$(pwd) CLAUDE_DATA_DIR=$HOME/.local/share/claude-acme GITCONFIG_FILE=$HOME/.gitconfig-acme'
+alias cca='make -C ~/Swarmforge run_claude PROJECT_DIR=$(pwd) DATA_DIR=$HOME/.local/share/claude-acme GITCONFIG_FILE=$HOME/.gitconfig-acme'
 ```
 
 become one file holding the same paths, plus the repos they were run in:
