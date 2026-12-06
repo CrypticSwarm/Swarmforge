@@ -91,6 +91,8 @@ All five are target-specific `?=` assignments on each `run_<harness>` rule, defa
 
 Each harness also has plain-`=` `<PREFIX>_`-named defaults in its fragment: `CLAUDE_USER_CONFIG_DIR=/srv/x` overrides one harness, the `SWARMFORGE_` name whichever is running.
 
+`OPENCODE_CONFIG_DIR` is no longer a make variable. On the make command line it is refused with a pointer to `SWARMFORGE_REPO_CONFIG_DIR`; an exported value is ignored, since native OpenCode installs read that name.
+
 `scripts/skill_eval.py` sets its own `OPENCODE_CONFIG_DIR` inside the eval container: a throwaway directory assembled once per run from `scripts/skill_eval_opencode.json` and the checkout's `skills/` and `commands/`.
 
 ## Building images
