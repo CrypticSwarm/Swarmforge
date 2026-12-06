@@ -56,7 +56,7 @@ run target's config defaults and receives the org's variables as a launch does.
 Export overrides when invoking the CLI directly; Make command-line overrides also reach `make doctor` and `make setup`:
 
 ```bash
-CODEX_IMG=team-codex:local CODEX_HOME_DIR=/srv/codex/home swarmforge doctor --harness codex
+CODEX_IMG=team-codex:local DATA_DIR=/srv/codex swarmforge doctor --harness codex
 make doctor CODEX_IMG=team-codex:local DOCTOR_ARGS='--harness codex'
 ```
 
@@ -127,9 +127,9 @@ Without one, define multiple aliases that point at the same Swarmforge checkout 
 
 ```bash
 alias ocd='make -C PATH_TO_SWARMFORGE run_opencode PROJECT_DIR=$(pwd) DATA_DIR=$HOME/.local/share/opencode-work GITCONFIG_FILE=$HOME/.gitconfig-agent'
-alias ccd='make -C PATH_TO_SWARMFORGE run_claude PROJECT_DIR=$(pwd) CLAUDE_DATA_DIR=$HOME/.local/share/claude-work GITCONFIG_FILE=$HOME/.gitconfig-agent'
+alias ccd='make -C PATH_TO_SWARMFORGE run_claude PROJECT_DIR=$(pwd) DATA_DIR=$HOME/.local/share/claude-work GITCONFIG_FILE=$HOME/.gitconfig-agent'
 ```
 
 - `GITCONFIG_FILE` points at an agent-specific git config instead of `~/.gitconfig`.
-- Separate `CLAUDE_DATA_DIR`, `GROK_DATA_DIR`, and `CODEX_DATA_DIR` roots isolate work and personal logins and session state; `DATA_DIR` does the same for OpenCode.
+- Separate `DATA_DIR` roots isolate work and personal logins and session state, for every harness. Give each harness its own: Claude Code, Grok, and Codex mount `$DATA_DIR/home` as the whole container home. An exported `DATA_DIR` applies to every harness launched from that shell, so set it per alias instead.
 - Config layering uses `SWARMFORGE_USER_CONFIG_DIR`, `SWARMFORGE_ORG_CONFIG_DIR`, and `SWARMFORGE_REPO_CONFIG_DIR` (their defaults differ per harness — see [Config layers](configuration.md#config-layers)). Set `SWARMFORGE_ORG_CONFIG_ROOT=/path/to/org-repo` to resolve org defaults to each harness's own directory under that root.

@@ -2,7 +2,6 @@
 OPENCODE_IMG ?= opencode:local
 OPENCODE_CTR ?= opencode-$(PROJECT_NAME)
 PROFILE      ?=
-DATA_DIR     ?= $(HOME)/.local/share/opencode
 OPENCODE_ARGS ?=
 # Optional OpenCode version pin (example: 1.4.14)
 OPENCODE_VERSION ?=

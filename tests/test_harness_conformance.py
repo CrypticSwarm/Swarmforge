@@ -26,6 +26,7 @@ import dataclasses
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import sys
@@ -44,7 +45,7 @@ if REPO_ROOT not in sys.path:
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
-from swarmforge import harness, orgs
+from swarmforge import harness
 from swarmforge.harness import execute, init
 from swarmforge.harness.spec import (
     HarnessSpec,
@@ -54,7 +55,7 @@ from swarmforge.harness.spec import (
 )
 
 from harness_fixtures import read_file, redirected, staged, write_file
-from make_argv_fixtures import RUN_ARGV, make_assignments
+from make_argv_fixtures import MAKEFILE, RUN_ARGV, make_assignments
 
 # The layer variables every run target hands the container, whatever the harness.
 LAYER_VARS = (
@@ -122,9 +123,10 @@ def specs():
 
 HARNESS_PACKAGE_DIR = os.path.dirname(os.path.abspath(harness.__file__))
 
-def harness_mk_assignments(name):
+def harness_mk_assignments(name, operator=None):
     """Every value harness.mk assigns each variable, in file order."""
-    return make_assignments(os.path.join(HARNESS_PACKAGE_DIR, name, "harness.mk"))
+    return make_assignments(
+        os.path.join(HARNESS_PACKAGE_DIR, name, "harness.mk"), operator)
 
 
 class DescriptorContract(unittest.TestCase):
@@ -906,35 +908,43 @@ class RegistryLayout(unittest.TestCase):
 
 
 class OrgSettingsMakeInterface(unittest.TestCase):
-    """The org settings a spec declares are variables its harness.mk reads.
+    """The org settings a spec declares are variables the Makefile reads.
 
     A setting is delivered as a `VAR=value` override on the run target: a
-    variable harness.mk never defines is an override make accepts and nothing
-    reads, so the org's choice silently falls back to the shared default.
+    variable neither the Makefile nor harness.mk defines is an override make
+    accepts and nothing reads, so the org's choice silently falls back to the
+    shared default.
     """
 
-    def test_every_org_setting_names_a_variable_the_harness_mk_assigns_once(self):
+    def test_every_org_setting_names_a_variable_assigned_once(self):
         """Make keeps a variable's last assignment, so a second one would
-        quietly replace the default the next test reads."""
+        quietly replace the first one's default."""
+        shared = make_assignments(MAKEFILE)
         for name, spec in specs():
             assigned = harness_mk_assignments(name)
             for key, variable in spec.org_settings.items():
                 with self.subTest(harness=name, setting=key):
                     self.assertEqual(
-                        len(assigned.get(variable, [])), 1,
-                        "%s's %s sets %s, which harness.mk must assign once"
+                        len(shared.get(variable, []) + assigned.get(variable, [])), 1,
+                        "%s's %s sets %s, which make must assign once"
                         % (name, key, variable))
 
-    def test_the_data_dir_defaults_to_the_shared_layout(self):
-        """The data dir defaults to `$(HOME)/.local/share/<name>`, so a
-        per-org dir can be derived from the shared default by one rule for
-        every harness."""
+    def test_every_harness_reads_its_data_dir_from_DATA_DIR(self):
+        """One name for every harness, so a data dir given on the command
+        line or exported is never silently ignored by the harness launched."""
         for name, spec in specs():
             with self.subTest(harness=name):
-                variable = spec.org_settings["data_dir"]
+                self.assertEqual(spec.org_settings["data_dir"], "DATA_DIR")
+
+    def test_no_fragment_defaults_a_data_or_home_dir_with_a_conditional(self):
+        """A `?=` here is a per-harness override make takes from the
+        environment or command line, beside the one DATA_DIR."""
+        data_or_home = re.compile(r"(\w+_)?(DATA|HOME)_(DIR|PATH)")
+        for name in harness.names():
+            with self.subTest(harness=name):
                 self.assertEqual(
-                    harness_mk_assignments(name).get(variable),
-                    [orgs.shared_data_dir("$(HOME)", name)])
+                    [variable for variable in harness_mk_assignments(name, "?")
+                     if data_or_home.fullmatch(variable)], [])
 
     def test_the_args_default_to_empty(self):
         """An org's args are the harness's only extra flags, so a launch

@@ -150,6 +150,12 @@ def org_check(report, project, name):
     return resolution
 
 
+def _make_error(stderr):
+    """The last line make wrote to stderr, without its `file:line: ***` and `Stop.`."""
+    lines = [line for line in (stderr or "").splitlines() if line.strip()]
+    return lines[-1].split("*** ", 1)[-1].removesuffix("  Stop.") if lines else ""
+
+
 def _inspect_harness(report, checkout, project, harness, daemon_ok, resolution):
     """Check one harness using the Make settings a launch would resolve."""
     variables = orgs.launch_variables(resolution, harness, os.environ)
@@ -166,7 +172,8 @@ def _inspect_harness(report, checkout, project, harness, daemon_ok, resolution):
                 or not all(settings[key] for key in ("image", "data_dir", "user_config", "user_assets"))):
             raise ValueError()
     except (ValueError, AttributeError):
-        report.add(harness + ".settings", "FAIL", "Could not resolve Makefile settings.",
+        report.add(harness + ".settings", "FAIL",
+                   ("Could not resolve Makefile settings. " + _make_error(result.stderr)).strip(),
                    "Run make doctor-config_%s to inspect the configuration error." % harness)
         return
     report.settings[harness] = settings

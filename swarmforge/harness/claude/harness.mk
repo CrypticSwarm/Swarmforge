@@ -1,8 +1,9 @@
 # Claude Code's make interface for the targets harness_rules generates.
 CLAUDE_IMG  ?= claude-code:local
 CLAUDE_CTR  ?= claude-$(PROJECT_NAME)
-CLAUDE_DATA_DIR ?= $(HOME)/.local/share/claude
-CLAUDE_HOME_DIR ?= $(CLAUDE_DATA_DIR)/home
+$(call refuse_removed_dirs,CLAUDE)
+# The home dir doctor-config reports, mounted below.
+CLAUDE_HOME_PATH = $(DATA_DIR)/home
 CLAUDE_ARGS ?=
 
 CLAUDE_RUN_ENV = \
@@ -12,8 +13,8 @@ CLAUDE_RUN_ENV = \
 # Nothing under .claude is loaded as config: the pinned dir is container-local.
 # plugins/ remounts read-only so a session cannot rewrite the next one's code.
 CLAUDE_RUN_MOUNTS = \
-	-v "$(CLAUDE_HOME_DIR)":$(ANVIL_HOME) \
-	-v "$(CLAUDE_HOME_DIR)/.claude/plugins":$(ANVIL_HOME)/.claude/plugins:ro \
+	-v "$(DATA_DIR)/home":$(ANVIL_HOME) \
+	-v "$(DATA_DIR)/home/.claude/plugins":$(ANVIL_HOME)/.claude/plugins:ro \
 	$(SWARMFORGE_LAYER_MOUNTS)
 
 CLAUDE_EXTRA_BUILD_ARGS =
@@ -26,11 +27,11 @@ CLAUDE_CONFIG_DEST =
 CLAUDE_CONFIG_RESET = 0
 # $$-escaped: these expand in the run_claude recipe, not here.
 CLAUDE_MKDIRS = \
-	$$(CLAUDE_HOME_DIR) \
+	$$(DATA_DIR)/home \
 	$$(SWARMFORGE_USER_CONFIG_DIR) \
-	$$(CLAUDE_HOME_DIR)/.swarmforge \
-	$$(CLAUDE_HOME_DIR)/.swarmforge/skills \
-	$$(CLAUDE_HOME_DIR)/.swarmforge/command \
-	$$(CLAUDE_HOME_DIR)/.claude/plugins
+	$$(DATA_DIR)/home/.swarmforge \
+	$$(DATA_DIR)/home/.swarmforge/skills \
+	$$(DATA_DIR)/home/.swarmforge/command \
+	$$(DATA_DIR)/home/.claude/plugins
 
 $(eval $(call harness_rules,claude,CLAUDE))
