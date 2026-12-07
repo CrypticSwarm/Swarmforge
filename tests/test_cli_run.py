@@ -192,6 +192,35 @@ class ApprovalTests(RunCase):
         self.assertEqual(self.calls, [])
 
 
+class CloneRootTests(RunCase):
+    def setUp(self):
+        super().setUp()
+        self.root = self.path("layout")
+        self.init(self.root, branch="main")
+        os.chdir(self.root)
+        self.tong(os.path.join(self.root, ".swarmforge", "tongs"), "pulumi",
+                  WORKSPACE_RUN_TONG)
+
+    def test_a_worktree_at_plan_is_named_with_the_guards_reason(self):
+        git(os.path.join(self.root, ".git"), "worktree", "add", "-q", "-b", "topic",
+            os.path.join(self.root, "plan"))
+        self.assertEqual(self.swarmforge("--no-prompt", "pulumi"), 1)
+        self.assertIn("is a linked worktree of", self.err.getvalue())
+        self.assertNotIn("mkdir plan", self.err.getvalue())
+        self.assertEqual(self.calls, [])
+
+    def test_without_plan_a_workspace_tong_is_refused_before_the_gate(self):
+        for argv in (["--no-prompt", "pulumi"], ["pulumi"]):
+            with mock.patch("sys.stdin", io.StringIO("y\n")) as stdin:
+                self.assertEqual(self.swarmforge(*argv), 1)
+            # Nothing read: the approval prompt never ran.
+            self.assertEqual(stdin.tell(), 0)
+        self.assertIn("`mkdir plan && git -C plan init`", self.err.getvalue())
+        self.assertNotIn("fails closed", self.err.getvalue())
+        self.assertEqual(self.calls, [])
+        self.assertFalse(os.path.exists(self.path("assets", "approvals.json")))
+
+
 class OrgTests(RunCase):
     def setUp(self):
         super().setUp()

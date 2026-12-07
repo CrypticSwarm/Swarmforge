@@ -27,6 +27,7 @@ from swarmforge import anvil as launcher
 from swarmforge import tongs
 
 from anvil_fixtures import ANVIL_ARGV
+from git_fixtures import LayoutCase
 
 
 # The subprocess tests below drive the shim the Makefile launches.
@@ -557,6 +558,67 @@ class RunTongLaunchTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertEqual(sorted(started), ["shipper"])
             self.assertEqual(err.getvalue(), "")
+
+
+class CloneRootWithoutPlanLaunchTests(LayoutCase):
+    """At a clone root with no `plan`, valid workspace tongs are left out before the gate."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = self.path("repo")
+        self.init(self.root, branch="main")
+        self.tongs_dir = self.path("tongs")
+        os.makedirs(self.tongs_dir)
+        self.approvals = self.path("approvals.json")
+
+    def launch(self):
+        """`(tongs the orchestrator got, its anvil argv, stderr)` from `main`, which must pass."""
+        seen = []
+
+        def fake_run(merged, anvil_cmd, *args, **kwargs):
+            seen.append((merged, anvil_cmd))
+            return 0
+
+        err = io.StringIO()
+        with mock.patch.object(launcher.cli, "run_with_tongs", side_effect=fake_run), \
+                contextlib.redirect_stderr(err):
+            rc = launcher.main([
+                "--workspace-tongs", self.tongs_dir, "--workspace", self.root,
+                "--approvals", self.approvals, "--no-prompt", "--"] + ANVIL_ARGV)
+        self.assertEqual(rc, 0)
+        (call,) = seen
+        return call + (err.getvalue(),)
+
+    def test_an_unapproved_workspace_tong_is_left_out_and_the_anvil_runs(self):
+        with open(os.path.join(self.tongs_dir, "gh.yaml"), "w") as handle:
+            handle.write("lifecycle: session\nimage: x\ninterface:\n  kind: none\n"
+                         "readiness:\n  mode: none\nmounts:\n  - workspace\n")
+        merged, anvil_cmd, err = self.launch()
+        self.assertEqual((merged, anvil_cmd), ({}, ANVIL_ARGV))
+        self.assertIn("`mkdir plan && git -C plan init`", err)
+        self.assertIn("tong 'gh' mounts the workspace, so it is not started", err)
+        self.assertNotIn("fails closed", err)
+        self.assertFalse(os.path.exists(self.approvals))
+
+    def test_a_plan_git_guard_already_rejected_needs_no_second_word(self):
+        os.makedirs(os.path.join(self.root, "plan"))
+        self.assertEqual(self.launch()[2], "")
+
+    def test_an_invalid_tong_is_refused_by_validation_not_left_out(self):
+        for mounts in ("5", "\n  - workspace\n  - bogus"):
+            with open(os.path.join(self.tongs_dir, "bad.yaml"), "w") as handle:
+                handle.write("lifecycle: session\nimage: x\ninterface:\n  kind: none\n"
+                             "readiness:\n  mode: none\nmounts: %s\n" % mounts)
+            err = io.StringIO()
+            with mock.patch.object(launcher.cli, "run_with_tongs") as run, \
+                    contextlib.redirect_stderr(err):
+                rc = launcher.main(["--user-tongs", self.tongs_dir, "--workspace", self.root,
+                                    "--no-prompt", "--"] + ANVIL_ARGV)
+            self.assertEqual(rc, 1)
+            run.assert_not_called()
+            self.assertIn("tongs: bad: ", err.getvalue())
+            self.assertNotIn("not started", err.getvalue())
+            self.assertNotIn("Traceback", err.getvalue())
 
 
 _TERMINATION_SIGNALS = (signal.SIGHUP, signal.SIGTERM)
