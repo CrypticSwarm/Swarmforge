@@ -109,7 +109,7 @@ TONGS_LAYER_ARGS = \
 
 .PHONY: help build_harnesses build_broker gpu_stat clean test test-skills lint doctor setup
 
-# bin/git-guard prints the git-dir mounts per --target, one docker -v per line; its docstring has the why.
+# bin/git-guard prints the view's mode, then the git-dir mounts per --target, one docker -v per line; its docstring has the why.
 define run_agent_container
 	@docker rm -f "$(1)" >/dev/null 2>&1 || true
 	@set -euo pipefail; \
@@ -153,24 +153,33 @@ define run_agent_container
 			repo_slug="$$(basename "$$workspace_dir")"; \
 		fi; \
 		repo_mount_path="/repos/$$repo_slug"; \
-		workspace_path_mount=(-v "$$workspace_dir":"$$repo_mount_path"); \
 		workdir_flag=(-w "$$repo_mount_path"); \
 	elif [ -z "$(6)" ]; then \
-		workspace_path_mount=(); \
 		workdir_flag=(); \
 	else \
 		printf '%s\n' "Unsupported workdir mode: $(6)" >&2; \
 		exit 2; \
 	fi; \
-	git_guard_flags=(--workspace "$$workspace_dir" --target "$(WORKSPACE_MOUNT)"); \
+	git_guard_flags=(--view-mode --workspace "$$workspace_dir" --target "$(WORKSPACE_MOUNT)"); \
 	if [ -n "$${repo_mount_path:-}" ]; then git_guard_flags+=(--target "$$repo_mount_path"); fi; \
 	git_guard_flags+=(--worktree-at "$${repo_mount_path:-$(WORKSPACE_MOUNT)}"); \
 	git_dir_mounts=(); \
-	git_guard_specs="$$($(PYTHON) "$(SWARMFORGE_DIR)/bin/git-guard" "$${git_guard_flags[@]}")"; \
-	if [ -n "$$git_guard_specs" ]; then \
+	git_guard_output="$$($(PYTHON) "$(SWARMFORGE_DIR)/bin/git-guard" "$${git_guard_flags[@]}")"; \
+	{ \
+		IFS= read -r view_mode; \
 		while IFS= read -r git_guard_spec; do \
 			git_dir_mounts+=(-v "$$git_guard_spec"); \
-		done <<< "$$git_guard_specs"; \
+		done; \
+	} <<< "$$git_guard_output"; \
+	case "$$view_mode" in \
+		rw) view_suffix= ;; \
+		ro) view_suffix=:ro ;; \
+		*) printf '%s\n' "bin/git-guard reported view mode '$$view_mode', not ro or rw" >&2; exit 1 ;; \
+	esac; \
+	if [ -n "$${repo_mount_path:-}" ]; then \
+		workspace_path_mount=(-v "$$workspace_dir":"$$repo_mount_path$$view_suffix"); \
+	else \
+		workspace_path_mount=(); \
 	fi; \
 	set -x; \
 	$(PYTHON) "$(SWARMFORGE_DIR)/bin/run-anvil" \
@@ -191,7 +200,7 @@ define run_agent_container
 	  -e TZ="$(TIMEZONE)" \
 	  -e TERM -e COLORTERM \
 	  $(2) \
-	  -v "$$workspace_dir":"$(WORKSPACE_MOUNT)" \
+	  -v "$$workspace_dir":"$(WORKSPACE_MOUNT)$$view_suffix" \
 	  $${workspace_path_mount[@]+"$${workspace_path_mount[@]}"} \
 	  $(3) \
 	  $${git_dir_mounts[@]+"$${git_dir_mounts[@]}"} \

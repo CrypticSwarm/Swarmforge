@@ -17,7 +17,7 @@ REPO_ROOT = os.path.dirname(HERE)
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-from swarmforge import worktrees
+from swarmforge import gitguard, worktrees
 
 
 # Otherwise a developer's init.defaultBranch or signing key shapes these repos.
@@ -89,5 +89,24 @@ class LayoutCase(unittest.TestCase):
             return worktrees.clone(url, dest, branch=branch)
 
     def init(self, dest, branch=None):
+        # Not init_layout: its GIT_ENV would undo a test's own git config.
         with quiet():
             return worktrees.init(dest, branch=branch)
+
+
+def init_layout(dest, branch=None):
+    """`worktrees.init` at `dest` under `GIT_ENV`, for a test outside `LayoutCase`."""
+    with mock.patch.dict(os.environ, GIT_ENV), quiet():
+        return worktrees.init(dest, branch=branch)
+
+
+def source(spec):
+    return spec.split(":")[0]
+
+
+def destination(spec):
+    return spec.split(":")[1]
+
+
+def at_or_below(path, root):
+    return path == root or gitguard.is_inside(path, root)
