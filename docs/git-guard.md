@@ -21,7 +21,7 @@ A read-only mount over the record spells the checkout the way the session reache
 The host's record is neither written nor moved: `git worktree list` and `git worktree prune` read it on the host, where a container path reads as a worktree that has gone away.
 Only the workspace's own record is restated; the repository's other linked worktrees still read `prunable` inside the container, and a `git worktree prune` there — including one an automatic `gc` reaches — unlinks their registration files on the host until the read-only mounts stop it partway.
 
-A session launched at the root of a `swarmforge clone` or `init` layout, `repo/` itself rather than a worktree under it, gets `repo/.git` read-only as a whole, with nothing below it writable; the worktree checkouts beside it stay writable.
+A session launched at the root of a `swarmforge clone` or `init` layout, `repo/` itself rather than a worktree under it, gets `repo/.git` read-only as a whole, with nothing below it writable, and the worktree checkouts there at launch read-only too; `repo/plan/` is writable when it is a repository of its own.
 The guard recognizes the layout by `core.bare` in `repo/.git/config.worktree`.
 A worktree added on the host mid-session gets its git dir and `config.worktree` under `repo/.git`; none of the per-file guards computed at launch covers that git dir, but the read-only `.git` over it does.
 Its `.git` pointer file sits in its checkout instead, unguarded, and the root session can repoint it like any `.git` written into the workspace.

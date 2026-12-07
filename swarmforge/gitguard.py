@@ -2,15 +2,17 @@
 """Docker mounts that keep the anvil out of a repo's git configuration.
 
 Usage: git-guard --workspace DIR [--target CONTAINER_PATH]...
-                 [--worktree-at CONTAINER_PATH]
+                 [--worktree-at CONTAINER_PATH] [--view-mode]
 
 Prints one docker `-v` value per line (the caller supplies the `-v` itself), for
-the workspace mounted at each `--target`. Nothing is printed when the workspace
-is not a git repo.
+the workspace mounted at each `--target`. No mounts are printed when the
+workspace is not a git repo. With `--view-mode`, a first line of `ro` or `rw`
+comes before them: the mode `workspace_layout` reports for the workspace
+itself.
 
-The workspace is mounted read-write, but a few paths inside a git dir are not
-project files -- they are instructions the *host's* git obeys later, outside the
-container:
+A workspace reported `rw` is mounted read-write, but a few paths inside a git
+dir are not project files -- they are instructions the *host's* git obeys
+later, outside the container:
 
   * `config` -- aliases, `core.hooksPath`, `core.pager`, `core.sshCommand`,
     `core.fsmonitor`; several of these run a command on almost any git
@@ -77,9 +79,12 @@ skipped, and the walk never descends through one: otherwise a container that
 writes `.git/modules/x/HEAD` and points `.git/modules/x/config` at a host file
 would have the next session mount that file in for it to read.
 
-A workspace `is_clone_root` accepts gets its whole `.git` read-only, with
-nothing below it re-mounted writable, so the git dir of a worktree the host
-adds mid-session is covered too. The checkouts beside `.git` stay writable.
+A workspace `is_clone_root` accepts is a view rather than a repository, which
+`workspace_layout` reports read-only. The guard emits its `.git` read-only
+with nothing under it, the checkouts of the worktrees that exist at launch
+read-only along with their `.git` pointer files, and `plan/`, when that is a
+repository of its own, read-write at `<target>/plan` with the guard any
+checkout gets.
 
 Outside a clone root, everything else in a git dir stays writable -- objects,
 refs, index, logs -- so commits, branches and fetches work as usual. Writes that do land in config
@@ -124,6 +129,7 @@ cooperation -- the ones that fire on a bare `git status` in a repo the user has
 no reason to distrust.
 """
 
+import collections
 import hashlib
 import os
 import subprocess
@@ -147,16 +153,22 @@ WORKTREE_FILES = {"commondir": None}
 # Guarded only where `extensions.worktreeConfig` is on; an empty one is inert.
 WORKTREE_CONFIG = {"config.worktree": ""}
 
+# The directory at a clone root that holds the session's own repository.
+PLAN = "plan"
+
+Layout = collections.namedtuple("Layout", "view repository view_read_only")
+
 
 class UsageError(Exception):
     """The command line could not be parsed."""
 
 
 def parse_args(argv):
-    """Return (workspace, targets, worktree_at) from the command line."""
+    """Return (workspace, targets, worktree_at, view_mode) from the command line."""
     workspace = None
     targets = []
     worktree_at = None
+    view_mode = False
     index = 0
     while index < len(argv):
         token = argv[index]
@@ -178,12 +190,16 @@ def parse_args(argv):
             worktree_at = argv[index + 1].rstrip("/") or "/"
             index += 2
             continue
+        if token == "--view-mode":
+            view_mode = True
+            index += 1
+            continue
         raise UsageError("unrecognized argument: %s" % token)
     if not workspace:
         raise UsageError("--workspace is required")
     if not targets:
         raise UsageError("at least one --target is required")
-    return workspace, targets, worktree_at
+    return workspace, targets, worktree_at, view_mode
 
 
 # --- Reading the repo ---------------------------------------------------------
@@ -377,18 +393,20 @@ def submodule_checkout(git_dir, config):
     return os.path.realpath(os.path.join(git_dir, worktree))
 
 
+def git_dir_of(path):
+    """The git dir git finds for `path`, resolved through the filesystem, or None."""
+    found = git_output(path, "rev-parse", "--path-format=absolute", "--git-dir")
+    return os.path.realpath(found) if found else None
+
+
 def linked_worktree_git_dir(workspace, common, warn):
     """`workspace`'s own git dir when it is a linked worktree's, else None.
 
     Checked against the unresolved `<common>/worktrees`, so a symlinked
     `worktrees`, which the walk leaves unguarded, is refused, not mounted into.
     """
-    found = git_output(
-        workspace, "rev-parse", "--path-format=absolute", "--git-dir")
-    if not found:
-        return None
-    git_dir = os.path.realpath(found)
-    if git_dir == common:
+    git_dir = git_dir_of(workspace)
+    if git_dir is None or git_dir == common:
         return None
     if os.path.dirname(git_dir) != os.path.join(common, "worktrees"):
         warn(registration_refused(
@@ -411,6 +429,58 @@ def is_clone_root(workspace, common, warn):
     if not is_true(read_config(common, "config.worktree"), "core.bare"):
         return False
     return linked_worktree_git_dir(workspace, common, warn) is None
+
+
+def plan_repository(workspace, common, warn):
+    """`<workspace>/plan` if it is a repository of its own, else None.
+
+    It counts only when git resolves both its git dir and its common git dir
+    to `plan/.git` itself, a real directory: git skips an invalid `.git` and
+    follows a `commondir` or `gitdir:` file, which would land the guard on
+    the read-only `.git` or another repository. Anything else at that path is
+    reported, once per call.
+    """
+    plan = os.path.join(workspace, PLAN)
+    if not os.path.lexists(plan):
+        return None
+    own = os.path.join(plan, ".git")
+    real = not os.path.islink(plan) and not os.path.islink(own)
+    resolved = real and common_git_dir(plan, lambda message: None)
+    if real and os.path.isdir(own) and resolved == own \
+            and git_dir_of(plan) == own:
+        return plan
+    if real and os.path.isfile(own) and resolved == common:
+        reason = "is a linked worktree of %s" % common
+        if git_output(common, "symbolic-ref", "--short", "HEAD") == PLAN:
+            reason += " (a default branch named %s is checked out there)" % PLAN
+    else:
+        reason = "is not a repository of its own"
+    warn("%s %s; it is not mounted as the session's repository"
+         % (plan, reason))
+    return None
+
+
+def layout_of(workspace, common, warn):
+    """`workspace_layout` for a resolved workspace and its common git dir.
+
+    The one place a clone root is told from any other workspace.
+    """
+    if common is None or not is_clone_root(workspace, common, warn):
+        return Layout(workspace, workspace, False)
+    return Layout(workspace, plan_repository(workspace, common, warn), True)
+
+
+def workspace_layout(workspace, warn=None):
+    """`workspace`'s view, its writable repository or None, and the view's mode.
+
+    Delegates to `layout_of`. Anywhere but a clone root the view and the
+    repository are the workspace itself, writable. At a clone root the view
+    is the whole layout, read-only, and the repository is `plan/` when that
+    is a repository of its own.
+    """
+    report = warn or (lambda message: None)
+    workspace = os.path.realpath(workspace)
+    return layout_of(workspace, common_git_dir(workspace, report), report)
 
 
 def worktree_checkout_pointer(worktree_git_dir):
@@ -646,7 +716,8 @@ def build_mounts(workspace, targets, warn=None, worktree_at=None):
     def root_of(host):
         return workspace if is_inside(host, workspace) else outside
 
-    sealed = common if is_clone_root(workspace, common, warn) else None
+    layout = layout_of(workspace, common, warn)
+    sealed = common if layout.view_read_only else None
 
     # A directory precedes what hangs off it; the first spec per container wins.
     plan = []
@@ -705,9 +776,10 @@ def build_mounts(workspace, targets, warn=None, worktree_at=None):
 
     specs = {}
     for host, read_only in plan:
-        # A writable mount below a read-only git dir would reopen what it covers.
-        if not read_only and (host == sealed or is_inside(host, sealed)):
+        # A bind under a sealed `.git` pins an inode; a writable one reopens the view.
+        if is_inside(host, sealed):
             continue
+        read_only = read_only or sealed is not None
         for container in container_paths(host):
             if not mountable(container, warn):
                 continue
@@ -717,18 +789,35 @@ def build_mounts(workspace, targets, warn=None, worktree_at=None):
     for container, source in gitdir_records(
             workspace, common, targets, worktree_at, container_paths, warn):
         specs.setdefault(container, "%s:%s:ro" % (source, container))
+    if sealed and layout.repository:
+        inner = [os.path.join(target, PLAN) for target in targets]
+        for container in inner:
+            if mountable(container, warn):
+                specs.setdefault(
+                    container, "%s:%s" % (layout.repository, container))
+        for spec in build_mounts(layout.repository, inner, warn=warn):
+            source = spec.split(":")[0]
+            # Catches a `plan/.git` swapped after the check: only plan's own paths.
+            if source == layout.repository \
+                    or is_inside(source, layout.repository):
+                specs.setdefault(spec.split(":")[1], spec)
     return list(specs.values())
 
 
 def main(argv, out=sys.stdout, err=sys.stderr):
     try:
-        workspace, targets, worktree_at = parse_args(argv)
+        workspace, targets, worktree_at, view_mode = parse_args(argv)
     except UsageError as exc:
         err.write("git-guard: %s\n" % exc)
         return 2
 
     def warn(message):
         err.write("%s\n" % message)
+
+    if view_mode:
+        # Quiet: build_mounts reports whatever deciding the layout finds.
+        read_only = workspace_layout(workspace).view_read_only
+        out.write("%s\n" % ("ro" if read_only else "rw"))
 
     for spec in build_mounts(workspace, targets, warn=warn,
                              worktree_at=worktree_at):
