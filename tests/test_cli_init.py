@@ -34,11 +34,13 @@ class InitCase(unittest.TestCase):
     def main(self, argv):
         return cli.main(argv, out=self.out, err=self.err)
 
-    def fake_init(self, result="/repos/new/main", error=None):
-        def init(dest, branch=None):
+    def fake_init(self, result="/repos/new/main", error=None, note=None):
+        def init(dest, branch=None, warn=None):
             self.calls.append((dest, branch))
             if error is not None:
                 raise error
+            if note is not None:
+                warn(note)
             return result
         return mock.patch.object(worktrees, "init", init)
 
@@ -75,6 +77,12 @@ class OutputTests(InitCase):
             self.assertEqual(self.main(["init", "new"]), 0)
         self.assertEqual(self.out.getvalue(), "/repos/new/main\n")
         self.assertEqual(self.err.getvalue(), "")
+
+    def test_a_skipped_plan_is_noted_on_err_alone(self):
+        with self.fake_init("/repos/new/plan", note="plan skipped"):
+            self.assertEqual(self.main(["init", "new", "--branch", "plan"]), 0)
+        self.assertEqual(self.out.getvalue(), "/repos/new/plan\n")
+        self.assertEqual(self.err.getvalue(), "swarmforge: plan skipped\n")
 
     def test_a_git_failure_is_one_line_on_err(self):
         error = worktrees.GitError("git worktree add --orphan exited 129")

@@ -438,7 +438,8 @@ def plan_repository(workspace, common, warn):
     to `plan/.git` itself, a real directory: git skips an invalid `.git` and
     follows a `commondir` or `gitdir:` file, which would land the guard on
     the read-only `.git` or another repository. Anything else at that path is
-    reported, once per call.
+    reported, once per call, naming a default branch checked out at or under
+    it.
     """
     plan = os.path.join(workspace, PLAN)
     if not os.path.lexists(plan):
@@ -451,10 +452,12 @@ def plan_repository(workspace, common, warn):
         return plan
     if real and os.path.isfile(own) and resolved == common:
         reason = "is a linked worktree of %s" % common
-        if git_output(common, "symbolic-ref", "--short", "HEAD") == PLAN:
-            reason += " (a default branch named %s is checked out there)" % PLAN
     else:
         reason = "is not a repository of its own"
+    default = git_output(common, "symbolic-ref", "--short", "HEAD") or ""
+    if default == PLAN or default.startswith(PLAN + "/"):
+        reason += " (a default branch named %s is checked out at %s)" % (
+            default, os.path.join(workspace, default))
     warn("%s %s; it is not mounted as the session's repository"
          % (plan, reason))
     return None

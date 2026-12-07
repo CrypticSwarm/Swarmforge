@@ -38,11 +38,13 @@ class CloneCase(unittest.TestCase):
     def main(self, argv):
         return cli.main(argv, out=self.out, err=self.err)
 
-    def fake_clone(self, result="/repos/r/main", error=None):
-        def clone(url, dest, branch=None):
+    def fake_clone(self, result="/repos/r/main", error=None, note=None):
+        def clone(url, dest, branch=None, warn=None):
             self.calls.append((url, dest, branch))
             if error is not None:
                 raise error
+            if note is not None:
+                warn(note)
             return result
         return mock.patch.object(worktrees, "clone", clone)
 
@@ -97,6 +99,13 @@ class OutputTests(CloneCase):
             self.assertEqual(self.main(["clone", "https://h/o/r"]), 0)
         self.assertEqual(self.out.getvalue(), "/repos/r/main\n")
         self.assertEqual(self.err.getvalue(), "")
+
+    def test_a_skipped_plan_is_noted_on_err_alone(self):
+        with self.fake_guess("r"), \
+                self.fake_clone("/repos/r/plan", note="plan skipped"):
+            self.assertEqual(self.main(["clone", "https://h/o/r"]), 0)
+        self.assertEqual(self.out.getvalue(), "/repos/r/plan\n")
+        self.assertEqual(self.err.getvalue(), "swarmforge: plan skipped\n")
 
     def test_a_git_failure_is_one_line_on_err(self):
         error = worktrees.GitError("git fetch origin: repository not found")

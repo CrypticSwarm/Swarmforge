@@ -40,7 +40,7 @@ class CloneRootCase(LayoutCase):
     def setUp(self):
         super().setUp()
         self.root = self.path("repo")
-        self.init(self.root, branch=self.branch)
+        self.init(self.root, branch=self.branch, plan=False)
         self.common = os.path.join(self.root, ".git")
         self.plan = os.path.join(self.root, "plan")
         self.warnings = []
@@ -166,6 +166,16 @@ class PlanIsAWorktree(CloneRootCase):
         self.assert_no_repository(self.mounts())
         self.assertEqual(len(self.warnings), 1, self.warnings)
         self.assertIn("a default branch named plan", self.warnings[0])
+
+
+class PlanHoldsAWorktree(PlanIsAWorktree):
+    """`init --branch plan/x` checks the default branch out under `plan`."""
+
+    branch = "plan/x"
+
+    def test_it_is_no_repository_and_the_clash_is_named_once(self):
+        super().test_it_is_no_repository_and_the_clash_is_named_once()
+        self.assertIn("a default branch named plan/x", self.warnings[0])
 
 
 class PlanIsNotItsOwnRepository(CloneRootCase):
