@@ -69,6 +69,60 @@ def _workspace_git_dir_specs(defn, workspace, warn=None):
     return specs
 
 
+def session_repository(workspace, warn=None):
+    """`(source, missing)` for the tongs of a session at `workspace`.
+
+    `source` is the host directory a tong's `workspace` mount binds: the
+    session's repository from `gitguard.workspace_layout`, which is
+    `workspace` itself anywhere but a clone root. `missing` is None, or at a
+    clone root with no repository, why no tong can mount one: with the
+    command that adds `plan` when there is none, else naming the `plan` that
+    is not a repository of its own. `warn` gets the guard's reports only
+    then, so no other workspace hears from it here.
+    """
+    if not workspace:
+        return workspace, None
+    reports = []
+    layout = gitguard.workspace_layout(workspace, reports.append)
+    if not layout.view_read_only:
+        return workspace, None
+    if layout.repository:
+        return layout.repository, None
+    for report in reports if warn else ():
+        warn(report)
+    plan = os.path.join(layout.view, gitguard.PLAN)
+    if os.path.lexists(plan):
+        return None, ("%s is not a repository of its own, so no tong can "
+                      "mount the workspace" % plan)
+    return None, (
+        "%s has no %s repository, so no tong can mount the workspace; add "
+        "one there with `mkdir %s && git -C %s init`"
+        % (layout.view, gitguard.PLAN, gitguard.PLAN, gitguard.PLAN))
+
+
+def _needs_missing_repository(defn, missing):
+    """Whether `defn` mounts the workspace that `missing` says has no repository."""
+    return bool(missing) and tongs.mounts_word(defn, tongs.WORKSPACE_MOUNT)
+
+
+def leave_out_unsourced_tongs(merged, missing):
+    """`(startable, reasons)`: `merged` less each tong mounting a workspace `missing` rules out.
+
+    Callers run it before the approval gate, so nothing that will not start
+    is put up for approval. An invalid tong is kept, for validation to
+    refuse in its own words.
+    """
+    startable, reasons = {}, []
+    for name in sorted(merged):
+        defn = merged[name]["definition"]
+        if missing and not tongs.validate_tong(name, defn) \
+                and _needs_missing_repository(defn, missing):
+            reasons.append("tong '%s' mounts the workspace, so it is not started" % name)
+        else:
+            startable[name] = merged[name]
+    return startable, reasons
+
+
 def unsupported_tong_reasons(merged):
     """Reasons each discovered tong is outside what the launcher can start.
 
@@ -397,7 +451,9 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
     """Start the discovered tongs, run the anvil, and tear down session state.
 
     `merged` is the anvil's tongs, run tongs already left out, and may be empty;
-    unsupported tongs are refused before this runs.
+    unsupported tongs are refused before this runs, and so are those
+    `leave_out_unsourced_tongs` drops. A tong's `workspace` mount binds
+    `session_repository`'s source.
 
     Each tong's secret references are resolved through the provider CLIs in
     `providers` (the user-layer table) and delivered as env over the tong's
@@ -435,6 +491,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
     `SecretResolutionError` if a secret reference cannot be resolved.
     """
     ensure_mcp_harness_supported(merged, opts.harness)
+    tong_workspace, _ = session_repository(opts.workspace)
     resolver = make_secret_resolver(providers or {})
     base_network = tongs.anvil_option_value(anvil_cmd, "--network")
     session_id = tongs.anvil_option_value(anvil_cmd, "--name")
@@ -493,7 +550,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
                 _start_one_tong(
                     docker, name, defn,
                     container=container, network=plan["network"], alias=alias,
-                    resolver=resolver, workspace=opts.workspace,
+                    resolver=resolver, workspace=tong_workspace,
                     label_hash=tongs.config_hash(defn), make_channel=make_channel,
                     volume_scope=volume_scopes[name],
                     tmux_server=tmux_server, session_handle=session_id,
@@ -514,7 +571,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
                 _ensure_shared_tong(
                     docker, name, defn,
                     container=container, network=tong_network, alias=alias,
-                    resolver=resolver, workspace=opts.workspace,
+                    resolver=resolver, workspace=tong_workspace,
                     label_hash=tongs.config_hash(defn), make_channel=make_channel,
                     volume_scope=volume_scopes[name], host_user=host_user,
                 )
@@ -639,8 +696,9 @@ def run_tong(name, defn, args, *, docker, resolver, workspace, cwd, volume_scope
     alias: it joins the first of `networks:` at creation and the rest before
     it starts, or docker's default bridge without any. A tong mounting
     `workspace` starts in `cwd`'s place under that mount (see
-    `_workspace_workdir`). `resolver` is one `make_secret_resolver` built,
-    cleared once the secret payload is rendered.
+    `_workspace_workdir`), which binds the session's repository as
+    `run_with_tongs` does, or is refused without one. `resolver` is one
+    `make_secret_resolver` built, cleared once the secret payload is rendered.
 
     The client is started with `docker start --attach --interactive`; any
     secret env is delivered through `make_channel` once the container is
@@ -655,6 +713,11 @@ def run_tong(name, defn, args, *, docker, resolver, workspace, cwd, volume_scope
         raise ValueError("run_tong needs a non-empty launch_id")
     if args:
         defn = dict(defn, command=list(args))
+    # A backstop: `swarmforge run` has already reported and refused such a tong.
+    workspace, missing = session_repository(workspace)
+    if _needs_missing_repository(defn, missing):
+        raise OrchestrationError(
+            "tong '%s' mounts the workspace, so it is not started: %s" % (name, missing))
     host_user = resolve_host_user(docker, {name: defn})
     plan = tongs.plan_tong_secrets(defn.get("env"), resolver)
     secrets = plan["secrets"]
