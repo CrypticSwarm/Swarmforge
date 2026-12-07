@@ -77,8 +77,12 @@ skipped, and the walk never descends through one: otherwise a container that
 writes `.git/modules/x/HEAD` and points `.git/modules/x/config` at a host file
 would have the next session mount that file in for it to read.
 
-Everything else in a git dir stays writable -- objects, refs, index, logs -- so
-commits, branches and fetches work as usual. Writes that do land in config
+A workspace `is_clone_root` accepts gets its whole `.git` read-only, with
+nothing below it re-mounted writable, so the git dir of a worktree the host
+adds mid-session is covered too. The checkouts beside `.git` stay writable.
+
+Outside a clone root, everything else in a git dir stays writable -- objects,
+refs, index, logs -- so commits, branches and fetches work as usual. Writes that do land in config
 report `could not write config file ...: Device or resource busy`, which is the
 point; note that git treats failing to record branch tracking as non-fatal, so
 `git push -u` and `git switch <remote-branch>` still exit 0 and still say they
@@ -86,11 +90,12 @@ set up tracking that is not there.
 
 Where this stops:
 
-  * Only git dirs that exist when the session starts are covered. A repo the
-    agent clones or `git init`s inside the workspace, or a submodule or worktree
-    it adds mid-session, has an ordinary writable config and hooks -- as does an
-    unrelated checkout already vendored inside the workspace, which is not
-    reachable from the workspace's own git dir and is not searched for. Note
+  * Outside a clone root's `.git`, only git dirs that exist when the session
+    starts are covered. A repo the agent clones or `git init`s inside the
+    workspace, or a submodule or worktree it adds mid-session, has an
+    ordinary writable config and hooks -- as does an unrelated checkout
+    already vendored inside the workspace, which is not reachable from the
+    workspace's own git dir and is not searched for. Note
     what that allows: a `.git` written into an existing subdirectory shadows
     the guarded repo for anything run from inside that directory, is invisible
     to `git status`, `git clean` and `git diff` at the root (git skips entries
@@ -212,14 +217,14 @@ def common_git_dir(workspace, warn):
     return os.path.realpath(found)
 
 
-def read_config(git_dir):
-    """A repository git dir's own config as a dict, or {}.
+def read_config(git_dir, name="config"):
+    """A repository git dir's own config file `name` as a dict, or {}.
 
     NUL-separated so a value carrying a newline cannot pass itself off as
     another setting -- the config of a fabricated git dir is not trustworthy
     input. Keys arrive lowercased, as `git config --list` reports them.
     """
-    config = os.path.join(git_dir, "config")
+    config = os.path.join(git_dir, name)
     if not os.path.isfile(config):
         return {}
     listed = git_output(git_dir, "config", "--file", config, "--list", "-z")
@@ -391,6 +396,21 @@ def linked_worktree_git_dir(workspace, common, warn):
             % (workspace, common)))
         return None
     return git_dir
+
+
+def is_clone_root(workspace, common, warn):
+    """True if `workspace` is the root of a `clone`/`init` layout.
+
+    The layout `swarmforge.worktrees` builds: `<workspace>/.git` is the common
+    git dir, bare by its `config.worktree`, and the workspace is no worktree.
+    """
+    if common != os.path.join(workspace, ".git"):
+        return False
+    if not worktree_config_enabled(read_config(common)):
+        return False
+    if not is_true(read_config(common, "config.worktree"), "core.bare"):
+        return False
+    return linked_worktree_git_dir(workspace, common, warn) is None
 
 
 def worktree_checkout_pointer(worktree_git_dir):
@@ -626,6 +646,8 @@ def build_mounts(workspace, targets, warn=None, worktree_at=None):
     def root_of(host):
         return workspace if is_inside(host, workspace) else outside
 
+    sealed = common if is_clone_root(workspace, common, warn) else None
+
     # A directory precedes what hangs off it; the first spec per container wins.
     plan = []
 
@@ -656,7 +678,7 @@ def build_mounts(workspace, targets, warn=None, worktree_at=None):
             warn(bare_flip_warning(repository))
         if repository != workspace:
             # A bare repo is its own workspace mount, already a mount point.
-            guard(repository, False)
+            guard(repository, repository == sealed)
         for path in guarded_paths(repository, REPOSITORY_FILES,
                                   REPOSITORY_DIRS, worktree_config, warn):
             guard(path, True)
@@ -683,6 +705,9 @@ def build_mounts(workspace, targets, warn=None, worktree_at=None):
 
     specs = {}
     for host, read_only in plan:
+        # A writable mount below a read-only git dir would reopen what it covers.
+        if not read_only and (host == sealed or is_inside(host, sealed)):
+            continue
         for container in container_paths(host):
             if not mountable(container, warn):
                 continue
