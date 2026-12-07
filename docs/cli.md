@@ -22,13 +22,16 @@ Both print the worktree they created and nothing else on stdout, so `cd "$(swarm
 `--branch` names the branch to check out instead of the remote's default, and for `init` the name to use instead of `init.defaultBranch`.
 `clone --org NAME` also lists the new repo in [org](orgs.md#repos) `NAME`, named for `PATH`; anything that would stop the listing is refused before cloning.
 
-The result is the repository with its branches checked out beside it:
+The result is the repository with its branches checked out beside it, and an empty repository of its own at `plan/` for a session [launched at the clone root](cli.md#launching-at-a-clone-root):
 
 ```
 repo/
   .git/    the repository, shared by every worktree
   main/    a checkout of main
+  plan/    a separate repository, the one a session at repo/ writes to
 ```
+
+When the default branch's worktree would sit at or under `plan/`, as a branch named `plan` does, `clone` and `init` create no `plan/` and say so on stderr.
 
 `repo/main` is an ordinary working copy: it tracks `origin/main`, and `git fetch`, `git pull`, and `git push` work there as they do in a clone.
 Add a branch from inside it with `git worktree add -b feature ../feature`, which puts the checkout at `repo/feature`; a slashed name nests, so `release/1.0` lands at `repo/release/1.0`.
@@ -124,6 +127,24 @@ So `oc` works from repo roots, subdirectories, and linked worktrees such as `rep
 A session launched in a worktree sees that one branch.
 The layout is safe under the [git guard](git-guard.md).
 
+## Launching at a clone root
+
 Launching at the root of a `clone` or `init` layout, `repo/` itself, starts a session that sees every worktree beside it.
-There `repo/` is [read-only](git-guard.md) as a whole, `repo/.git` and worktrees added on the host mid-session included, so it reads history and files but commits nothing there; commit from a session launched in the worktree.
-Only `repo/plan/` is writable, when it is a repository of its own.
+`repo/` is [read-only](git-guard.md) as a whole, worktrees the host adds mid-session included.
+The session can run `git log` and `git worktree list` there but commits nothing to the code repository; commit from a session launched in the worktree.
+
+`repo/plan/`, the session's own repository, is the one writable path, and the session commits there.
+A tong that mounts `workspace`, such as one you define to sign or push commits, mounts `repo/plan/` instead of `repo/`, so it acts on the plan repository.
+`clone` and `init` create `plan/`; for a layout without one, run this on the host in `repo/`:
+
+```bash
+mkdir plan && git -C plan init
+```
+
+`plan/` starts with no remote, and its config is read-only in the session, so add one on the host, also in `repo/`:
+
+```bash
+git -C plan remote add origin URL
+```
+
+Without `plan/` as a repository of its own, the session starts with nothing writable, and the launcher says why and leaves out every tong that mounts `workspace`; `swarmforge run` refuses to run one there.

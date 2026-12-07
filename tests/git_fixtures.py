@@ -88,16 +88,32 @@ class LayoutCase(unittest.TestCase):
         with quiet():
             return worktrees.clone(url, dest, branch=branch)
 
-    def init(self, dest, branch=None):
+    def init(self, dest, branch=None, plan=True):
         # Not init_layout: its GIT_ENV would undo a test's own git config.
         with quiet():
-            return worktrees.init(dest, branch=branch)
+            path = worktrees.init(dest, branch=branch)
+        if not plan:
+            _drop_plan(dest)
+        return path
 
 
-def init_layout(dest, branch=None):
+def _drop_plan(dest):
+    """Remove the `plan` repository the build added at `dest`.
+
+    For a test that decides what `plan` holds, or that there is none.
+    """
+    plan = os.path.join(dest, gitguard.PLAN)
+    if os.path.isdir(os.path.join(plan, ".git")):
+        shutil.rmtree(plan)
+
+
+def init_layout(dest, branch=None, plan=True):
     """`worktrees.init` at `dest` under `GIT_ENV`, for a test outside `LayoutCase`."""
     with mock.patch.dict(os.environ, GIT_ENV), quiet():
-        return worktrees.init(dest, branch=branch)
+        path = worktrees.init(dest, branch=branch)
+    if not plan:
+        _drop_plan(dest)
+    return path
 
 
 def source(spec):

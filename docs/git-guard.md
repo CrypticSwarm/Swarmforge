@@ -10,7 +10,7 @@ The placeholders are inert, though a repo that gains a `commondir` starts answer
 In a bare git dir the `commondir` placeholder is not inert: git takes any git dir holding one for a linked worktree's and ignores `core.bare`, so a bare `repo/.git` with sibling worktrees reads as a checkout of `repo/`, where `git status` lists the worktrees as untracked and `git clean` would remove them.
 The guard warns and prints the fix, which moves `core.bare` into `config.worktree` under `extensions.worktreeConfig`; git reads that file after deciding, so the repo stays bare and its worktrees stay checkouts.
 `swarmforge clone` and `swarmforge init` apply it at creation, so a layout they build stays bare under the guard.
-Outside a clone root's `.git` (below), only git dirs that exist when the session starts are covered — a repo the agent clones or `git init`s inside the workspace, or an unrelated checkout vendored there, is not.
+Wherever the workspace is writable, only git dirs that exist when the session starts are covered — a repo the agent clones or `git init`s inside the workspace, or an unrelated checkout vendored there, is not.
 A `.git` written into an existing subdirectory shadows the guarded repo for anything run from inside that directory: `git status` at the root neither reports it nor executes it, and a git-aware shell prompt or editor entering the directory is enough to run what its config says. `safe.directory`, git's gate for this, keys on ownership, and the container runs as your own uid.
 
 When the workspace is a linked worktree, one mount goes the other way.
@@ -21,12 +21,17 @@ A read-only mount over the record spells the checkout the way the session reache
 The host's record is neither written nor moved: `git worktree list` and `git worktree prune` read it on the host, where a container path reads as a worktree that has gone away.
 Only the workspace's own record is restated; the repository's other linked worktrees still read `prunable` inside the container, and a `git worktree prune` there — including one an automatic `gc` reaches — unlinks their registration files on the host until the read-only mounts stop it partway.
 
-A session launched at the root of a `swarmforge clone` or `init` layout, `repo/` itself rather than a worktree under it, gets `repo/` read-only as a whole, `repo/.git` and every checkout included, with nothing below it writable but `repo/plan/`, when that is a repository of its own.
+A session launched at the root of a `swarmforge clone` or `init` layout, `repo/` itself rather than a worktree under it, gets a read-only view of the layout and one repository of its own.
 The guard recognizes the layout by `core.bare` in `repo/.git/config.worktree`.
-A worktree added on the host mid-session gets its git dir and `config.worktree` under `repo/.git`; none of the per-file guards computed at launch covers that git dir, but the read-only `.git` over it does.
-Its `.git` pointer file sits in its checkout instead, which the read-only `repo/` covers too.
-The root session reads and coordinates: `git log`, `git show`, `git branch` and `git worktree list` work there.
-`git commit` fails because the bare root has no work tree, and fetching, creating branches and `git worktree add` or `remove` fail on the read-only git dir, by design: commits happen in a session launched from the worktree, and worktrees are added and removed from a shell on the host.
+The view is `repo/`, mounted read-only as a whole: `repo/.git`, every checkout, and anything the host adds later, such as a worktree created mid-session, its git dir and the `.git` pointer file in its checkout.
+The repository is `repo/plan/`, mounted writable over the view and guarded like any checkout, with its own `.git/config` and `.git/hooks` read-only.
+It is the one writable path in the workspace, and it counts only as a repository of its own, whose `.git` is a directory; anything else at `plan/` is reported at launch and leaves the session with nothing writable.
+Tongs that mount `workspace` get `repo/plan/` and its guard rather than the view ([launching at a clone root](cli.md#launching-at-a-clone-root)).
+
+The root session reads and coordinates: `git log`, `git show`, `git branch` and `git worktree list` work in the code repository.
+Code is committed from a session launched in a worktree.
+In the code repository, `git commit` fails because the bare root has no work tree, and fetching, creating branches and `git worktree add` or `remove` fail on the read-only view.
+That is by design: any writable path into `repo/` would let the session plant what the host's git later obeys, such as a worktree's `.git` pointer aimed at a git dir with its own config, so those commands run in a shell on the host.
 Running git inside a worktree from the root session fails too, because each worktree's `.git` names its git dir by host path, which the container does not mount.
 
 Anywhere else, the rest of the git dir stays writable, so committing, branching, fetching, and `git worktree add` work as usual.

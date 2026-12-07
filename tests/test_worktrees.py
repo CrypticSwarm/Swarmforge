@@ -382,6 +382,89 @@ class Repair(LayoutCase):
         self.assert_bare_layout(dest, "main")
 
 
+class Plan(LayoutCase):
+    """The `plan` repository both builds add beside the layout."""
+
+    def builds(self):
+        """Each build as a function of its destination, named for subTest."""
+        url = self.origin()
+        return (("init", worktrees.init),
+                ("clone", lambda dest, **kw: worktrees.clone(url, dest, **kw)))
+
+    def test_both_builds_create_a_repository_of_its_own(self):
+        for name, build in self.builds():
+            with self.subTest(build=name):
+                dest = self.path(name)
+                with quiet():
+                    build(dest)
+                layout = gitguard.workspace_layout(dest)
+                self.assertTrue(layout.view_read_only)
+                self.assertEqual(layout.repository,
+                                 os.path.join(dest, gitguard.PLAN))
+                self.assertTrue(self.is_bare(os.path.join(dest, ".git")))
+
+    def test_a_default_branch_at_or_under_plan_skips_it_with_a_note(self):
+        for index, branch in enumerate(("plan", "plan/x")):
+            with self.subTest(branch=branch):
+                dest = self.path("work%d" % index)
+                notes = []
+                with quiet():
+                    path = worktrees.init(dest, branch=branch,
+                                          warn=notes.append)
+                self.assertEqual(path, os.path.join(dest, branch))
+                self.assertEqual(notes, [
+                    "%s holds the default branch's worktree, so no plan "
+                    "repository was created" % os.path.join(dest, "plan")])
+                self.assertIsNone(gitguard.workspace_layout(dest).repository)
+                self.assertFalse(self.is_bare(path))
+
+    def test_a_worktree_that_folds_onto_plan_skips_it(self):
+        real_add = worktrees.add_worktree
+
+        def add_then_fold(git_dir, branch, path, **kwargs):
+            real_add(git_dir, branch, path, **kwargs)
+            # What a case-insensitive filesystem shows for a `Plan` worktree.
+            fold = os.path.join(os.path.dirname(path), gitguard.PLAN)
+            if not os.path.lexists(fold):
+                os.makedirs(fold)
+
+        dest = self.path("work")
+        notes = []
+        with mock.patch.object(worktrees, "add_worktree", add_then_fold), \
+                quiet():
+            worktrees.init(dest, branch="Plan", warn=notes.append)
+        self.assertEqual(len(notes), 1, notes)
+        self.assertFalse(
+            os.path.isdir(os.path.join(dest, gitguard.PLAN, ".git")))
+
+    def test_a_branch_that_only_starts_with_plan_keeps_it(self):
+        dest = self.path("work")
+        notes = []
+        with quiet():
+            worktrees.init(dest, branch="planner", warn=notes.append)
+        self.assertEqual(notes, [])
+        self.assertEqual(gitguard.workspace_layout(dest).repository,
+                         os.path.join(dest, gitguard.PLAN))
+
+    def test_a_failing_plan_leaves_nothing_behind(self):
+        real_git = worktrees.git
+
+        def fail_on_plan(cwd, *args, **kwargs):
+            if args[:1] == ("init",) and gitguard.PLAN in map(
+                    os.path.basename, args):
+                raise worktrees.GitError("no")
+            return real_git(cwd, *args, **kwargs)
+
+        for name, build in self.builds():
+            with self.subTest(build=name):
+                dest = self.path(name)
+                with mock.patch.object(worktrees, "git", fail_on_plan), \
+                        quiet():
+                    with self.assertRaises(worktrees.GitError):
+                        build(dest)
+                self.assertFalse(os.path.lexists(dest))
+
+
 class GuardedByGitGuard(LayoutCase):
     """The layout survives the mounts an anvil session puts over it.
 

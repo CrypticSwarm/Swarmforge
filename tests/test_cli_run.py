@@ -196,7 +196,7 @@ class CloneRootTests(RunCase):
     def setUp(self):
         super().setUp()
         self.root = self.path("layout")
-        self.init(self.root, branch="main")
+        self.init(self.root, branch="main", plan=False)
         os.chdir(self.root)
         self.tong(os.path.join(self.root, ".swarmforge", "tongs"), "pulumi",
                   WORKSPACE_RUN_TONG)

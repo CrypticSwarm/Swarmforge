@@ -294,7 +294,7 @@ class CloneRootView(MakeRecipeCase):
         super().setUp()
         self.root = os.path.join(self.tmp, "repo")
         self.plan = os.path.join(self.root, "plan")
-        init_layout(self.root, branch="main")
+        init_layout(self.root, branch="main", plan=False)
 
     def test_the_view_is_read_only_at_every_target(self):
         for target_name, targets in self.TARGETS.items():
