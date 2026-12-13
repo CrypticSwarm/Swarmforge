@@ -1,0 +1,9 @@
+description: node, seeing only the checkout
+lifecycle: run
+image: node:26-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb  # 26.14.0, Alpine 3.25
+entrypoint: [node]
+user: host
+env:
+  HOME: /tmp  # an arbitrary host uid has no writable home in the image
+mounts:
+  - workspace
