@@ -6,6 +6,14 @@ updates:
       interval: weekly
     cooldown:
       default-days: 14
+    groups:
+      security-fixes:
+        applies-to: security-updates
+        patterns: ["*"]
+      minor-and-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
 
   - package-ecosystem: npm
     directory: /tongs/docker-broker
@@ -13,6 +21,14 @@ updates:
       interval: weekly
     cooldown:
       default-days: 14
+    groups:
+      security-fixes:
+        applies-to: security-updates
+        patterns: ["*"]
+      minor-and-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
     ignore:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
