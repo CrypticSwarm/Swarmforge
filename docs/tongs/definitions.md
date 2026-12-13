@@ -137,6 +137,7 @@ A `lifecycle: run` tong is a tool you run by hand with [`swarmforge run`](../cli
 Package installs are the common case: the install scripts they run, a compromised dependency's included, see only the tong's mounts, not your home directory, SSH keys, cloud credentials, or browser profiles.
 Swarmforge ships two in its repo layer, [`tongs/npm.yaml`](../../tongs/npm.yaml) and [`tongs/node.yaml`](../../tongs/node.yaml), with entrypoints `npm` and `node`.
 Both run the same digest-pinned Alpine `node` image, with the checkout as their only mount, no secrets, and [`user: host`](definitions.md#user) with `HOME: /tmp`, so `node_modules` is yours and npm's cache is dropped with the container.
+Dependabot doesn't read tong YAML, so it bumps that digest in [`tongs/images/Dockerfile`](../../tongs/images/Dockerfile), and a unit test fails until every shipped tong's `image:` matches a `FROM` line there.
 That image has no git, python, make or g++, so git-URL dependencies and node-gyp source builds fail, and its native packages are musl builds, so a `node_modules` it installs is not for running directly on a glibc host or macOS: run the project's scripts through it too, as `swarmforge run npm run build` or `swarmforge run node script.js`.
 
 No anvil reaches a `run` tong, so its definition is narrower:
