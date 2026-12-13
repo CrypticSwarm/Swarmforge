@@ -28,7 +28,6 @@
 - [Definition format](tongs/definitions.md)
 - [Secret providers](tongs/secrets.md)
 - [First-run approval](tongs/approval.md)
-- [Broker tongs](tongs/broker.md)
 
 ## Working on Swarmforge
 

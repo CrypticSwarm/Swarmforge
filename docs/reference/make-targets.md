@@ -55,7 +55,6 @@ Set `<PREFIX>_CTR` to name the container yourself; `run_<harness>`, `stop_<harne
 
 | Target | What it does |
 | --- | --- |
-| `build_broker` | Builds `tongs/docker-broker` and tags it `$(BROKER_IMG)`, for a [broker tong](../tongs/broker.md). |
 | `help` | Lists the run, build, and stop targets of every registered harness and the other main targets. It is the default goal, so a bare `make` runs it. |
 | `gpu_stat` | `nvidia-smi`. |
 | `doctor` | Read-only readiness report; accepts `DOCTOR_ARGS`, such as `--harness codex --json`. |

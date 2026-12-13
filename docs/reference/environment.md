@@ -100,7 +100,6 @@ Each harness also has plain-`=` `<PREFIX>_`-named defaults in its fragment: `CLA
 | `DEBIAN_TAG` | `trixie-slim` | The `debian:` tag every stage builds from. |
 | `SWARMFORGE_HARNESS_INSTALL_BUST` | `0` | Invalidates one image's harness install layer. `update_<harness>` sets it to `date +%s`. |
 | `OPENCODE_VERSION` | empty | The OpenCode release to pin; empty installs the installer's latest. |
-| `BROKER_IMG` | `swarmforge-docker-broker:latest` | The tag `build_broker` writes. |
 
 `anvil/Dockerfile`'s own build args. The targets supply `AGENT` and map `OPENCODE_VERSION` onto the version pin; the rest are for a hand-run `docker build`.
 
@@ -175,7 +174,7 @@ The launcher reads `SWARMFORGE_USER_ASSETS_DIR` from its own environment too, as
 | `SWARMFORGE_TONG_MCP_FILE` | `/tmp/swarmforge-tong-mcp.json` | `swarmforge.harness.init`, as the generated MCP fragment to merge. Set only for a session with MCP tongs and a harness whose spec takes the path by environment variable; one that takes a flag gets the same mount on its command line. |
 | `SWARMFORGE_OPENING_MESSAGE_FILE` | `/tmp/swarmforge-opening-message` | `swarmforge.harness.execute`, which puts the file's text on the harness argv through the spec's `opening_prompt` hook. Set only when `OPENING_MESSAGE_FILE` names a file. |
 | `SWARMFORGE_TONG_<NAME>_HOST` `_PORT` `_PATH` | the tong's alias and port, or its mountpoint | The agent. One set per `port` or `volume` [tong](../tongs/definitions.md#interface-kinds). |
-| `SWARMFORGE_WORKSPACE_HOST_PATH` | the workspace's path on the host | A `session` tong that mounts `docker-socket` (a [broker](../tongs/broker.md)) or [`tmux-socket`](../tongs/definitions.md#mounts). Never a `shared` tong. A definition may not set it, or any other `SWARMFORGE_*` name. |
+| `SWARMFORGE_WORKSPACE_HOST_PATH` | the workspace's path on the host | A `session` tong that mounts [`docker-socket` or `tmux-socket`](../tongs/definitions.md#mounts). Never a `shared` tong. A definition may not set it, or any other `SWARMFORGE_*` name. |
 | `TMUX` | the launcher's `$TMUX`, with the socket re-pointed under `/run/swarmforge-tmux` | A `session` tong that mounts [`tmux-socket`](../tongs/definitions.md#mounts), so a stock `tmux` client reaches the host server. This and `TMUX_PANE` override any plain value the definition sets, and a secret reference to either is refused at validation; a definition may not set `SWARMFORGE_SESSION_HANDLE` at all. |
 | `TMUX_PANE` | the launcher's `$TMUX_PANE` | The same tong, as tmux's default target, not a restriction: the tong can still name any pane. Set only when the launcher has one; the definition's own value is dropped either way. |
 | `SWARMFORGE_SESSION_HANDLE` | the anvil's container name (`--name`) | The same tong, as the session it serves. |
