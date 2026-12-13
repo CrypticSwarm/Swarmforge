@@ -39,4 +39,3 @@ The workspace layer is gated by [first-run approval](approval.md).
 - [Definition format](definitions.md) — every field a tong YAML accepts.
 - [Secret providers](secrets.md) — how `${secret:...}` references are resolved and delivered.
 - [First-run approval](approval.md) — the gate on workspace-sourced tongs.
-- [Broker tongs](broker.md) — holding the docker socket so the anvil never does.
