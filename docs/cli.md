@@ -125,4 +125,5 @@ A session launched in a worktree sees that one branch.
 The layout is safe under the [git guard](git-guard.md).
 
 Launching at the root of a `clone` or `init` layout, `repo/` itself, starts a session that sees every worktree beside it.
-Its `repo/.git` is [read-only](git-guard.md), the git dirs of worktrees added on the host mid-session included, so it reads history and edits files in the checkouts but commits nothing; commit from a session launched in the worktree.
+Its `repo/.git` is [read-only](git-guard.md), the git dirs of worktrees added on the host mid-session included, and so are the worktree checkouts there at launch, so it reads history and files but commits nothing there; commit from a session launched in the worktree.
+`repo/plan/` is writable when it is a repository of its own.

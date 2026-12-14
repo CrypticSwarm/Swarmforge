@@ -864,6 +864,8 @@ class BareRootWithSiblingWorktrees(GuardCase):
                 self.assertFalse(
                     [w for w in warnings if w.startswith(self.common)],
                     warnings)
+                if workspace == self.root:
+                    continue
                 self.assertTrue(
                     any("/config.worktree:" in spec and spec.endswith(":ro")
                         and spec.startswith(self.common + "/config.worktree:")
