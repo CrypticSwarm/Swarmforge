@@ -15,8 +15,6 @@ NO_PROMPT    ?=
 # A file the harness takes as its opening prompt; only the path reaches a command line.
 OPENING_MESSAGE_FILE ?=
 
-BROKER_IMG  ?= swarmforge-docker-broker:latest
-
 SWARMFORGE_REPO_SLUG ?=
 SWARMFORGE_REMOTE_NAME ?= origin
 GITCONFIG_FILE ?= $(HOME)/.gitconfig
@@ -107,7 +105,7 @@ TONGS_LAYER_ARGS = \
 	$(if $(and $(strip $(SWARMFORGE_ORG_ASSETS_DIR)),$(wildcard $(SWARMFORGE_ORG_ASSETS_DIR)/tongs)),--org-tongs "$(SWARMFORGE_ORG_ASSETS_DIR)/tongs",) \
 	$(if $(and $(strip $(SWARMFORGE_REPO_TONGS_DIR)),$(wildcard $(SWARMFORGE_REPO_TONGS_DIR))),--repo-tongs "$(SWARMFORGE_REPO_TONGS_DIR)",)
 
-.PHONY: help build_harnesses build_broker gpu_stat clean test test-skills lint doctor setup
+.PHONY: help build_harnesses gpu_stat clean test test-skills lint doctor setup
 
 # bin/git-guard prints the view's mode, then the git-dir mounts per --target, one docker -v per line; its docstring has the why.
 define run_agent_container
@@ -280,7 +278,7 @@ help:
 	  'Run a session:  $(addprefix run_,$(HARNESS_NAMES))' \
 	  'Build an image: $(addprefix build_,$(HARNESS_NAMES)) build_harnesses' \
 	  'Stop a session: $(addprefix stop_,$(HARNESS_NAMES))' \
-	  'Other:          setup doctor clean test lint test-skills build_broker gpu_stat' \
+	  'Other:          setup doctor clean test lint test-skills gpu_stat' \
 	  '' \
 	  'Every target and variable: docs/reference/make-targets.md'
 
@@ -291,10 +289,6 @@ ifeq ($(strip $(HARNESS_FRAGMENTS)),)
 $(error No harness fragments found under $(SWARMFORGE_DIR)/swarmforge/harness)
 endif
 include $(HARNESS_FRAGMENTS)
-
-# The reference broker image, unused until a broker tong definition is enabled in a layer.
-build_broker:
-	docker build -t $(BROKER_IMG) "$(SWARMFORGE_DIR)/tongs/docker-broker"
 
 gpu_stat:
 	nvidia-smi

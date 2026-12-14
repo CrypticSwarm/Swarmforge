@@ -18,6 +18,33 @@ if REPO_ROOT not in sys.path:
 from swarmforge import anvil, orgs, tongs
 
 REPO_TONGS = orgs.repo_tongs_dir(REPO_ROOT, {})
+DEPENDABOT_IMAGES = os.path.join(REPO_TONGS, "images", "Dockerfile")
+
+
+def dockerfile_images(path):
+    """The image of every `FROM` line in the Dockerfile at `path`."""
+    with open(path, encoding="utf-8") as f:
+        return [words[1] for words in map(str.split, f) if words[:1] == ["FROM"]]
+
+
+class ShippedTongImageTests(unittest.TestCase):
+    """Dependabot reads Dockerfiles, not tong YAML, so it bumps the pins in
+    `tongs/images/Dockerfile` and these tests hold the shipped tongs to them."""
+
+    def setUp(self):
+        self.images = {name: defn["image"] for name, defn in tongs.load_tong_dir(REPO_TONGS).items()}
+        self.pinned = dockerfile_images(DEPENDABOT_IMAGES)
+
+    def test_covers_the_node_and_npm_tongs(self):
+        self.assertLessEqual({"node", "npm"}, set(self.images))
+
+    def test_every_shipped_tong_runs_an_image_dependabot_bumps(self):
+        for name, image in self.images.items():
+            with self.subTest(tong=name):
+                self.assertIn(image, self.pinned)
+
+    def test_dependabot_bumps_only_images_a_shipped_tong_runs(self):
+        self.assertLessEqual(set(self.pinned), set(self.images.values()))
 
 
 class NpmTongTests(unittest.TestCase):

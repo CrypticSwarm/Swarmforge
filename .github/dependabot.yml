@@ -6,13 +6,21 @@ updates:
       interval: weekly
     cooldown:
       default-days: 14
+    groups:
+      security-fixes:
+        applies-to: security-updates
+        patterns: ["*"]
+      minor-and-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
 
-  - package-ecosystem: npm
-    directory: /tongs/docker-broker
+  - package-ecosystem: docker
+    directory: /tongs/images
     schedule:
       interval: weekly
     cooldown:
       default-days: 14
     ignore:
-      - dependency-name: "@types/node"
+      - dependency-name: node
         update-types: ["version-update:semver-major"]
