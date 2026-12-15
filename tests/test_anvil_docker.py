@@ -301,6 +301,25 @@ class DockerCLITests(unittest.TestCase):
         cli = launcher.DockerCLI(run=self._canned_run(1))
         self.assertIsNone(cli.network_aliases("c"))
 
+    def test_container_exists_unless_docker_says_there_is_no_such_container(self):
+        for run, exists in ((self._canned_run(0), True), (self._canned_run(
+                1, stderr=b"Error: No such container: c\n"), False)):
+            self.assertIs(launcher.DockerCLI(run=run).container_exists("c"), exists)
+
+    def test_container_exists_raises_when_docker_cannot_answer(self):
+        def missing(argv, **kwargs):
+            raise FileNotFoundError(2, "No such file or directory")
+
+        def hung(argv, **kwargs):
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+        denied = self._canned_run(1, stderr=b"permission denied while trying to connect\n")
+        for run, reason in ((missing, "could not run docker"),
+                            (hung, "did not answer"), (denied, "permission denied")):
+            with self.subTest(reason=reason), \
+                    self.assertRaisesRegex(launcher.DockerError, reason):
+                launcher.DockerCLI(run=run).container_exists("c")
+
     def test_security_options_are_the_daemon_option_names(self):
         info = b'["name=seccomp,profile=builtin","name=rootless","name=cgroupns"]\n'
         cli = launcher.DockerCLI(run=self._canned_run(0, stdout=info))
