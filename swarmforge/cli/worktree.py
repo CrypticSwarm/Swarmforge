@@ -3,12 +3,15 @@
 import argparse
 import collections
 import os
+import sys
 import time
 
 from swarmforge import command, gitguard, harness, names, orgs, tmux, worktrees
-from swarmforge.anvil import DockerCLI
+from swarmforge.anvil import DockerCLI, discard_opening_message_copy
+from swarmforge.privatefile import user_temp_dir_env
 
-from .args import nonempty
+from .args import configure_no_prompt, configure_opening_message, nonempty, note
+from .launch import new_opening_message_copy
 from .tmux import session_naming
 
 NEW_DESCRIPTION = """\
@@ -21,11 +24,18 @@ default branch. The window opens in the repository's session, named and
 tagged as `swarmforge tmux open` would, and runs `swarmforge launch HARNESS`
 with --harness, staying open once that exits; without, a shell.
 
+--no-prompt and an opening message go to that launch. The message, from -m
+or --message-file, is checked and written to a new private copy before
+anything is made, and only the copy's path is passed on; the launch removes
+the copy once it is over, and FILE is left as it is.
+
 For a worktree that already has a window, it switches to that window and
-starts nothing; one without a window is refused.
+starts nothing, noting a message it did not deliver; one without a window
+is refused.
 """
 
-NEW_USAGE = "%(prog)s NAME [--harness HARNESS] [--from REF] [-d]"
+NEW_USAGE = ("%(prog)s NAME [--harness HARNESS [--no-prompt] "
+             "[-m TEXT | --message-file FILE]] [--from REF] [-d]")
 
 CLOSE_TIMEOUT = 60
 
@@ -66,6 +76,8 @@ def configure(parser):
     new.add_argument(
         "--harness", choices=harness.names(),
         help="run `swarmforge launch HARNESS` in the window")
+    configure_no_prompt(new)
+    configure_opening_message(new)
     new.add_argument(
         "--from", dest="start", metavar="REF", type=start_point,
         help="where a new branch starts (default: the default branch)")
@@ -143,39 +155,72 @@ def find_place(name):
     return Place(repository, path, registered, naming, session, tagged)
 
 
+def launch_command(options, message):
+    """The window's `swarmforge launch` argv and environment, as `tmux.check_command` accepts them.
+
+    The opening message is named only by its private copy's path. tmux
+    starts the command in its server's environment, so the environment
+    points it at this process's temp dir, where that copy is.
+    """
+    argv = [os.path.join(options.checkout, "bin", "swarmforge"),
+            "launch", options.harness]
+    env = None
+    if options.no_prompt:
+        argv.append("--no-prompt")
+    if message:
+        argv += ["--message-file", message]
+        env = user_temp_dir_env()
+    try:
+        tmux.check_command(argv, env)
+    except ValueError as exc:
+        raise command.CommandError(str(exc)) from None
+    return argv, env
+
+
 def new_action(options):
     """Add worktree NAME and open its window, or switch to the window it has.
 
     Checks that can refuse come first. A worktree added here has no window
-    yet, so none is adopted for it.
+    yet, so none is adopted for it. The message's private copy passes to the
+    window's launch once that starts; until then it is discarded on any exit.
     """
-    argv = None
-    if options.harness:
-        argv = [os.path.join(options.checkout, "bin", "swarmforge"),
-                "launch", options.harness]
-        tmux.check_command(argv)
-    repository, path, registered, naming, found, tagged = find_place(options.name)
-    if registered and found is None:
-        raise without_window(path)
-    if not registered and path in tagged:
-        raise worktrees.LayoutError(
-            "a tmux window is still open for %s; close it first" % path)
-    if not registered:
-        check_out(repository.git_dir, options.name, path, options.start)
-    windows = tmux.plan_windows(repository.root)
-    window = tmux.planned_window(windows, path)
-    adopting = windows if registered else [
-        other for other in windows if other != window]
-    session, opened, tag_session = tmux.repo_session(adopting, **naming)
-    window_id = opened.get(window.directory)
-    if window_id is None:
-        if registered:
+    if not options.harness and (
+            options.no_prompt or options.message or options.message_file):
+        print("swarmforge worktree new: error: --no-prompt, -m and "
+              "--message-file need --harness", file=sys.stderr)
+        return 2
+    message = new_opening_message_copy(options)
+    try:
+        repository, path, registered, naming, found, tagged = find_place(options.name)
+        argv, env = (launch_command(options, message) if options.harness
+                     else (None, None))
+        if registered and found is None:
             raise without_window(path)
-        window_id = tmux.open_window(session.id, window)
-        if argv:
-            tmux.remain_on_exit(window_id)
-            tmux.respawn_window(window_id, window, argv)
-    tag_session()
+        if not registered and path in tagged:
+            raise worktrees.LayoutError(
+                "a tmux window is still open for %s; close it first" % path)
+        if not registered:
+            check_out(repository.git_dir, options.name, path, options.start)
+        windows = tmux.plan_windows(repository.root)
+        window = tmux.planned_window(windows, path)
+        adopting = windows if registered else [
+            other for other in windows if other != window]
+        session, opened, tag_session = tmux.repo_session(adopting, **naming)
+        window_id = opened.get(window.directory)
+        if window_id is None:
+            if registered:
+                raise without_window(path)
+            window_id = tmux.open_window(session.id, window)
+            if argv:
+                tmux.remain_on_exit(window_id)
+                tmux.respawn_window(window_id, window, argv, env)
+                message = None
+        elif message:
+            note("%s already has a window, so the opening message was not "
+                 "delivered" % path)
+        tag_session()
+    finally:
+        discard_opening_message_copy(message)
     if options.detach:
         print("%s:%s" % (session.name, window_id))
     else:

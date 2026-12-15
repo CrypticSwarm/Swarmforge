@@ -27,7 +27,7 @@ from swarmforge.anvil import (
     write_opening_message_copy,
 )
 
-from .args import configure_no_prompt, configure_org, nonempty
+from .args import configure_no_prompt, configure_opening_message, configure_org
 
 
 def configure(parser):
@@ -35,11 +35,7 @@ def configure(parser):
     parser.add_argument("harness", choices=harness.names(), help="Harness to run")
     configure_org(parser, "Org to launch with")
     configure_no_prompt(parser)
-    message = parser.add_mutually_exclusive_group()
-    message.add_argument("-m", "--message", metavar="TEXT", type=nonempty,
-                         help="Start the harness with TEXT as its opening prompt")
-    message.add_argument("--message-file", metavar="FILE", type=nonempty,
-                         help="Start the harness with FILE's text as its opening prompt")
+    configure_opening_message(parser)
     parser.add_argument("make_args", nargs="*", metavar="MAKE_ARGS",
                         help="Extra make arguments, after --")
 

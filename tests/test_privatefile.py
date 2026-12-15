@@ -27,6 +27,7 @@ from swarmforge.privatefile import (
     PrivateFileError,
     check_private_directory,
     user_temp_dir,
+    user_temp_dir_env,
     write_private_file,
 )
 
@@ -39,6 +40,15 @@ class UserTempDir(unittest.TestCase):
         self.assertEqual(os.path.dirname(gitdir), "/scratch")
         self.assertIn(str(os.getuid()), os.path.basename(gitdir))
         self.assertNotEqual(gitdir, other)
+
+    def test_its_environment_gives_a_new_process_the_same_directory(self):
+        scratch = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, scratch)
+        with mock.patch.object(tempfile, "tempdir", scratch):
+            env, mine = user_temp_dir_env(), user_temp_dir("gitdir")
+        with mock.patch.object(tempfile, "tempdir", None), \
+                mock.patch.dict(os.environ, env):
+            self.assertEqual(user_temp_dir("gitdir"), mine)
 
 
 class PrivateFileCase(unittest.TestCase):

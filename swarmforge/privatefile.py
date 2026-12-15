@@ -27,6 +27,14 @@ def user_temp_dir(purpose):
                         "swarmforge-%s-%d" % (purpose, os.getuid()))
 
 
+def user_temp_dir_env():
+    """The environment that gives a process this one's `user_temp_dir`s.
+
+    TMPDIR is the first place `tempfile.gettempdir` looks.
+    """
+    return {"TMPDIR": tempfile.gettempdir()}
+
+
 def check_private_directory(directory):
     """Create `directory` mode 0700 if absent; check only this user can write it.
 
