@@ -1,8 +1,14 @@
-"""Argument types and option groups the subcommand modules share."""
+"""Argument types, option groups and notes the subcommand modules share."""
 
 import argparse
+import sys
 
 from swarmforge import harness
+
+
+def note(message):
+    """Report `message` on stderr, leaving stdout to the command's result."""
+    print("swarmforge: %s" % message, file=sys.stderr)
 
 
 def nonempty(value):

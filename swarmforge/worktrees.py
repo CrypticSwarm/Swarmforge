@@ -5,6 +5,7 @@
     PATH/
       .git/       the repository, bare
       <default>/  a linked worktree of the default branch
+      plan/       a repository of its own, empty
 
 Further branches are sibling directories from `git worktree add`, sharing the
 objects and refs in `PATH/.git`.
@@ -252,6 +253,23 @@ def add_worktree(git_dir, branch, path, start=None, orphan=False):
     git(git_dir, *args)
 
 
+def add_plan(dest, warn=None):
+    """Create `dest/plan` as a repository of its own beside the layout.
+
+    A session launched at `dest` writes only there. Called once the default
+    branch's worktree is added to a `dest` that started empty, so anything
+    already at that path is the worktree or holds it, however the filesystem
+    folds case; then nothing is created and `warn`, if given, is told why.
+    """
+    plan = os.path.join(dest, gitguard.PLAN)
+    if os.path.lexists(plan):
+        if warn:
+            warn("%s holds the default branch's worktree, so no %s "
+                 "repository was created" % (plan, gitguard.PLAN))
+        return
+    git(dest, "init", "-q", plan)
+
+
 def _claim(dest):
     """Create `dest`, returning the topmost path `_release` may remove.
 
@@ -290,11 +308,12 @@ def _release(dest, claimed):
             return
 
 
-def clone(url, dest, branch=None):
+def clone(url, dest, branch=None, warn=None):
     """Build the layout at `dest` from `url`, returning the worktree path.
 
     `branch` chooses what is checked out and what the bare HEAD names; without
-    it both follow the remote's default.
+    it both follow the remote's default. `add_plan` adds `dest/plan`, and
+    `warn` hears when it cannot.
     """
     dest = os.path.abspath(dest)
     claimed = _claim(dest)
@@ -307,17 +326,19 @@ def clone(url, dest, branch=None):
         make_bare_by_worktree_config(git_dir)
         path = os.path.join(dest, default)
         add_worktree(git_dir, default, path, start="origin/%s" % default)
+        add_plan(dest, warn)
         return path
     except BaseException:
         _release(dest, claimed)
         raise
 
 
-def init(dest, branch=None):
+def init(dest, branch=None, warn=None):
     """Build an empty layout at `dest`, returning the worktree path.
 
     The default branch is `branch`, or whatever `init.defaultBranch` gives the
     new repository; it is unborn either way, so the worktree starts empty.
+    `dest/plan` and `warn` are as for `clone`.
     """
     dest = os.path.abspath(dest)
     claimed = _claim(dest)
@@ -328,6 +349,7 @@ def init(dest, branch=None):
         make_bare_by_worktree_config(git_dir)
         path = os.path.join(dest, default)
         add_worktree(git_dir, default, path, orphan=True)
+        add_plan(dest, warn)
         return path
     except BaseException:
         _release(dest, claimed)

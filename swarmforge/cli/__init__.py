@@ -21,8 +21,8 @@ the same layout, one from a remote and one empty, and a third opens it:
     swarmforge org which [PATH]
 
 `clone` and `init` produce a bare repository in `PATH/.git` with the default
-branch checked out as the linked worktree `PATH/<branch>`, and print that
-worktree path.
+branch checked out as the linked worktree `PATH/<branch>` and an empty
+repository `PATH/plan` beside it, and print that worktree path.
 
 One module per concern:
 

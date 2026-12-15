@@ -566,7 +566,7 @@ class CloneRootWithoutPlanLaunchTests(LayoutCase):
     def setUp(self):
         super().setUp()
         self.root = self.path("repo")
-        self.init(self.root, branch="main")
+        self.init(self.root, branch="main", plan=False)
         self.tongs_dir = self.path("tongs")
         os.makedirs(self.tongs_dir)
         self.approvals = self.path("approvals.json")

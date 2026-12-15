@@ -1,8 +1,10 @@
 """Clone a remote into a bare repo with the default branch as a worktree.
 
 `swarmforge clone URL [PATH] [--branch NAME] [--org NAME]` creates `PATH/`,
-fetches the remote into `PATH/.git`, and checks the branch out as the linked
-worktree `PATH/<branch>`. The worktree path is printed on success.
+fetches the remote into `PATH/.git`, checks the branch out as the linked
+worktree `PATH/<branch>`, and creates the empty repository `PATH/plan`. The
+worktree path is printed on success; a `plan` the worktree occupies is
+skipped with a note on stderr.
 
 `--org NAME` then lists the new repository in org NAME, named for `PATH`'s
 basename. Everything that could refuse that listing is checked before
@@ -13,7 +15,7 @@ import os
 
 from swarmforge import orgs, worktrees
 
-from .args import nonempty
+from .args import nonempty, note
 
 
 def configure(parser):
@@ -39,7 +41,8 @@ def run(options):
     if options.org:
         orgs.check_add_repo(os.environ, options.org, name, root,
                             "; choose another PATH")
-    worktree = worktrees.clone(options.url, dest, branch=options.branch)
+    worktree = worktrees.clone(options.url, dest, branch=options.branch,
+                               warn=note)
     if options.org:
         try:
             orgs.add_repo(os.environ, options.org, root, name=name)

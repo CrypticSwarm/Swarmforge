@@ -103,7 +103,7 @@ class DispatchTests(CliCase):
 
 class FailureTests(CliCase):
     def fake_clone(self, error):
-        def clone(url, dest, branch=None):
+        def clone(url, dest, branch=None, warn=None):
             raise error
         return mock.patch.object(worktrees, "clone", clone)
 

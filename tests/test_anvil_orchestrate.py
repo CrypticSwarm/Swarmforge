@@ -1666,7 +1666,7 @@ class CloneRootTongMountTests(_TongMounts, LayoutCase):
     def setUp(self):
         super().setUp()
         self.workspace = self.path("repo")
-        self.init(self.workspace, branch="main")
+        self.init(self.workspace, branch="main", plan=False)
         self.plan = os.path.join(self.workspace, "plan")
 
     def test_the_mount_is_plan_with_plans_own_guard(self):

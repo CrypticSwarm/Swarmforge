@@ -1,13 +1,15 @@
 """Create an empty bare repo with an unborn default branch as a worktree.
 
 `swarmforge init PATH [--branch NAME]` creates `PATH/`, initializes the bare
-repository `PATH/.git`, and adds `PATH/<branch>` as a linked worktree on a
-branch with no commits yet. The worktree path is printed on success.
+repository `PATH/.git`, adds `PATH/<branch>` as a linked worktree on a branch
+with no commits yet, and creates the empty repository `PATH/plan`. The
+worktree path is printed on success; a `plan` the worktree occupies is
+skipped with a note on stderr.
 """
 
 from swarmforge import worktrees
 
-from .args import nonempty
+from .args import nonempty, note
 
 
 def configure(parser):
@@ -20,5 +22,5 @@ def configure(parser):
 
 
 def run(options):
-    print(worktrees.init(options.path, branch=options.branch))
+    print(worktrees.init(options.path, branch=options.branch, warn=note))
     return 0
