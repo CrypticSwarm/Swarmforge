@@ -496,7 +496,8 @@ class WorktreeNames(LayoutCase):
 
     def test_a_free_or_registered_place_is_returned(self):
         root = self.repository.root
-        for name, registered in (("main", True), ("feature/x", False)):
+        main, = [entry for entry in self.repository.worktrees if entry.branch == "main"]
+        for name, registered in (("main", main), ("feature/x", None)):
             with self.subTest(name=name):
                 self.assertEqual(worktrees.worktree_place(self.repository, name),
                                  (os.path.join(root, name), registered))
@@ -526,6 +527,42 @@ class WorktreeNames(LayoutCase):
             with self.subTest(name=name), \
                     self.assertRaisesRegex(worktrees.LayoutError, "is not a worktree"):
                 worktrees.worktree_place(self.repository, name)
+
+
+class RemovingAWorktree(LayoutCase):
+    def setUp(self):
+        super().setUp()
+        self.clone(self.origin(), self.path("repo"))
+        self.git_dir = self.path("repo", ".git")
+        self.alpha = self.path("repo", "alpha")
+        with quiet():
+            worktrees.add_worktree(self.git_dir, "alpha", self.alpha, start="main")
+
+    def test_a_clean_worktree_goes_and_its_branch_stays(self):
+        self.assertFalse(worktrees.has_changes(self.alpha))
+        with quiet():
+            worktrees.remove_worktree(self.git_dir, self.alpha)
+        self.assertFalse(os.path.exists(self.alpha))
+        self.assertTrue(worktrees.has_branch(self.git_dir, "alpha"))
+
+    def test_a_worktree_whose_directory_is_gone_is_clean_and_removable(self):
+        shutil.rmtree(self.alpha)
+        self.assertFalse(worktrees.has_changes(self.alpha))
+        with quiet():
+            worktrees.remove_worktree(self.git_dir, self.alpha)
+        self.assertEqual(len(worktrees.list_worktrees(self.path("repo"))), 2)
+
+    def test_an_untracked_file_is_a_change_git_removes_only_with_force(self):
+        notes = os.path.join(self.alpha, "notes")
+        open(notes, "w").close()
+        self.assertTrue(worktrees.has_changes(self.alpha))
+        with quiet(), self.assertRaises(worktrees.GitError):
+            worktrees.remove_worktree(self.git_dir, self.alpha)
+        self.assertTrue(os.path.exists(notes))
+        with quiet():
+            worktrees.remove_worktree(self.git_dir, self.alpha, force=True)
+        self.assertFalse(os.path.exists(self.alpha))
+        self.assertTrue(worktrees.has_branch(self.git_dir, "alpha"))
 
 
 class GuardedByGitGuard(LayoutCase):

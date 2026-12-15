@@ -254,6 +254,25 @@ def add_worktree(git_dir, branch, path, start=None, orphan=False):
     git(git_dir, *args)
 
 
+def remove_worktree(git_dir, path, force=False):
+    """Remove the linked worktree at `path`, keeping its branch.
+
+    Git refuses one with changes or untracked files unless `force`.
+    """
+    git(git_dir, "worktree", "remove", *(["--force"] if force else []), path)
+
+
+def has_changes(path):
+    """Whether the worktree at `path` has changes or untracked files, in submodules too.
+
+    A worktree whose directory is gone has none, as `git worktree remove` sees it.
+    """
+    if not os.path.isdir(path):
+        return False
+    return bool(git(path, "status", "--porcelain", "--ignore-submodules=none",
+                    capture=True, quiet=True))
+
+
 WORKTREE_NAME_LIMIT = 100
 
 _WORKTREE_NAME = re.compile(r"[A-Za-z0-9._/-]+")
@@ -284,7 +303,7 @@ def _unresolved(path):
 
 
 def worktree_place(repository, name):
-    """The path `<root>/<name>` for a checked name, and whether a worktree is registered there.
+    """The path `<root>/<name>` for a checked name, and the Worktree registered there or None.
 
     A LayoutError if `name` starts in the `plan` slot the layout keeps for
     its own repository, if anything else is at that path, or if anything on
@@ -303,9 +322,9 @@ def worktree_place(repository, name):
                 or (os.path.lexists(parent) and not os.path.isdir(parent)):
             raise LayoutError("%s is a symlink, a checkout or not a directory, "
                               "so %s cannot go inside it" % (parent, name))
-    registered = any(_unresolved(entry.path) == _unresolved(path)
-                     for entry in repository.worktrees)
-    if os.path.lexists(path) and not registered:
+    registered = next((entry for entry in repository.worktrees
+                       if _unresolved(entry.path) == _unresolved(path)), None)
+    if os.path.lexists(path) and registered is None:
         raise LayoutError("%s already exists and is not a worktree" % path)
     return path, registered
 
