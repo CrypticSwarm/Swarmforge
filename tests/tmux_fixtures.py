@@ -24,7 +24,7 @@ from git_fixtures import LayoutCase, git
 # Flags of the tmux commands the module runs that take a value.
 VALUED_FLAGS = {"-t", "-s", "-n", "-c", "-F"}
 
-# Flags whose value tmux expands as a format; targets are taken literally.
+# Flags new-session and new-window expand as a format; checked in every command.
 FORMAT_FLAGS = {"-s", "-c"}
 
 # A `#` that is not part of a `##` escape.
@@ -49,7 +49,8 @@ class FakeServer:
     def __call__(self, *args, capture=False, quiet=False):
         self.calls.append(args)
         utf8 = args[0] == "-u"
-        command_name, (flags, words) = args[utf8], self.parse(args[utf8 + 1:])
+        options, argv = self.split_argv(args[utf8 + 1:])
+        command_name, (flags, words) = args[utf8], self.parse(options)
         if command_name.startswith("list-"):
             assert utf8, "%s must not let tmux mangle non-ASCII" % command_name
         if command_name == "list-sessions":
@@ -73,12 +74,39 @@ class FakeServer:
             assert window_index == "", "new-window takes the next free index"
             window = self.add_window(self.find(session_id), flags["-n"],
                                      flags["-c"])
+            if argv is not None:
+                assert len(argv) >= 2, "tmux runs one word through $SHELL -c"
+                window["argv"] = argv
             return self.render(flags["-F"], [window])
+        if command_name == "move-window":
+            session_id, window_index = flags["-t"].split(":")
+            assert window_index == "", "move-window takes the next free index"
+            window = self.find(flags["-s"], window=True)
+            source = next(record for record in self.records
+                          if any(other is window for other in record["windows"]))
+            source["windows"] = [other for other in source["windows"]
+                                 if other is not window]
+            if not source["windows"]:
+                self.records.remove(source)
+            self.find(session_id)["windows"].append(window)
+            return None
+        if command_name == "rename-window":
+            name, = words
+            self.find(flags["-t"], window=True)["window_name"] = name
+            return None
         if command_name == "set-option":
             option, value = words
             self.find(flags["-t"], window="-w" in flags)["options"][option] = value
             return None
         raise AssertionError("unexpected tmux command: %r" % (args,))
+
+    @staticmethod
+    def split_argv(words):
+        """`words` split at `--` into options and the command after it, or None."""
+        if "--" not in words:
+            return words, None
+        split = words.index("--")
+        return words[:split], list(words[split + 1:])
 
     @staticmethod
     def parse(words):
