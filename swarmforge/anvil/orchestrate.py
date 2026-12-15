@@ -627,14 +627,14 @@ def _await_running(docker, container, client_running, poll=0.05):
 
 
 def run_tong(name, defn, args, *, docker, resolver, workspace, cwd, volume_scope,
-             stdin_isatty, launch_id, make_channel=SecretChannel,
+             tty, launch_id, make_channel=SecretChannel,
              teardown_guard=contextlib.nullcontext):
     """Run one validated `run` tong attached to this terminal; return its exit code.
 
     Non-empty `args` replace the tong's `command:` (the image CMD) and keep its
     entrypoint, as `docker run IMAGE ARGS` does; with secrets they are what the
     FIFO wrapper execs after the entrypoint. The container is created with `-i`
-    (plus `-t` when `stdin_isatty`), labelled with `launch_id` (required, so
+    (plus `-t` when `tty`), labelled with `launch_id` (required, so
     the name is never shared), named uniquely for it, and given no network
     alias: it joins the first of `networks:` at creation and the rest before
     it starts, or docker's default bridge without any. A tong mounting
@@ -672,7 +672,7 @@ def run_tong(name, defn, args, *, docker, resolver, workspace, cwd, volume_scope
         container_name=container, network=networks[0] if networks else None,
         alias=None, env=plan["env"], workspace=workspace,
         extra_mount_specs=git_dir_specs, volume_scope=volume_scope,
-        attach="it" if stdin_isatty else "i", launch_id=launch_id, workdir=workdir,
+        attach="it" if tty else "i", launch_id=launch_id, workdir=workdir,
         host_user=host_user, **secret_wiring,
     )
 

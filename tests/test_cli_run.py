@@ -100,7 +100,18 @@ class ArgumentTests(RunCase):
         self.assertEqual(first["volume_scope"], (tongs.LOCAL_VOLUME_SCOPE, None))
         self.assertEqual(len(first["launch_id"]), 32)
         self.assertNotEqual(first["launch_id"], second["launch_id"])
-        self.assertIsInstance(first["stdin_isatty"], bool)
+
+    def test_a_tty_only_when_stdin_and_stdout_are_both_terminals(self):
+        # A pty would put CRLFs and the tool's terminal queries into piped output.
+        self.repo_layer("pulumi", RUN_TONG)
+        for stdin, stdout, expected in ((True, True, True), (True, False, False),
+                                        (False, True, False)):
+            # cli.main redirects sys.stdout to `out` around the command.
+            with self.subTest(stdin=stdin, stdout=stdout), \
+                    mock.patch.object(run_command.sys.stdin, "isatty", return_value=stdin), \
+                    mock.patch.object(self.out, "isatty", return_value=stdout):
+                self.swarmforge("pulumi")
+                self.assertIs(self.calls[-1][1]["tty"], expected)
 
 
 class SelectionTests(RunCase):

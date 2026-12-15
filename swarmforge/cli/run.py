@@ -108,6 +108,7 @@ def run(options):
     return run_trapped(lambda teardown_guard: exit_status(run_tong(
         options.tong, entry["definition"], options.args, docker=DockerCLI(),
         resolver=make_secret_resolver(providers), workspace=workspace,
-        cwd=cwd, volume_scope=volume_scope, stdin_isatty=sys.stdin.isatty(),
+        cwd=cwd, volume_scope=volume_scope,
+        tty=sys.stdin.isatty() and sys.stdout.isatty(),
         launch_id=uuid.uuid4().hex, teardown_guard=teardown_guard,
     )))
