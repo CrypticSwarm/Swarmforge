@@ -261,11 +261,13 @@ class KillingAWindow(WindowCase):
         tmux.kill_window(record["windows"][1]["window_id"])
         self.assertEqual(self.server.window_list(), ["Repo"])
 
-    def test_a_pane_is_traced_to_its_window(self):
-        alpha = self.server.add_session("repo", [("Repo", "/r"), ("Alpha", "/r/a")])["windows"][1]
-        self.assertEqual(tmux.pane_window(alpha["pane_id"]), alpha["window_id"])
-        self.assertIn(("display-message", "-p", "-t", alpha["pane_id"], "#{window_id}"),
-                      self.server.calls)
+    def test_a_pane_is_traced_to_its_window_and_its_tag(self):
+        repo, alpha = self.server.add_session(
+            "repo", [("Repo", "/r"), ("Alpha", "/r/a\tb", "/r/a\tb")])["windows"]
+        self.assertEqual(tmux.pane_window(alpha["pane_id"]), (alpha["window_id"], "/r/a\tb"))
+        self.assertEqual(tmux.pane_window(repo["pane_id"]), (repo["window_id"], ""))
+        self.assertIn(("display-message", "-p", "-t", alpha["pane_id"],
+                       "#{window_id}\t#{%s}" % tmux.PATH_OPTION), self.server.calls)
 
 
 if __name__ == "__main__":

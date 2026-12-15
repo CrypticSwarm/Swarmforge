@@ -103,8 +103,8 @@ def opening_message_copy(options):
     return new_opening_message_copy(options)
 
 
-def exec_make(argv):
-    """Replace this process with `argv`; returns only by raising."""
+def exec_argv(argv):
+    """Replace this process with `argv`, found on PATH; returns only by raising."""
     try:
         os.execvp(argv[0], argv)
     except OSError as exc:
@@ -118,7 +118,7 @@ def run(options):
     """
     path = opening_message_copy(options)
     try:
-        exec_make(launch_argv(options.checkout, options.harness, os.environ,
+        exec_argv(launch_argv(options.checkout, options.harness, os.environ,
                               options.org, options.make_args, options.no_prompt,
                               path))
     finally:

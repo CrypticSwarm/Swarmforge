@@ -351,9 +351,11 @@ def kill_window(window_id):
 
 
 def pane_window(pane_id):
-    """The id of the window holding pane `pane_id`, such as `$TMUX_PANE`."""
-    return tmux("display-message", "-p", "-t", pane_id, "#{window_id}",
-                capture=True).strip()
+    """The id of the window holding pane `pane_id`, such as `$TMUX_PANE`, and its path tag or ''."""
+    window_id, _, tag = tmux(
+        "display-message", "-p", "-t", pane_id,
+        "#{window_id}\t#{%s}" % PATH_OPTION, capture=True).rstrip("\n").partition("\t")
+    return window_id, tag
 
 
 def take_buffer(name):

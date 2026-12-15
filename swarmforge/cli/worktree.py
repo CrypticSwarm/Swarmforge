@@ -12,7 +12,7 @@ from swarmforge.anvil import DockerCLI, discard_opening_message_copy
 from swarmforge.privatefile import user_temp_dir_env
 
 from .args import configure_no_prompt, configure_opening_message, nonempty, note
-from .launch import new_opening_message_copy
+from .launch import exec_argv, new_opening_message_copy
 from .tmux import session_naming
 
 NEW_DESCRIPTION = """\
@@ -32,14 +32,22 @@ launch removes the copy once it is over, and FILE is left as it is.
 --message-buffer reads tmux buffer swarmforge-message-<token> and deletes it
 as soon as it is read; once read, it is gone even if `new` then refuses.
 
+--here takes over the tmux window this runs in, from TMUX_PANE, instead of
+opening one, and needs --harness. A window tagged for a worktree, of any
+repository, is refused untouched; any other is kept open once its command
+exits, before anything can be made, so a later refusal stays readable. Once
+the worktree is made, the window moves into the repository's session, named
+and tagged as above, and this process is replaced by the launch, run in the
+worktree.
+
 For a worktree that already has a window, it switches to that window and
-starts nothing, noting a message it did not deliver; one without a window
-is refused.
+starts nothing, noting a message it did not deliver; with --here it fails,
+moving and renaming no window. One without a window is refused.
 """
 
 NEW_USAGE = ("%(prog)s NAME [--harness HARNESS [--no-prompt] "
              "[-m TEXT | --message-file FILE | --message-buffer BUFFER]] "
-             "[--from REF] [-d]")
+             "[--from REF] [-d | --here]")
 
 MESSAGE_BUFFER = re.compile(r"swarmforge-message-[A-Za-z0-9_-]{1,64}")
 
@@ -97,9 +105,13 @@ def configure(parser):
     new.add_argument(
         "--from", dest="start", metavar="REF", type=start_point,
         help="where a new branch starts (default: the default branch)")
-    new.add_argument(
+    placement = new.add_mutually_exclusive_group()
+    placement.add_argument(
         "-d", "--detach", action="store_true",
         help="open the window without switching to it, and print it")
+    placement.add_argument(
+        "--here", action="store_true",
+        help="take over the tmux window this runs in instead of opening one")
     close = actions.add_parser(
         "close", help=CLOSE_DESCRIPTION.splitlines()[0],
         description=CLOSE_DESCRIPTION,
@@ -200,25 +212,62 @@ def message_copy(options):
     return new_opening_message_copy(options, tmux.take_buffer(options.message_buffer))
 
 
+def this_window():
+    """The id of the untagged window this runs in, from TMUX_PANE, once it is set to stay open after its command exits.
+
+    A window tagged for any worktree, of any repository, is refused untouched.
+    """
+    pane = os.environ.get("TMUX_PANE")
+    if not pane:
+        raise tmux.TmuxError("--here takes over the tmux window it runs in, "
+                             "but TMUX_PANE is not set")
+    window_id, tag = tmux.pane_window(pane)
+    if tag:
+        raise worktrees.LayoutError(
+            "this window is %s's own; run --here from a new window" % tag)
+    tmux.remain_on_exit(window_id)
+    return window_id
+
+
+def exec_launch(path, argv):
+    """Replace this process with `argv` run in `path`; returns only by raising.
+
+    `argv` keeps this process's environment, so it finds a private copy
+    in the temp dir the copy was written to.
+    """
+    os.chdir(path)
+    # launch takes $PWD as the project, as tmux sets it in a window it opens.
+    os.environ["PWD"] = path
+    exec_argv(argv)
+
+
 def new_action(options):
     """Add worktree NAME and open its window, or switch to the window it has.
 
-    Checks that can refuse come first. A worktree added here has no window
-    yet, so none is adopted for it. The message's private copy passes to the
-    window's launch once that starts; until then it is discarded on any exit.
+    Checks that can refuse come first, after only --here's `this_window`. A
+    worktree added here has no window yet, so none is adopted for it. With
+    --here, this window is moved and tagged in place of a new one, and the
+    launch replaces this process.
+    The message's private copy passes to the launch once that starts; until
+    then it is discarded on any exit.
     """
     if not options.harness and (
-            options.no_prompt or options.message or options.message_file
-            or options.message_buffer):
-        print("swarmforge worktree new: error: --no-prompt, -m, --message-file "
-              "and --message-buffer need --harness", file=sys.stderr)
+            options.here or options.no_prompt or options.message
+            or options.message_file or options.message_buffer):
+        print("swarmforge worktree new: error: --here, --no-prompt, -m, "
+              "--message-file and --message-buffer need --harness",
+              file=sys.stderr)
         return 2
+    here = this_window() if options.here else None
     message = message_copy(options)
     try:
         repository, path, registered, naming, found, tagged = find_place(options.name)
         argv, env = (launch_command(options, message) if options.harness
                      else (None, None))
-        if registered and found is None:
+        if registered and here and path in tagged:
+            raise worktrees.LayoutError(
+                "%s already has a window, so nothing was launched here" % path)
+        if registered and (found is None or here):
             raise without_window(path)
         if not registered and path in tagged:
             raise worktrees.LayoutError(
@@ -230,6 +279,10 @@ def new_action(options):
         adopting = windows if registered else [
             other for other in windows if other != window]
         session, opened, tag_session = tmux.repo_session(adopting, **naming)
+        if here:
+            tmux.move_window(here, session.id, window)
+            tag_session()
+            exec_launch(path, argv)
         window_id = opened.get(window.directory)
         if window_id is None:
             if registered:
@@ -292,7 +345,7 @@ def close_action(options):
             % (path, default))
     window_id = place.tagged.get(path)
     pane = os.environ.get("TMUX_PANE")
-    if window_id and pane and tmux.pane_window(pane) == window_id:
+    if window_id and pane and tmux.pane_window(pane)[0] == window_id:
         raise worktrees.LayoutError(
             "this runs in %s's own window, which closing would end; run "
             "close from another window" % path)
