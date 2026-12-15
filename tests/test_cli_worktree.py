@@ -29,6 +29,8 @@ from tmux_fixtures import SessionCase
 
 CHECKOUT = "/opt/swarmforge"
 
+BUFFER = "swarmforge-message-T0k_en-1"
+
 
 class WorktreeCommandCase(SessionCase, OrgCase):
     """An `init` layout at `repo` with one commit on `main`, run from its worktree.
@@ -276,7 +278,7 @@ class LaunchOptionTests(WorktreeCommandCase):
 
     def test_launch_options_need_a_harness(self):
         for args in (["-m", "hi"], ["--message-file", write_message(self.path("m"))],
-                     ["--no-prompt"]):
+                     ["--no-prompt"], ["--message-buffer", BUFFER]):
             with self.subTest(args=args[0]):
                 self.err = io.StringIO()
                 self.assertEqual(self.new("feature/x", *args), 2)
@@ -323,6 +325,58 @@ class LaunchOptionTests(WorktreeCommandCase):
         self.assertFalse(worktrees.has_branch(self.git_dir, "feature/x"))
         self.assertEqual(self.server.calls, [])
         self.assertEqual(self.copies(), [])
+
+    def set_buffer(self, text=OPENING_TEXT):
+        self.server("set-buffer", "-b", BUFFER, "--", text)
+        self.server.calls.clear()
+
+    def test_a_buffers_message_reaches_launch_as_a_copy_and_the_buffer_is_gone(self):
+        self.set_buffer()
+        self.assertEqual(self.new("feature/x", "--harness", "claude",
+                                  "--message-buffer", BUFFER), 0, self.err.getvalue())
+        argv = self.launched()
+        self.assertEqual(argv[1:-1], ["launch", "claude", "--message-file"])
+        self.assertEqual(self.server.buffers, {})
+        self.assertEqual(self.server.calls[:2], [("show-buffer", "-b", BUFFER),
+                                                 ("delete-buffer", "-b", BUFFER)])
+        make, data = self.run_launch()
+        self.assertEqual(data, OPENING_TEXT.encode())
+        for word in [*make, *(w for call in self.server.calls for w in call)]:
+            self.assertNotIn("start here", word)
+        self.assertEqual(self.copies(), [])
+
+    def test_a_buffer_is_consumed_even_when_its_message_is_refused(self):
+        self.set_buffer("start here \udcff")
+        self.assertEqual(self.new("feature/x", "--harness", "claude",
+                                  "--message-buffer", BUFFER), 1)
+        self.assertIn("the opening message is not UTF-8", self.err.getvalue())
+        self.assertEqual(self.server.buffers, {})
+        self.assertFalse(worktrees.has_branch(self.git_dir, "feature/x"))
+        self.assertEqual(self.copies(), [])
+
+    def test_a_missing_buffer_is_refused_before_anything_is_made(self):
+        self.assertEqual(self.new("feature/x", "--harness", "claude",
+                                  "--message-buffer", BUFFER), 1)
+        self.assertIn("unknown buffer", self.err.getvalue())
+        self.assertFalse(worktrees.has_branch(self.git_dir, "feature/x"))
+        self.assertEqual(self.called("new-window"), [])
+        self.assertEqual(self.copies(), [])
+
+    def test_only_a_swarmforge_message_buffer_is_read(self):
+        self.set_buffer()
+        for name in ("buffer0", "swarmforge-message-", "swarmforge-message-a b",
+                     "swarmforge-message-a\n", "swarmforge-message-a.b",
+                     "swarmforge-message-" + "a" * 65):
+            with self.subTest(name=name):
+                self.err = io.StringIO()
+                self.assertEqual(self.new("feature/x", "--harness", "claude",
+                                          "--message-buffer", name), 2)
+                self.assertIn("must be swarmforge-message-", self.err.getvalue())
+        self.assertEqual(self.new("feature/x", "--harness", "claude", "-m", "hi",
+                                  "--message-buffer", BUFFER), 2)
+        self.assertIn("not allowed with", self.err.getvalue())
+        self.assertEqual(self.server.calls, [])
+        self.assertIn(BUFFER, self.server.buffers)
 
     def test_the_copy_is_discarded_when_no_launch_starts(self):
         failing = mock.Mock(side_effect=tmux.TmuxError("respawn failed"))

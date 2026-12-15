@@ -48,6 +48,10 @@ class Run(unittest.TestCase):
     def test_capture_returns_stdout(self):
         self.assertEqual(command.run(python("print('hi')"), capture=True), "hi\n")
 
+    def test_capture_without_text_returns_the_bytes_as_written(self):
+        raw = python("import sys; sys.stdout.buffer.write(b'a\\r\\n\\xff')")
+        self.assertEqual(command.run(raw, capture=True, text=False), b"a\r\n\xff")
+
     def test_uncaptured_output_goes_to_stderr_not_stdout(self):
         """`$(swarmforge tmux open -d)` must hold only what the CLI prints."""
         with fds_to_files() as fds:

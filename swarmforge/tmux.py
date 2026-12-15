@@ -55,10 +55,10 @@ class TmuxError(command.CommandError):
     """A tmux command failed; see `command.CommandError`."""
 
 
-def tmux(*args, capture=False, quiet=False):
-    """Run tmux through `command.run`."""
+def tmux(*args, capture=False, quiet=False, **options):
+    """Run tmux through `command.run`, which takes `options` too."""
     return command.run(["tmux"] + list(args), TmuxError,
-                       capture=capture, quiet=quiet)
+                       capture=capture, quiet=quiet, **options)
 
 
 def _literal(value):
@@ -354,6 +354,13 @@ def pane_window(pane_id):
     """The id of the window holding pane `pane_id`, such as `$TMUX_PANE`."""
     return tmux("display-message", "-p", "-t", pane_id, "#{window_id}",
                 capture=True).strip()
+
+
+def take_buffer(name):
+    """The bytes of paste buffer `name`, which is deleted once read; a missing one is a TmuxError."""
+    data = tmux("show-buffer", "-b", name, capture=True, text=False)
+    tmux("delete-buffer", "-b", name)
+    return data
 
 
 def move_window(window_id, session_id, window):

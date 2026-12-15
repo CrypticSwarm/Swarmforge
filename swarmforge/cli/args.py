@@ -37,12 +37,13 @@ def configure_no_prompt(parser):
 
 
 def configure_opening_message(parser):
-    """Register `-m TEXT` and `--message-file FILE`, which exclude each other."""
+    """Register `-m TEXT` and `--message-file FILE` in the exclusive group returned."""
     message = parser.add_mutually_exclusive_group()
     message.add_argument("-m", "--message", metavar="TEXT", type=nonempty,
                          help="Start the harness with TEXT as its opening prompt")
     message.add_argument("--message-file", metavar="FILE", type=nonempty,
                          help="Start the harness with FILE's text as its opening prompt")
+    return message
 
 
 def configure_readiness(parser, harness_help):

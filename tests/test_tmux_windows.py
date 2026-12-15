@@ -241,6 +241,20 @@ class MovingAWindow(WindowCase):
         self.assertEqual(self.server.calls, [])
 
 
+class TakingABuffer(WindowCase):
+    def test_a_buffer_is_read_as_bytes_then_deleted(self):
+        self.server.buffers["swarmforge-message-a"] = b"hi\r\n\xff"
+        self.assertEqual(tmux.take_buffer("swarmforge-message-a"), b"hi\r\n\xff")
+        self.assertEqual(self.server.buffers, {})
+        self.assertEqual(self.server.calls, [
+            ("show-buffer", "-b", "swarmforge-message-a"),
+            ("delete-buffer", "-b", "swarmforge-message-a")])
+
+    def test_a_missing_buffer_is_an_error(self):
+        with self.assertRaisesRegex(tmux.TmuxError, "unknown buffer"):
+            tmux.take_buffer("swarmforge-message-a")
+
+
 class KillingAWindow(WindowCase):
     def test_only_the_window_named_is_closed(self):
         record = self.server.add_session("repo", [("Repo", "/r"), ("Alpha", "/r/a")])

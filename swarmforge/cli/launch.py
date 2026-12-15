@@ -80,10 +80,11 @@ def opening_message(options):
     return None
 
 
-def new_opening_message_copy(options):
-    """A new private copy of the message `-m` or `--message-file` gives, or None for neither."""
+def new_opening_message_copy(options, data=None):
+    """A new private copy of the message bytes `data`, else of the one `-m` or `--message-file` gives; None for neither."""
     try:
-        data = opening_message(options)
+        if data is None:
+            data = opening_message(options)
         return None if data is None else write_opening_message_copy(data)
     except OpeningMessageError as exc:
         raise command.CommandError(str(exc)) from None

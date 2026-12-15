@@ -22,7 +22,7 @@ from swarmforge import tmux
 from git_fixtures import LayoutCase, git
 
 # Flags of the tmux commands the module runs that take a value.
-VALUED_FLAGS = {"-t", "-s", "-n", "-c", "-F", "-e"}
+VALUED_FLAGS = {"-t", "-s", "-n", "-c", "-F", "-e", "-b"}
 
 # Valued flags that may repeat, gathered into a list.
 LISTED_FLAGS = {"-e"}
@@ -37,20 +37,25 @@ _FIELD = re.compile(r"#\{([^}]*)\}")
 
 
 class FakeServer:
-    """A tmux server of sessions holding windows, each with its own options.
+    """A tmux server of sessions holding windows, each with its own options, and paste buffers.
 
     It answers only the commands `swarmforge.tmux` is meant to run, which
     target sessions and windows by id, refuses a format value tmux would
-    expand, and records every call.
+    expand, and records every call. `buffers` holds each buffer's bytes.
     """
 
     def __init__(self):
         self.records = []
         self.calls = []
+        self.buffers = {}
         self.ids = itertools.count()
 
-    def __call__(self, *args, capture=False, quiet=False):
+    def __call__(self, *args, capture=False, quiet=False, text=True):
         self.calls.append(args)
+        if args[0].endswith("-buffer"):
+            options, argv = self.split_argv(args[1:])
+            flags, words = self.parse(options)
+            return self.buffer(args[0], flags, words + (argv or []), text)
         utf8 = args[0] == "-u"
         options, argv = self.split_argv(args[utf8 + 1:])
         command_name, (flags, words) = args[utf8], self.parse(options)
@@ -114,6 +119,23 @@ class FakeServer:
             self.find(flags["-t"], window="-w" in flags)["options"][option] = value
             return None
         raise AssertionError("unexpected tmux command: %r" % (args,))
+
+    def buffer(self, command_name, flags, words, text):
+        """Set, show or delete buffer `-b`; set takes its data as str, as an argv word."""
+        name = flags["-b"]
+        if command_name == "set-buffer":
+            data, = words
+            self.buffers[name] = os.fsencode(data)
+            return None
+        if name not in self.buffers:
+            raise tmux.TmuxError("unknown buffer: %s" % name, 1)
+        if command_name == "show-buffer":
+            assert not text, "a buffer is read as bytes"
+            return self.buffers[name]
+        if command_name == "delete-buffer":
+            del self.buffers[name]
+            return None
+        raise AssertionError("unexpected tmux command: %r" % (command_name,))
 
     @staticmethod
     def split_argv(words):

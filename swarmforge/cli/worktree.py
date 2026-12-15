@@ -3,6 +3,7 @@
 import argparse
 import collections
 import os
+import re
 import sys
 import time
 
@@ -24,10 +25,12 @@ default branch. The window opens in the repository's session, named and
 tagged as `swarmforge tmux open` would, and runs `swarmforge launch HARNESS`
 with --harness, staying open once that exits; without, a shell.
 
---no-prompt and an opening message go to that launch. The message, from -m
-or --message-file, is checked and written to a new private copy before
-anything is made, and only the copy's path is passed on; the launch removes
-the copy once it is over, and FILE is left as it is.
+--no-prompt and an opening message go to that launch. The message, from -m,
+--message-file or --message-buffer, is checked and written to a new private
+copy before anything is made, and only the copy's path is passed on; the
+launch removes the copy once it is over, and FILE is left as it is.
+--message-buffer reads tmux buffer swarmforge-message-<token> and deletes it
+as soon as it is read; once read, it is gone even if `new` then refuses.
 
 For a worktree that already has a window, it switches to that window and
 starts nothing, noting a message it did not deliver; one without a window
@@ -35,7 +38,10 @@ is refused.
 """
 
 NEW_USAGE = ("%(prog)s NAME [--harness HARNESS [--no-prompt] "
-             "[-m TEXT | --message-file FILE]] [--from REF] [-d]")
+             "[-m TEXT | --message-file FILE | --message-buffer BUFFER]] "
+             "[--from REF] [-d]")
+
+MESSAGE_BUFFER = re.compile(r"swarmforge-message-[A-Za-z0-9_-]{1,64}")
 
 CLOSE_TIMEOUT = 60
 
@@ -63,6 +69,14 @@ def start_point(value):
     return value
 
 
+def message_buffer(value):
+    """An argparse `type` for a tmux buffer name MESSAGE_BUFFER matches."""
+    if not MESSAGE_BUFFER.fullmatch(value):
+        raise argparse.ArgumentTypeError(
+            "must be swarmforge-message- and 1 to 64 of A-Z, a-z, 0-9, _ and -")
+    return value
+
+
 def configure(parser):
     actions = parser.add_subparsers(dest="worktree_action", metavar="ACTION",
                                     required=True)
@@ -77,7 +91,9 @@ def configure(parser):
         "--harness", choices=harness.names(),
         help="run `swarmforge launch HARNESS` in the window")
     configure_no_prompt(new)
-    configure_opening_message(new)
+    configure_opening_message(new).add_argument(
+        "--message-buffer", metavar="BUFFER", type=message_buffer,
+        help="Start the harness with tmux buffer BUFFER's text, deleting the buffer")
     new.add_argument(
         "--from", dest="start", metavar="REF", type=start_point,
         help="where a new branch starts (default: the default branch)")
@@ -177,6 +193,13 @@ def launch_command(options, message):
     return argv, env
 
 
+def message_copy(options):
+    """A new private copy of the opening message, from --message-buffer, -m or --message-file; None for none."""
+    if options.message_buffer is None:
+        return new_opening_message_copy(options)
+    return new_opening_message_copy(options, tmux.take_buffer(options.message_buffer))
+
+
 def new_action(options):
     """Add worktree NAME and open its window, or switch to the window it has.
 
@@ -185,11 +208,12 @@ def new_action(options):
     window's launch once that starts; until then it is discarded on any exit.
     """
     if not options.harness and (
-            options.no_prompt or options.message or options.message_file):
-        print("swarmforge worktree new: error: --no-prompt, -m and "
-              "--message-file need --harness", file=sys.stderr)
+            options.no_prompt or options.message or options.message_file
+            or options.message_buffer):
+        print("swarmforge worktree new: error: --no-prompt, -m, --message-file "
+              "and --message-buffer need --harness", file=sys.stderr)
         return 2
-    message = new_opening_message_copy(options)
+    message = message_copy(options)
     try:
         repository, path, registered, naming, found, tagged = find_place(options.name)
         argv, env = (launch_command(options, message) if options.harness
