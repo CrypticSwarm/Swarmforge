@@ -1710,7 +1710,7 @@ class CloneRootTongMountTests(_TongMounts, LayoutCase):
         return launcher.run_tong(
             "tool", dict(RUN_TOOL, mounts=["workspace"]), [], docker=docker,
             resolver=launcher.make_secret_resolver({}), workspace=self.workspace,
-            cwd=cwd, volume_scope=None, stdin_isatty=False, launch_id="ab12")
+            cwd=cwd, volume_scope=None, tty=False, launch_id="ab12")
 
     def test_a_run_tong_mounts_plan_and_starts_in_it(self):
         _git(self.workspace, "init", "-q", "plan")
