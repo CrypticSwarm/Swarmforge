@@ -400,7 +400,7 @@ class DockerArgvTests(unittest.TestCase):
 
     def _tmux_argv(self, env=None, mounts=("tmux-socket",), lifecycle="session",
                    tmux="/tmp/tmux-1000/default,4242,3", tmux_pane="%7",
-                   session_handle="claude-proj"):
+                   session_handle="claude-proj", **launcher_paths):
         defn = def_of(NONE_TONG)
         defn["mounts"] = list(mounts)
         defn["lifecycle"] = lifecycle
@@ -408,8 +408,29 @@ class DockerArgvTests(unittest.TestCase):
         return tongs.tong_run_argv(
             "spawner", defn, container_name="c", network="n", alias="spawner",
             env=env, workspace="/host/ws",
-            tmux_server=tmux_server, session_handle=session_handle,
+            tmux_server=tmux_server, session_handle=session_handle, **launcher_paths,
         )
+
+    def test_run_argv_tmux_tong_gets_the_launcher_host_paths(self):
+        argv = self._tmux_argv(env={
+            "SWARMFORGE_BIN_HOST_PATH": "/evil", "SWARMFORGE_REPOSITORY_HOST_PATH": "/",
+        }, swarmforge_bin="/sf/bin/swarmforge", repository_root="/home/me/repo")
+        self.assertIn("SWARMFORGE_BIN_HOST_PATH=/sf/bin/swarmforge", argv)
+        self.assertIn("SWARMFORGE_REPOSITORY_HOST_PATH=/home/me/repo", argv)
+        self.assertNotIn("SWARMFORGE_BIN_HOST_PATH=/evil", argv)
+        self.assertNotIn("SWARMFORGE_REPOSITORY_HOST_PATH=/", argv)
+
+    def test_run_argv_tmux_tong_outside_a_clone_root_gets_no_repository(self):
+        argv = self._tmux_argv(env={"SWARMFORGE_REPOSITORY_HOST_PATH": "/"},
+                               swarmforge_bin="/sf/bin/swarmforge")
+        self.assertIn("SWARMFORGE_BIN_HOST_PATH=/sf/bin/swarmforge", argv)
+        self.assertNotIn("SWARMFORGE_REPOSITORY_HOST_PATH", " ".join(argv))
+
+    def test_run_argv_without_tmux_mount_is_unchanged_by_the_host_paths(self):
+        paths = {"swarmforge_bin": "/sf/bin/swarmforge", "repository_root": "/home/me/repo"}
+        for mounts in ((), ("docker-socket",), ("workspace:ro",)):
+            self.assertEqual(self._tmux_argv(mounts=mounts, **paths),
+                             self._tmux_argv(mounts=mounts), mounts)
 
     def test_run_argv_tmux_tong_gets_the_host_server_and_session(self):
         argv = self._tmux_argv()
