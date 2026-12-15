@@ -10,7 +10,8 @@ else the org listing the repo) adds the make variables
 `orgs.launch_variables` gives, and `--no-prompt` adds `NO_PROMPT=1`, so an
 unapproved workspace tong refuses the launch instead of asking. `-m` or
 `--message-file` gives the harness an opening prompt: the text is written to
-a private copy, and only its path goes to make, as OPENING_MESSAGE_FILE.
+a private copy, unless FILE is one already, and only its path goes to make,
+as OPENING_MESSAGE_FILE.
 MAKE_ARGS come last, so they win.
 """
 
@@ -21,6 +22,7 @@ from swarmforge.anvil import (
     OpeningMessageError,
     check_opening_message,
     discard_opening_message_copy,
+    private_opening_message_copy,
     read_opening_message_file,
     write_opening_message_copy,
 )
@@ -82,6 +84,28 @@ def opening_message(options):
     return None
 
 
+def new_opening_message_copy(options):
+    """A new private copy of the message `-m` or `--message-file` gives, or None for neither."""
+    try:
+        data = opening_message(options)
+        return None if data is None else write_opening_message_copy(data)
+    except OpeningMessageError as exc:
+        raise command.CommandError(str(exc)) from None
+
+
+def opening_message_copy(options):
+    """The private copy holding the message `-m` or `--message-file` gives, or None for neither.
+
+    A `--message-file` that is a private copy already is that copy, taken
+    over as it is; any other message gets a new one.
+    """
+    if options.message_file is not None:
+        own = private_opening_message_copy(options.message_file)
+        if own:
+            return own
+    return new_opening_message_copy(options)
+
+
 def exec_make(argv):
     """Replace this process with `argv`; returns only by raising."""
     try:
@@ -93,13 +117,9 @@ def exec_make(argv):
 def run(options):
     """Exec make; a message, org or exec failure raises for main to report.
 
-    A message is checked and its private copy written before make is resolved.
+    The message's private copy is in hand before make is resolved.
     """
-    try:
-        data = opening_message(options)
-        path = None if data is None else write_opening_message_copy(data)
-    except OpeningMessageError as exc:
-        raise command.CommandError(str(exc)) from None
+    path = opening_message_copy(options)
     try:
         exec_make(launch_argv(options.checkout, options.harness, os.environ,
                               options.org, options.make_args, options.no_prompt,

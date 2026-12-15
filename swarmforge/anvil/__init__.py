@@ -148,6 +148,7 @@ from .opening import (
     opening_message_args,
     opening_message_dir,
     opening_message_source,
+    private_opening_message_copy,
     read_opening_message_file,
     write_opening_message_copy,
 )
@@ -195,6 +196,7 @@ __all__ = [
     "opening_message_args",
     "opening_message_dir",
     "opening_message_source",
+    "private_opening_message_copy",
     "read_opening_message_file",
     "write_opening_message_copy",
     "MCP_CONFIG_CONTAINER_PATH",
