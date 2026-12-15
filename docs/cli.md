@@ -87,7 +87,7 @@ swarmforge run npm install
 swarmforge run npm ci
 swarmforge run --org acme npm run build
 cd web && swarmforge run npm install      # installs into /workspace/web
-swarmforge run npm ls --json < /dev/null > deps.json
+swarmforge run npm ls --json > deps.json
 ```
 
 `run [--org NAME] [--no-prompt] [TONG [ARGS...]]` runs a [`lifecycle: run` tong](tongs/definitions.md#run-tongs) as a one-off container attached to your terminal, and removes it when it exits.
@@ -100,8 +100,8 @@ ARGS and the working directory are mapped as [Run tongs](tongs/definitions.md#ru
 A workspace tong asks for [approval](tongs/approval.md) as at a launch, and `--no-prompt` refuses an unapproved one instead.
 Secrets are resolved on the host, where your provider CLI can prompt, and delivered as they are to a sidecar ([Secret providers](tongs/secrets.md)).
 
-The container gets `-it` when stdin is a terminal and `-i` otherwise, so input can be piped in.
-With a terminal on stdin the tong's stderr is merged into its stdout with CRLF line endings, so to capture its output cleanly give stdin a non-terminal, such as `< /dev/null`.
+The container gets `-it` when stdin and stdout are both terminals and `-i` otherwise, so input can be piped in and piped output stays clean.
+With `-t` the tong's stderr is merged into its stdout with CRLF line endings.
 `run` exits with the tong's status, or 128 + n when signal n ends the run; it exits 1 when it refuses or fails around the run: TONG not runnable or invalid, not approved, a bad provider table, or a docker or secret error.
 
 Each run's container is named `swarmforge-run-<tong>-<id>`, with `<tong>` made docker-safe, and labelled `swarmforge.tong.name` with the exact name and `swarmforge.run.launch=<id>`.

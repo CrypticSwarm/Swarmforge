@@ -1679,7 +1679,7 @@ class RunTongTests(unittest.TestCase):
     """run_tong: one `run` tong in the foreground, removed on every way out."""
 
     def _run(self, docker, defn=RUN_TOOL, args=(), workspace=None, cwd=None,
-             stdin_isatty=False, deliver_error=None, make_channel=None, launch_id="ab12",
+             tty=False, deliver_error=None, make_channel=None, launch_id="ab12",
              resolver=None):
         @contextlib.contextmanager
         def guard():
@@ -1700,7 +1700,7 @@ class RunTongTests(unittest.TestCase):
             "tool", defn, list(args), docker=docker,
             resolver=resolver or launcher.make_secret_resolver(ECHO_PROVIDERS),
             workspace=workspace, cwd=cwd, volume_scope=None,
-            stdin_isatty=stdin_isatty, launch_id=launch_id,
+            tty=tty, launch_id=launch_id,
             make_channel=make_channel or Channel, teardown_guard=guard,
         )
 
@@ -1739,7 +1739,7 @@ class RunTongTests(unittest.TestCase):
 
     def test_a_terminal_gets_a_tty(self):
         docker = FakeDocker()
-        self._run(docker, stdin_isatty=True)
+        self._run(docker, tty=True)
         self.assertEqual(docker.run_argvs[0][:3], ["docker", "create", "-it"])
 
     def test_args_replace_the_command_and_keep_the_entrypoint(self):
