@@ -163,19 +163,22 @@ def _check_taggable(windows):
                             % window.directory)
 
 
-def find_session(root, name, fallback=None):
+def find_session(root, name, fallback=None, need_tmux=False):
     """The Session tagged for `root` and True, or failing that (None, False).
 
     In between, an untagged session left by an older run comes back with
     False, still untagged: one named `name`, else one named `fallback`.
     Adopting either wins over refusing: only when neither is there is a
     session named `name` tagged for another root a TmuxError, as tmux would
-    refuse a second session of that name.
+    refuse a second session of that name. With `need_tmux`, a tmux that
+    cannot be run is a TmuxError too, rather than no server.
     """
     try:
         sessions = _rows("list-sessions", quiet=True, fields=(
             "#{session_id}", "#{session_name}", "#{%s}" % ROOT_OPTION))
-    except TmuxError:
+    except TmuxError as exc:
+        if need_tmux and exc.returncode is None:
+            raise
         # Usually no server is running; creating the session reports the rest.
         return None, False
     for session_id, session, tag in sessions:
@@ -189,7 +192,8 @@ def find_session(root, name, fallback=None):
     tag = by_name.get(name, (None, ""))[1]
     if tag:
         raise TmuxError("tmux session %r is open for %s; give this one "
-                        "another name" % (name, tag))
+                        "another name with `swarmforge tmux open --name NAME`"
+                        % (name, tag))
     return None, False
 
 
@@ -211,6 +215,23 @@ def _tagged_windows(session_id, adopting):
             _tag(PATH_OPTION, window_id, window.directory)
             tagged[window.directory] = window_id
     return tagged
+
+
+def _session_names(root, name, default):
+    """The name `repo_session` finds or creates the session by, and its fallback."""
+    fallback = None if name else session_name(root)
+    return session_name(root, name or default), fallback
+
+
+def find_repo_session(root, name=None, default=None):
+    """The Session `repo_session` would find for `root`, or None, and its window ids by path tag.
+
+    It creates and tags nothing. A session of that name tagged for another
+    root, or a tmux that cannot be run, is a TmuxError.
+    """
+    session = find_session(root, *_session_names(root, name, default),
+                           need_tmux=True)[0]
+    return session, _tagged_windows(session.id, ()) if session else {}
 
 
 def repo_session(windows, name=None, org=None, default=None):
@@ -236,8 +257,7 @@ def repo_session(windows, name=None, org=None, default=None):
     """
     _check_taggable(windows)
     root = windows[0].directory
-    fallback = None if name else session_name(root)
-    name = session_name(root, name or default)
+    name, fallback = _session_names(root, name, default)
     session, tagged = find_session(root, name, fallback)
     if session is None:
         session_id, window_id, stored = _new(
@@ -267,21 +287,30 @@ def planned_window(windows, path):
     raise TmuxError("%s is not a worktree of %s" % (path, windows[0].directory))
 
 
+def check_command(argv):
+    """Refuse a window command tmux would not run as the words given.
+
+    It must be a sequence of two or more words, none ending in `;`, else it
+    is a ValueError: tmux runs a one-word command through `$SHELL -c`, and
+    splits its arguments into separate tmux commands at any word ending in
+    `;`, even after `--`.
+    """
+    if isinstance(argv, str) or len(argv) < 2:
+        raise ValueError("a window command needs two or more words, not %r"
+                         % (argv,))
+    if any(word.endswith(";") for word in argv):
+        raise ValueError("a window command word may not end in ';': %r"
+                         % (argv,))
+
+
 def open_window(session_id, window, argv=None):
     """Open `window` detached at the session's next free index, tagged; return its id.
 
-    It starts in its directory running `argv`, or without one tmux's default
-    shell. `argv` is passed after `--` and must be a sequence of two or more
-    words, none ending in `;`, else it is a ValueError: tmux runs a one-word
-    command through `$SHELL -c`, and splits its arguments into separate
-    tmux commands at any word ending in `;`, even after `--`.
+    It starts in its directory running `argv`, passed after `--` and checked
+    by `check_command`, or without one tmux's default shell.
     """
-    if argv is not None and (isinstance(argv, str) or len(argv) < 2):
-        raise ValueError("a window command needs two or more words, not %r"
-                         % (argv,))
-    if argv is not None and any(word.endswith(";") for word in argv):
-        raise ValueError("a window command word may not end in ';': %r"
-                         % (argv,))
+    if argv is not None:
+        check_command(argv)
     _check_taggable([window])
     window_id, = _new(
         "new-window", "-t", session_id + ":", "-n", window.name,
@@ -289,6 +318,21 @@ def open_window(session_id, window, argv=None):
         argv=argv or ())
     _tag(PATH_OPTION, window_id, window.directory)
     return window_id
+
+
+def remain_on_exit(window_id):
+    """Keep window `window_id` open, its last output showing, once its command exits."""
+    tmux("set-option", "-w", "-t", window_id, "remain-on-exit", "on")
+
+
+def respawn_window(window_id, window, argv):
+    """Kill what window `window_id` runs and start `argv` there, in `window`'s directory.
+
+    `argv` goes after `--`, checked by `check_command`.
+    """
+    check_command(argv)
+    tmux("respawn-window", "-k", "-t", window_id,
+         "-c", _literal(window.directory), "--", *argv)
 
 
 def move_window(window_id, session_id, window):
@@ -319,16 +363,16 @@ def open_session(path, name=None, org=None, default=None):
     return session
 
 
-def attach(session_id):
-    """Put this terminal on the session `session_id`.
+def attach(target):
+    """Put this terminal on the session `target`, at its window if it names one.
 
     Inside tmux that is switching the client; outside, this process is replaced
     by `tmux attach-session`, so it does not return.
     """
     if os.environ.get("TMUX"):
-        tmux("switch-client", "-t", session_id)
+        tmux("switch-client", "-t", target)
         return
-    argv = ["tmux", "attach-session", "-t", session_id]
+    argv = ["tmux", "attach-session", "-t", target]
     try:
         os.execvp(argv[0], argv)
     except OSError as exc:
