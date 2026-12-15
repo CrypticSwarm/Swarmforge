@@ -56,11 +56,12 @@ LAYER_FLAGS = {
 # `anvil_image` is what the readiness prober runs; `no_prompt` fails the gate closed.
 # `tmux`/`tmux_pane` are the launcher's own `$TMUX`/`$TMUX_PANE`, None outside tmux.
 # `opening_message` is the host file the anvil's harness starts with, or None.
+# `swarmforge_bin` is the host path of `bin/swarmforge`, from the shim.
 LauncherOptions = collections.namedtuple(
     "LauncherOptions",
     ["layer_dirs", "workspace", "approvals", "providers", "harness", "anvil_image",
-     "no_prompt", "tmux", "tmux_pane", "opening_message"],
-    defaults=(None, None, None),
+     "no_prompt", "tmux", "tmux_pane", "opening_message", "swarmforge_bin"],
+    defaults=(None, None, None, None),
 )
 
 
@@ -68,14 +69,15 @@ class UsageError(ValueError):
     """Raised for malformed launcher arguments (reported, then exit 2)."""
 
 
-def parse_args(argv, environ=None):
+def parse_args(argv, environ=None, swarmforge_bin=None):
     """Split launcher options from the anvil command at the first ``--``.
 
     Returns ``(options, anvil_cmd)`` where ``options`` is a ``LauncherOptions``
     (its ``layer_dirs`` ordered by canonical precedence, only the layers that
     were given) and ``anvil_cmd`` is the argv after ``--``. ``tmux`` and
     ``tmux_pane`` are read unvalidated from ``environ`` (the process environment
-    by default); the orchestrator checks them. Raises ``UsageError``
+    by default); the orchestrator checks them. ``swarmforge_bin`` is carried
+    into the options as given. Raises ``UsageError``
     if the separator is missing, the command is empty, or an option is malformed.
     """
     environ = os.environ if environ is None else environ
@@ -100,7 +102,7 @@ def parse_args(argv, environ=None):
                     layer_dirs, workspace, approvals, providers, harness,
                     anvil_image, no_prompt,
                     environ.get("TMUX") or None, environ.get("TMUX_PANE") or None,
-                    opening_message,
+                    opening_message, swarmforge_bin,
                 ),
                 anvil_cmd,
             )
@@ -281,9 +283,9 @@ def run_trapped(start):
         return 128 + exc.signum
 
 
-def main(argv):
+def main(argv, swarmforge_bin=None):
     try:
-        opts, anvil_cmd = parse_args(argv)
+        opts, anvil_cmd = parse_args(argv, swarmforge_bin=swarmforge_bin)
     except UsageError as exc:
         tongs.warn(str(exc))
         tongs.warn(USAGE)
