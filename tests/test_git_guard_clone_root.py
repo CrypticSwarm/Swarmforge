@@ -22,21 +22,9 @@ if HERE not in sys.path:
 
 from swarmforge import gitguard
 
-from git_fixtures import LayoutCase, git
+from git_fixtures import LayoutCase, at_or_below, destination, git, source
 
 TARGETS = ("/a", "/b")
-
-
-def source(spec):
-    return spec.split(":")[0]
-
-
-def destination(spec):
-    return spec.split(":")[1]
-
-
-def at_or_below(path, root):
-    return path == root or gitguard.is_inside(path, root)
 
 
 def covering_spec(specs, container_path):

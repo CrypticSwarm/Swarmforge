@@ -1596,7 +1596,7 @@ def _git(cwd, *args):
 class _TongMounts:
     """The `-v` values a session tong mounting `self.workspace` starts with."""
 
-    def _mounted(self, mounts):
+    def _started(self, mounts):
         defn = {
             "lifecycle": "session",
             "image": "git-signing",
@@ -1612,7 +1612,10 @@ class _TongMounts:
         )
         self.assertEqual(rc, 0)
         self.assertEqual(len(docker.run_argvs), 1)
-        started = docker.run_argvs[0]
+        return docker.run_argvs[0]
+
+    def _mounted(self, mounts):
+        started = self._started(mounts)
         return [started[i + 1] for i, part in enumerate(started) if part == "-v"]
 
 
@@ -1654,21 +1657,89 @@ class WorktreeTongMountTests(_TongMounts, unittest.TestCase):
         self.assertIn("%s:%s:ro" % (self.common, self.common), mounted)
 
 
+BACKFILL = "`mkdir plan && git -C plan init`"
+
+
 class CloneRootTongMountTests(_TongMounts, LayoutCase):
-    """A tong mounting a clone root's workspace gets its `.git` read-only too."""
+    """At a clone root a tong's `workspace` is the `plan` repository, never the view."""
 
     def setUp(self):
         super().setUp()
         self.workspace = self.path("repo")
         self.init(self.workspace, branch="main")
-        self.common = os.path.join(self.workspace, ".git")
+        self.plan = os.path.join(self.workspace, "plan")
 
-    def test_the_guards_clone_root_mounts_ride_along(self):
+    def test_the_mount_is_plan_with_plans_own_guard(self):
+        _git(self.workspace, "init", "-q", "plan")
         mounted = self._mounted(["workspace:/src"])
-        guarded = launcher.orchestrate.gitguard.build_mounts(
-            self.workspace, ["/src"])
-        self.assertEqual([spec for spec in guarded if spec not in mounted], [])
-        self.assertIn("%s:/src/.git:ro" % self.common, mounted)
+        guarded = launcher.orchestrate.gitguard.build_mounts(self.plan, ["/src"])
+        self.assertEqual(mounted, ["%s:/src" % self.plan] + guarded)
+        self.assertIn("%s/.git/config:/src/.git/config:ro" % self.plan, mounted)
+
+    def test_a_read_only_mount_is_plan_read_only(self):
+        _git(self.workspace, "init", "-q", "plan")
+        mounted = self._mounted(["workspace:ro"])
+        self.assertIn("%s:/workspace:ro" % self.plan, mounted)
+        self.assertEqual([spec for spec in mounted if not spec.endswith(":ro")], [])
+
+    def test_a_socket_tong_is_handed_plan_as_the_workspace(self):
+        _git(self.workspace, "init", "-q", "plan")
+        self.assertIn("%s=%s" % (tongs.WORKSPACE_HOST_ENV, self.plan),
+                      self._started(["docker-socket"]))
+
+    def test_without_plan_a_socket_tong_starts_with_no_workspace(self):
+        self.assertNotIn(tongs.WORKSPACE_HOST_ENV, " ".join(self._started(["docker-socket"])))
+
+    def test_without_plan_the_reason_is_the_backfill(self):
+        _, missing = launcher.orchestrate.session_repository(self.workspace)
+        self.assertIn(self.workspace, missing)
+        self.assertIn(BACKFILL, missing)
+
+    def test_a_plan_that_is_no_repository_is_named_without_the_backfill(self):
+        os.makedirs(self.plan)
+        warnings = []
+        source, missing = launcher.orchestrate.session_repository(
+            self.workspace, warn=warnings.append)
+        self.assertIsNone(source)
+        self.assertIn(self.plan, missing)
+        self.assertNotIn(BACKFILL, missing)
+        (reason,) = warnings
+        self.assertIn("not a repository of its own", reason)
+
+    def _run_tool(self, docker, cwd):
+        return launcher.run_tong(
+            "tool", dict(RUN_TOOL, mounts=["workspace"]), [], docker=docker,
+            resolver=launcher.make_secret_resolver({}), workspace=self.workspace,
+            cwd=cwd, volume_scope=None, stdin_isatty=False, launch_id="ab12")
+
+    def test_a_run_tong_mounts_plan_and_starts_in_it(self):
+        _git(self.workspace, "init", "-q", "plan")
+        os.makedirs(os.path.join(self.plan, "notes"))
+        for cwd, workdir in ((os.path.join(self.plan, "notes"), "/workspace/notes"),
+                             (self.workspace, None)):
+            docker = FakeDocker()
+            self._run_tool(docker, cwd)
+            argv = docker.run_argvs[0]
+            self.assertIn("%s:/workspace" % self.plan, argv)
+            self.assertEqual(argv[argv.index("-w") + 1] if "-w" in argv else None,
+                             workdir)
+
+    def test_without_plan_a_run_tong_is_refused_with_the_backfill(self):
+        docker = FakeDocker()
+        with self.assertRaises(launcher.OrchestrationError) as caught:
+            self._run_tool(docker, self.workspace)
+        self.assertIn(BACKFILL, str(caught.exception))
+        self.assertEqual(docker.calls, [])
+
+    def test_a_run_tong_names_a_worktree_at_plan_without_the_backfill(self):
+        _git(self.workspace + "/.git", "worktree", "add", "-q", "-b", "topic", self.plan)
+        docker = FakeDocker()
+        with mock.patch.object(tongs, "warn") as warn, \
+                self.assertRaises(launcher.OrchestrationError) as caught:
+            self._run_tool(docker, self.workspace)
+        self.assertNotIn(BACKFILL, str(caught.exception))
+        self.assertIn(self.plan, str(caught.exception))
+        self.assertEqual(warn.call_args_list, [])
 
 
 RUN_TOOL = {"lifecycle": "run", "image": "tool", "entrypoint": ["/bin/tool"],
@@ -1882,6 +1953,18 @@ class RunTongTests(unittest.TestCase):
                          "/workspace/infra/net")
         self.assertEqual(self._workdir(lambda tmp, ws: os.path.join(ws, "infra"),
                                        mounts=("workspace:/src:ro",)), "/src/infra")
+
+    def test_an_unreadable_git_dir_is_reported_only_for_the_mounting_tong(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        os.makedirs(os.path.join(tmp, ".git"))
+        for defn, expected in ((dict(RUN_TOOL, mounts=["workspace"]), 1), (RUN_TOOL, 0)):
+            with mock.patch.object(tongs, "warn") as warn:
+                self._run(FakeDocker(), defn=defn, workspace=tmp, cwd=tmp)
+            self.assertEqual(len(warn.call_args_list), expected)
+            for call in warn.call_args_list:
+                self.assertTrue(call.args[0].startswith("tong 'tool': "), call.args[0])
+                self.assertIn("git would not read it", call.args[0])
 
     def test_cwd_outside_the_workspace_sets_no_workdir(self):
         self.assertIsNone(self._workdir(lambda tmp, ws: os.path.join(tmp, "ws-other")))

@@ -38,13 +38,17 @@ from swarmforge.harness.spec import OPENING_MESSAGE_FILE_ENV  # noqa: E402
 from swarmforge.privatefile import write_private_file  # noqa: E402
 
 from anvil_fixtures import OPENING_TEXT, write_message  # noqa: E402
+from git_fixtures import at_or_below, destination, init_layout, source  # noqa: E402
 
 DOCKER_STUB = "#!/bin/sh\nexit 0\n"
 
-# Stands in for PYTHON, except for the git guard, name and zone helpers: those are code under test.
+# Stands in for PYTHON except for the guard, name and zone helpers; GIT_GUARD_OUTPUT fakes the guard.
 CAPTURE_STUB = """#!/bin/sh
 case "$1" in
-  */bin/git-guard|*/bin/project-name|*/bin/host-timezone) exec "$PYTHON_REAL" "$@" ;;
+  */bin/git-guard)
+    if [ -n "${GIT_GUARD_OUTPUT+set}" ]; then printf '%s\\n' "$GIT_GUARD_OUTPUT"; exit 0; fi
+    exec "$PYTHON_REAL" "$@" ;;
+  */bin/project-name|*/bin/host-timezone) exec "$PYTHON_REAL" "$@" ;;
 esac
 : > "$CAPTURE_FILE"
 for arg in "$@"; do printf '%s\\0' "$arg" >> "$CAPTURE_FILE"; done
@@ -278,6 +282,57 @@ class WorktreeGitDirMounts(MakeRecipeCase):
                 self.assertEqual(handle.read(), workdir + "/.git\n")
         with open(record) as handle:
             self.assertEqual(handle.read(), "%s/.git\n" % self.worktree)
+
+
+class CloneRootView(MakeRecipeCase):
+    """At a clone root the workspace is a read-only view at both of its paths."""
+
+    TARGETS = {"run_claude": ("/workspace", "/repos/repo"),
+               "run_opencode": ("/workspace",)}
+
+    def setUp(self):
+        super().setUp()
+        self.root = os.path.join(self.tmp, "repo")
+        self.plan = os.path.join(self.root, "plan")
+        init_layout(self.root, branch="main")
+
+    def test_the_view_is_read_only_at_every_target(self):
+        for target_name, targets in self.TARGETS.items():
+            mounts = self.mounts(self.docker_argv(target_name, self.root))
+            for target in targets:
+                self.assertIn("%s:%s:ro" % (self.root, target), mounts)
+                self.assertNotIn("%s:%s" % (self.root, target), mounts)
+
+    def test_only_plan_is_writable_in_the_view(self):
+        _git(self.root, "init", "-q", "plan")
+        for target_name, targets in self.TARGETS.items():
+            mounts = self.mounts(self.docker_argv(target_name, self.root))
+            for target in targets:
+                self.assertIn("%s:%s/plan" % (self.plan, target), mounts)
+            # Plan's own guard keeps a writable `.git` under it, as any checkout's does.
+            for spec in mounts:
+                if spec.endswith(":ro"):
+                    continue
+                if at_or_below(source(spec), self.root):
+                    self.assertTrue(at_or_below(source(spec), self.plan), spec)
+                for target in targets:
+                    if at_or_below(destination(spec), target):
+                        self.assertTrue(
+                            at_or_below(destination(spec), target + "/plan"), spec)
+
+    def test_tongs_and_approvals_stay_keyed_on_the_root(self):
+        argv = self.launcher_argv("run_claude", self.root)
+        self.assertEqual(argv[argv.index("--workspace") + 1], self.root)
+        self.assertEqual(argv[argv.index("--workspace-tongs") + 1],
+                         os.path.join(self.root, ".swarmforge", "tongs"))
+
+    def test_an_unexpected_view_mode_stops_the_launch(self):
+        completed = self.run_make(
+            "run_opencode", self.make_repo(),
+            GIT_GUARD_OUTPUT="/x/.git:/workspace/.git:ro")
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("view mode '/x/.git:/workspace/.git:ro'", completed.stderr)
+        self.assertFalse(os.path.exists(self.capture_path))
 
 
 class ClaudeSharedHomeMounts(MakeRecipeCase):

@@ -10,7 +10,9 @@ lists the runnable tongs and the layer each comes from.
 
 The org is picked as `launch` picks it. A workspace tong asks for approval
 first, as at a launch, and `--no-prompt` refuses an unapproved one instead;
-ARGS are not part of what is approved. Exits with the tong's status.
+ARGS are not part of what is approved. At a clone root with no `plan`
+repository, a tong that mounts the workspace is refused before any of that.
+Exits with the tong's status.
 """
 
 import argparse
@@ -25,9 +27,11 @@ from swarmforge.anvil import (
     default_approvals_path,
     default_providers_path,
     gate_workspace_tongs,
+    leave_out_unsourced_tongs,
     make_secret_resolver,
     run_tong,
     run_trapped,
+    session_repository,
 )
 
 from .args import configure_no_prompt, configure_org
@@ -89,6 +93,13 @@ def run(options):
     for error in errors:
         tongs.warn(error)
     if errors:
+        return 1
+    _, missing = session_repository(workspace, warn=tongs.warn)
+    _, left_out = leave_out_unsourced_tongs(selected, missing)
+    if left_out:
+        tongs.warn(missing)
+        for reason in left_out:
+            tongs.warn(reason)
         return 1
     try:
         gate_workspace_tongs(selected, workspace, default_approvals_path(),

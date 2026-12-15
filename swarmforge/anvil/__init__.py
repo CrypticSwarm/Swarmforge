@@ -156,9 +156,11 @@ from .orchestrate import (
     MCP_FILE_ENV,
     check_tmux_socket_dir,
     ensure_mcp_harness_supported,
+    leave_out_unsourced_tongs,
     resolve_host_user,
     run_tong,
     run_with_tongs,
+    session_repository,
     unsupported_tong_reasons,
 )
 from .readiness import explain_unready, wait_ready
@@ -199,9 +201,11 @@ __all__ = [
     "MCP_FILE_ENV",
     "check_tmux_socket_dir",
     "ensure_mcp_harness_supported",
+    "leave_out_unsourced_tongs",
     "resolve_host_user",
     "run_tong",
     "run_with_tongs",
+    "session_repository",
     "unsupported_tong_reasons",
     "explain_unready",
     "wait_ready",

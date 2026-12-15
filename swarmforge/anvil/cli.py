@@ -30,7 +30,9 @@ from .opening import (
 )
 from .orchestrate import (
     ensure_mcp_harness_supported,
+    leave_out_unsourced_tongs,
     run_with_tongs,
+    session_repository,
     unsupported_tong_reasons,
 )
 from .secretchan import SecretResolutionError
@@ -304,6 +306,14 @@ def _launch(opts, anvil_cmd):
             return 1
 
     merged = discover_tongs(opts.layer_dirs)
+    # Reports exist only for a `plan` that is no repository; git-guard printed them.
+    reports = []
+    _, missing = session_repository(opts.workspace, warn=reports.append)
+    merged, left_out = leave_out_unsourced_tongs(merged, missing)
+    if missing and (left_out or not reports):
+        tongs.warn(missing)
+    for reason in left_out:
+        tongs.warn(reason)
 
     # Gated first: an unapproved or declined workspace tong stops the launch.
     try:
