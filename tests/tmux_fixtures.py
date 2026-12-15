@@ -81,15 +81,20 @@ class FakeServer:
         if command_name == "move-window":
             session_id, window_index = flags["-t"].split(":")
             assert window_index == "", "move-window takes the next free index"
-            window = self.find(flags["-s"], window=True)
-            source = next(record for record in self.records
-                          if any(other is window for other in record["windows"]))
-            source["windows"] = [other for other in source["windows"]
-                                 if other is not window]
-            if not source["windows"]:
-                self.records.remove(source)
+            window = self.take_window(flags["-s"])
             self.find(session_id)["windows"].append(window)
             return None
+        if command_name == "kill-window":
+            self.take_window(flags["-t"])
+            return None
+        if command_name == "display-message":
+            assert "-p" in flags, "display-message prints only with -p"
+            template, = words
+            for record in self.records:
+                for window in record["windows"]:
+                    if window["pane_id"] == flags["-t"]:
+                        return self.render(template, [window])
+            raise tmux.TmuxError("can't find pane: %s" % flags["-t"], 1)
         if command_name == "respawn-window":
             assert "-k" in flags and argv is not None and len(argv) >= 2
             window = self.find(flags["-t"], window=True)
@@ -158,11 +163,24 @@ class FakeServer:
         return record
 
     def add_window(self, record, name, directory, path=None):
-        window = {"window_id": "@%d" % next(self.ids), "window_name": name,
-                  "directory": directory, "options": {}}
+        """A window of one pane, whose id has the window's number."""
+        number = next(self.ids)
+        window = {"window_id": "@%d" % number, "pane_id": "%%%d" % number,
+                  "window_name": name, "directory": directory, "options": {}}
         if path:
             window["options"][tmux.PATH_OPTION] = path
         record["windows"].append(window)
+        return window
+
+    def take_window(self, window_id):
+        """Remove the window `window_id` from its session, and an emptied session too."""
+        window = self.find(window_id, window=True)
+        source = next(record for record in self.records
+                      if any(other is window for other in record["windows"]))
+        source["windows"] = [other for other in source["windows"]
+                             if other is not window]
+        if not source["windows"]:
+            self.records.remove(source)
         return window
 
     def find(self, target, window=False):

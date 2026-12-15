@@ -228,5 +228,18 @@ class MovingAWindow(WindowCase):
         self.assertEqual(self.server.calls, [])
 
 
+class KillingAWindow(WindowCase):
+    def test_only_the_window_named_is_closed(self):
+        record = self.server.add_session("repo", [("Repo", "/r"), ("Alpha", "/r/a")])
+        tmux.kill_window(record["windows"][1]["window_id"])
+        self.assertEqual(self.server.window_list(), ["Repo"])
+
+    def test_a_pane_is_traced_to_its_window(self):
+        alpha = self.server.add_session("repo", [("Repo", "/r"), ("Alpha", "/r/a")])["windows"][1]
+        self.assertEqual(tmux.pane_window(alpha["pane_id"]), alpha["window_id"])
+        self.assertIn(("display-message", "-p", "-t", alpha["pane_id"], "#{window_id}"),
+                      self.server.calls)
+
+
 if __name__ == "__main__":
     unittest.main()

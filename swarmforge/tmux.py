@@ -335,6 +335,17 @@ def respawn_window(window_id, window, argv):
          "-c", _literal(window.directory), "--", *argv)
 
 
+def kill_window(window_id):
+    """Close window `window_id`; tmux sends SIGHUP to what runs in it."""
+    tmux("kill-window", "-t", window_id)
+
+
+def pane_window(pane_id):
+    """The id of the window holding pane `pane_id`, such as `$TMUX_PANE`."""
+    return tmux("display-message", "-p", "-t", pane_id, "#{window_id}",
+                capture=True).strip()
+
+
 def move_window(window_id, session_id, window):
     """Move window `window_id` to the session's next free index, tagged and named as `window`.
 
