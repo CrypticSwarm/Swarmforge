@@ -465,6 +465,69 @@ class Plan(LayoutCase):
                 self.assertFalse(os.path.lexists(dest))
 
 
+class WorktreeNames(LayoutCase):
+    def setUp(self):
+        super().setUp()
+        self.clone(self.origin(), self.path("repo"))
+        self.repository = worktrees.find_repository(self.path("repo"))
+
+    def test_a_name_breaking_a_rule_is_refused(self):
+        unusable = ("a b", "café", "a~b", "a:b", "a//b", "/a", "a/", "a/./b",
+                    "a/../b", "..", ".", "-x", "a/-x", ".x", "a/.x",
+                    "x" * (worktrees.WORKTREE_NAME_LIMIT + 1))
+        invalid = ("a..b", "a.lock", "a/b.lock", "a.")
+        for names, reason in ((unusable, "not a usable worktree name"),
+                              (invalid, "not a valid branch name")):
+            for name in names:
+                with self.subTest(name=name), \
+                        self.assertRaisesRegex(worktrees.LayoutError, reason):
+                    worktrees.check_worktree_name(self.repository.git_dir, name)
+
+    def test_a_slashed_name_and_one_at_the_limit_are_accepted(self):
+        for name in ("feature/x", "a.b_c-D9", "y" * worktrees.WORKTREE_NAME_LIMIT):
+            with self.subTest(name=name):
+                worktrees.check_worktree_name(self.repository.git_dir, name)
+
+    def test_only_local_branches_count(self):
+        git_dir = self.repository.git_dir
+        self.assertTrue(worktrees.has_branch(git_dir, "main"))
+        self.assertFalse(worktrees.has_branch(git_dir, "topic"))
+        self.assertTrue(git(git_dir, "rev-parse", "origin/topic"))
+
+    def test_a_free_or_registered_place_is_returned(self):
+        root = self.repository.root
+        for name, registered in (("main", True), ("feature/x", False)):
+            with self.subTest(name=name):
+                self.assertEqual(worktrees.worktree_place(self.repository, name),
+                                 (os.path.join(root, name), registered))
+
+    def test_a_place_inside_a_checkout_a_symlink_or_a_file_is_refused(self):
+        os.makedirs(self.path("elsewhere"))
+        os.symlink(self.path("elsewhere"), self.path("repo", "link"))
+        open(self.path("repo", "notes"), "w").close()
+        for name in ("main/x", "main/sub/x", "link/x", "notes/x", "notes/a/b"):
+            with self.subTest(name=name), \
+                    self.assertRaisesRegex(worktrees.LayoutError, "cannot go inside"):
+                worktrees.worktree_place(self.repository, name)
+
+    def test_the_plan_slot_is_refused_whether_or_not_plan_exists(self):
+        for present in (True, False):
+            if not present:
+                shutil.rmtree(self.path("repo", "plan"))
+            for name in ("plan", "plan/x"):
+                with self.subTest(name=name, present=present), \
+                        self.assertRaisesRegex(worktrees.LayoutError, "own repository"):
+                    worktrees.worktree_place(self.repository, name)
+
+    def test_a_path_that_is_not_a_worktree_is_refused(self):
+        os.symlink(self.path("repo", "main"), self.path("repo", "alias"))
+        os.makedirs(self.path("repo", "stray"))
+        for name in ("alias", "stray"):
+            with self.subTest(name=name), \
+                    self.assertRaisesRegex(worktrees.LayoutError, "is not a worktree"):
+                worktrees.worktree_place(self.repository, name)
+
+
 class GuardedByGitGuard(LayoutCase):
     """The layout survives the mounts an anvil session puts over it.
 
