@@ -1,7 +1,7 @@
 # swarmforge CLI
 
 `swarmforge`, the command [`install.sh`](../README.md) puts on your `PATH`, checks
-setup, creates git repos laid out for worktrees, opens them in tmux, launches harnesses, and runs tool tongs.
+setup, creates git repos laid out for worktrees, opens them in tmux, adds and closes worktrees, launches harnesses, and runs tool tongs.
 
 - `swarmforge doctor` reports readiness without changing the host; add `--json` for structured output.
 - `swarmforge setup` guides installation with confirmation before each action.
@@ -36,6 +36,7 @@ When the default branch's worktree would sit at or under `plan/`, as a branch na
 `repo/main` is an ordinary working copy: it tracks `origin/main`, and `git fetch`, `git pull`, and `git push` work there as they do in a clone.
 Add a branch from inside it with `git worktree add -b feature ../feature`, which puts the checkout at `repo/feature`; a slashed name nests, so `release/1.0` lands at `repo/release/1.0`.
 Removing one is `git worktree remove ../feature`.
+[`swarmforge worktree new` and `close`](cli.md#adding-and-closing-worktrees) do both with a tmux window for each worktree.
 
 ## Opening a repo in tmux
 
@@ -55,6 +56,7 @@ The session and its windows are tagged with the paths they belong to, so a re-ru
 The first window, `Repo`, is the root itself; the default branch's worktree comes next, then the rest in the order `git worktree list` gives them.
 A window is named for its worktree's path under the root, title-cased: `repo/onboarding-tui` opens as `Onboarding Tui` and `repo/release/1.0` as `Release 1 0`; a name already taken gets a number.
 Running it again only adds windows for worktrees that have none, and never types into an open window; each new window starts in its worktree.
+To add a worktree and its window in one step, use [`swarmforge worktree new`](cli.md#adding-and-closing-worktrees).
 
 `tmux open --org NAME [REPO]...` opens a session for each named repo of the org, or for every one in the file's order, then switches to the first; with `--detach` it prints the session names instead.
 An unknown repo is an error before anything opens, and one whose path is missing, is not a repository, or fails to open is reported and skipped; it never clones.
@@ -81,6 +83,49 @@ The text never reaches make's, run-anvil's or docker's command line: `launch` wr
 `-m TEXT` is still on `swarmforge`'s own command line, in `ps` until it hands over to make and in your shell history; `--message-file` keeps the text off every command line.
 A message over 64 KiB, one that is not UTF-8 or holds a NUL byte, and a FILE that is not a readable regular file are refused before anything starts.
 The `oc` alias that `install.sh` adds is `swarmforge launch opencode`, so make options need `--` there too: `oc -- -n`, while `oc TIMEZONE=UTC` works as before.
+
+## Adding and closing worktrees
+
+```bash
+swarmforge worktree new feature/parser                  # a shell in repo/feature/parser
+swarmforge worktree new fix-login --harness claude -m "Fix the login redirect"
+swarmforge worktree new spike --from origin/release -d  # stay put, print the window
+swarmforge worktree close fix-login
+```
+
+`worktree new NAME` checks out `<root>/NAME` as a worktree of the `clone` or `init` layout holding the current directory, and opens a tmux window for it.
+Any other checkout is refused, and so is a NAME that is `plan` or starts with `plan/`.
+NAME is also the branch: a valid branch name of at most 100 characters, using only letters, digits, `.`, `_`, `-` and `/`, with no segment empty or starting with `-` or `.`.
+An existing local branch NAME is checked out; otherwise the branch is created at `--from REF`, by default the repository's default branch.
+
+The window opens in the repo's session, named and tagged as [`tmux open`](cli.md#opening-a-repo-in-tmux) would, so a later `tmux open` finds it rather than adding another.
+`new` switches to it, or with `-d` prints `SESSION:WINDOW_ID`, the session name and tmux window id such as `repo:@7`, and stays put.
+Without `--harness` the window is a shell.
+With `--harness HARNESS` it runs [`swarmforge launch HARNESS`](cli.md#launching-a-harness) in the worktree, as in [Running a harness from a worktree](cli.md#running-a-harness-from-a-worktree), with `--no-prompt` if given, and stays open once the launch exits.
+Running `new` again for a worktree that has a window switches to that window and starts nothing; `--here` only takes a worktree it creates.
+A worktree without a window is refused, so open it with `tmux open` or run `launch` in it; a new NAME whose path still has a tagged window is refused until you close that window.
+
+`-m TEXT`, `--message-file FILE`, or `--message-buffer BUFFER` gives the launch an opening message; these, `--no-prompt`, and `--here` need `--harness`.
+The message is checked and written to a private copy, as `launch` does, before anything is made, and only the copy's path reaches the window's command; the launch removes the copy once it is over, and FILE is left as it is.
+For a worktree that already has a window, the message is not delivered, and `new` says so.
+Respawning the pane after its launch ended does not reuse the message: the copy is gone, so the launch refuses the missing file.
+
+`--here` takes over the tmux window `new` runs in instead of opening one, so it runs inside tmux and needs `TMUX_PANE`.
+Once the worktree is made, that window is moved into the repo's session, renamed and tagged as above, and the launch replaces `new`.
+A window already tagged for a worktree of any repository is refused untouched; any other is kept open once its command exits, before anything can be made, so a refusal stays readable.
+`--message-buffer` reads the message from tmux buffer `swarmforge-message-TOKEN` and deletes it as soon as it is read, so it is gone even if `new` then refuses.
+
+A tong with the [`tmux-socket` mount](tongs/definitions.md#mounts) can start a worktree session with one fixed command, where ROOT is the layout root and SWARMFORGE the host path of the checkout's `bin/swarmforge`:
+
+```bash
+tmux new-window -d -c ROOT -- SWARMFORGE worktree new NAME --here --no-prompt --harness HARNESS --message-buffer swarmforge-message-TOKEN
+```
+
+`worktree close NAME` closes the worktree's window, waits up to 60 seconds for its session's anvil container to go, then runs `git worktree remove`; the branch is kept.
+Before closing the window it refuses a NAME that is not a linked worktree of the layout, the default branch's worktree, a run from the worktree's own window, a worktree with changes or untracked files unless `--force`, and an anvil running for a worktree with no window to close.
+Only the container's default name for each harness is waited for, not one a [`<PREFIX>_CTR`](reference/make-targets.md#container-names) make variable overrides.
+A container that outlasts the wait, and git's own refusals, such as for a locked worktree, stop `close` after the window is closed, and nothing is removed.
+Ignored files are removed with the worktree, even without `--force`.
 
 ## Running a tong
 
@@ -125,6 +170,7 @@ The `run_*` harness targets auto-detect the git root from `PROJECT_DIR` and moun
 For a linked git worktree they also mount the shared git common directory so git operations keep working inside the container.
 So `oc` works from repo roots, subdirectories, and linked worktrees such as `repo/main` with no extra flags, and the other `run_*` targets from the same places with their usual `PROJECT_DIR=$(pwd)`.
 A session launched in a worktree sees that one branch.
+[`swarmforge worktree new --harness`](cli.md#adding-and-closing-worktrees) adds a worktree and launches there in its own tmux window.
 The layout is safe under the [git guard](git-guard.md).
 
 ## Launching at a clone root
