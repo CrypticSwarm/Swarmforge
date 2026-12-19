@@ -407,11 +407,12 @@ class LaunchOptionTests(WorktreeCommandCase):
             self.assertEqual(self.new("feature/x", "--harness", "claude", "-m", "hi"), 1)
         self.assertEqual(self.copies(), [])
         self.assertIn("respawn failed", self.err.getvalue())
+        self.assertEqual(self.new("feature/x", "--harness", "claude"), 0)
         self.err = io.StringIO()
         self.assertEqual(self.new("feature/x", "--harness", "claude", "-m", "hi"), 0)
         self.assertEqual(self.err.getvalue(), "swarmforge: %s already has a window, "
                          "so the opening message was not delivered\n" % self.feature)
-        self.assertEqual(self.called("respawn-window"), [])
+        self.assertEqual(len(self.called("respawn-window")), 1)
         self.assertEqual(self.copies(), [])
 
     def test_a_private_copy_given_as_the_file_is_copied_and_kept(self):
@@ -527,6 +528,33 @@ class RunningTwiceTests(WorktreeCommandCase):
         self.assertNotIn("argv", old)
         self.assertEqual(self.server.tags(), (self.root, [self.root, None, alpha]))
         self.assertEqual(self.window(alpha)[1]["argv"][1:], ["launch", "claude"])
+
+    def test_a_failed_launch_closes_the_window_it_opened_and_a_retry_launches(self):
+        feature = os.path.join(self.root, "feature", "x")
+        failing = mock.Mock(side_effect=tmux.TmuxError("respawn failed", 1))
+        with mock.patch.object(tmux, "respawn_window", failing):
+            self.assertEqual(self.new("feature/x", "--harness", "claude"), 1)
+        self.assertIn("respawn failed; the window opened for %s was closed, and the "
+                      "worktree kept" % feature, self.err.getvalue())
+        self.assertEqual(self.server.tags(), (None, [self.root]))
+        self.assertEqual(self.attached, [])
+        self.assertEqual(git(feature, "branch", "--show-current"), "feature/x")
+        self.assertEqual(self.new("feature/x", "--harness", "claude"), 0, self.err.getvalue())
+        _, window = self.window(feature)
+        self.assertEqual(window["argv"][1:], ["launch", "claude"])
+        self.assertEqual(self.server.tags(), (self.root, [self.root, feature]))
+        self.assertEqual(self.attached, [self.target(feature)])
+
+    def test_a_window_that_cannot_be_closed_after_a_failed_launch_is_reported(self):
+        feature = os.path.join(self.root, "feature", "x")
+        respawn = mock.Mock(side_effect=tmux.TmuxError("respawn failed", 1))
+        kill = mock.Mock(side_effect=tmux.TmuxError("kill failed", 1))
+        with mock.patch.object(tmux, "respawn_window", respawn), \
+                mock.patch.object(tmux, "kill_window", kill):
+            self.assertEqual(self.new("feature/x", "--harness", "claude"), 1)
+        self.assertIn("respawn failed; the window opened for %s could not be closed "
+                      "(kill failed), and the worktree kept" % feature, self.err.getvalue())
+        self.assertTrue(os.path.isdir(feature))
 
 
 class Launched(Exception):
