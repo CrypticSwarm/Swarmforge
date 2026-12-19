@@ -122,24 +122,25 @@ def plan_windows(path):
     return windows
 
 
-def _rows(*args, fields, quiet=False):
+def _rows(*args, fields, quiet=False, argv=()):
     """The lines of a tmux command printing `fields`, each split into a tuple.
 
     Fields are tab-separated. tmux escapes the tabs in names and ids hold
     none, so only the last field can hold a tab, and it keeps it. A tag
     never holds a line break (see `_check_taggable`). `-u` stops tmux
     printing `_` for non-ASCII and control characters to a client whose
-    locale it does not take for UTF-8.
+    locale it does not take for UTF-8. `argv`, if any, follows `--`.
     """
-    listing = tmux("-u", *args, "-F", "\t".join(fields), capture=True,
-                   quiet=quiet)
+    trailing = ("--", *argv) if argv else ()
+    listing = tmux("-u", *args, "-F", "\t".join(fields), *trailing,
+                   capture=True, quiet=quiet)
     return [tuple(line.split("\t", len(fields) - 1))
             for line in listing.split("\n") if line]
 
 
-def _new(command_name, *args, fields):
+def _new(command_name, *args, fields, argv=()):
     """Create a detached session or window, returning the ids in `fields`."""
-    return _rows(command_name, "-d", "-P", *args, fields=fields)[0]
+    return _rows(command_name, "-d", "-P", *args, fields=fields, argv=argv)[0]
 
 
 def _tag(option, target, value):
@@ -192,51 +193,52 @@ def find_session(root, name, fallback=None):
     return None, False
 
 
-def _open_windows(session_id, windows, adopting):
-    """Open each of `windows` the session lacks, tagging each new one.
+def _tagged_windows(session_id, adopting):
+    """The session's window ids by the path each is tagged with.
 
-    When `adopting`, an untagged window named as planned is taken and tagged
-    instead of opening another.
+    First, for each of the Windows `adopting` with none tagged for its
+    path, the untagged window of its name is tagged.
     """
     listing = _rows("list-windows", "-t", session_id, fields=(
         "#{window_id}", "#{window_name}", "#{%s}" % PATH_OPTION))
-    tagged = {tag for _, _, tag in listing if tag}
-    untagged = {name: window_id for window_id, name, tag in listing
-                if adopting and not tag}
-    for window in windows:
+    tagged = {tag: window_id for window_id, _, tag in listing if tag}
+    untagged = {name: window_id for window_id, name, tag in listing if not tag}
+    for window in adopting:
         if window.directory in tagged:
             continue
         window_id = untagged.pop(window.name, None)
-        if window_id is None:
-            window_id, = _new(
-                "new-window", "-t", session_id + ":", "-n", window.name,
-                "-c", _literal(window.directory), fields=("#{window_id}",))
-        _tag(PATH_OPTION, window_id, window.directory)
+        if window_id is not None:
+            _tag(PATH_OPTION, window_id, window.directory)
+            tagged[window.directory] = window_id
+    return tagged
 
 
-def open_session(path, name=None, org=None, default=None):
-    """Create or top up the session for `path`'s repository, returning it.
+def repo_session(windows, name=None, org=None, default=None):
+    """The session for the repository `windows` plans, its windows, and a function that tags it.
 
-    The session is named `name`, else `default`, else for the root's
-    directory. Unless `name` is given, an untagged session named for the
-    root's directory, as older runs named every session, is adopted too.
-    With `org`, the session is tagged with it, even one found or adopted.
+    `windows` is `plan_windows`'s list. The session is found or created,
+    named `name`, else `default`, else for the root's directory. Unless
+    `name` is given, an untagged session named for the root's directory, as
+    older runs named every session, is adopted too. An untagged session
+    found either way has its untagged windows named as planned adopted. No
+    window but a new session's Repo is opened. Its windows come back as ids
+    by the path each is tagged with.
+
+    The function tags the session with its root, unless it was found by
+    that tag, and with `org`, if given. Call it once the windows the caller
+    opens are tagged: a session left untagged by a run cut short is adopted
+    again, and resumed, by the next.
 
     The session found by `find_session` keeps the name it has, and a new one
     has the name tmux stored, which escapes backslashes and control
     characters; either may not be `name`. A new session starts on its Repo
-    window; windows added to an existing one do not take focus.
-
-    An adopted session is tagged after its windows, so a run cut short is
-    adopted again, and resumed, by the next.
+    window.
     """
-    windows = plan_windows(path)
     _check_taggable(windows)
     root = windows[0].directory
     fallback = None if name else session_name(root)
     name = session_name(root, name or default)
     session, tagged = find_session(root, name, fallback)
-    adopting = session is not None and not tagged
     if session is None:
         session_id, window_id, stored = _new(
             "new-session", "-s", _literal(name), "-n", REPO_WINDOW,
@@ -244,11 +246,76 @@ def open_session(path, name=None, org=None, default=None):
             fields=("#{session_id}", "#{window_id}", "#{session_name}"))
         session = Session(session_id, stored)
         _tag(PATH_OPTION, window_id, root)
-    _open_windows(session.id, windows, adopting)
-    if org:
-        _tag(ORG_OPTION, session.id, org)
-    if not tagged:
-        _tag(ROOT_OPTION, session.id, root)
+        opened = {root: window_id}
+    else:
+        opened = _tagged_windows(session.id, () if tagged else windows)
+
+    def tag_session():
+        if org:
+            _tag(ORG_OPTION, session.id, org)
+        if not tagged:
+            _tag(ROOT_OPTION, session.id, root)
+    return session, opened, tag_session
+
+
+def planned_window(windows, path):
+    """The Window `windows` plans for the worktree at `path`."""
+    target = os.path.realpath(path)
+    for window in windows:
+        if os.path.realpath(window.directory) == target:
+            return window
+    raise TmuxError("%s is not a worktree of %s" % (path, windows[0].directory))
+
+
+def open_window(session_id, window, argv=None):
+    """Open `window` detached at the session's next free index, tagged; return its id.
+
+    It starts in its directory running `argv`, or without one tmux's default
+    shell. `argv` is passed after `--` and must be a sequence of two or more
+    words, none ending in `;`, else it is a ValueError: tmux runs a one-word
+    command through `$SHELL -c`, and splits its arguments into separate
+    tmux commands at any word ending in `;`, even after `--`.
+    """
+    if argv is not None and (isinstance(argv, str) or len(argv) < 2):
+        raise ValueError("a window command needs two or more words, not %r"
+                         % (argv,))
+    if argv is not None and any(word.endswith(";") for word in argv):
+        raise ValueError("a window command word may not end in ';': %r"
+                         % (argv,))
+    _check_taggable([window])
+    window_id, = _new(
+        "new-window", "-t", session_id + ":", "-n", window.name,
+        "-c", _literal(window.directory), fields=("#{window_id}",),
+        argv=argv or ())
+    _tag(PATH_OPTION, window_id, window.directory)
+    return window_id
+
+
+def move_window(window_id, session_id, window):
+    """Move window `window_id` to the session's next free index, tagged and named as `window`.
+
+    The move leaves the session's current window selected.
+    """
+    _check_taggable([window])
+    tmux("move-window", "-d", "-s", window_id, "-t", session_id + ":")
+    _tag(PATH_OPTION, window_id, window.directory)
+    tmux("rename-window", "-t", window_id, window.name)
+
+
+def open_session(path, name=None, org=None, default=None):
+    """Create or top up the session for `path`'s repository, returning it.
+
+    The session is found or created by `repo_session`, then given a window
+    for each worktree with none tagged for it, then tagged. Windows added to
+    an existing session do not take focus.
+    """
+    windows = plan_windows(path)
+    session, opened, tag_session = repo_session(windows, name=name, org=org,
+                                                default=default)
+    for window in windows:
+        if window.directory not in opened:
+            open_window(session.id, window)
+    tag_session()
     return session
 
 

@@ -49,13 +49,21 @@ def configure(parser):
         help="set the sessions up without switching, and print their names")
 
 
-def open_repo(path, resolution, name=None):
-    """Open `path`, as `<org>-<repo>` tagged with its org when `resolution` has a repo."""
+def session_naming(resolution):
+    """The `org` and `default` keyword arguments for `tmux.open_session`, from `resolution`.
+
+    For an org resolution with a repo, the session is named `<org>-<repo>`
+    and tagged with its org; otherwise there are none.
+    """
     if resolution is None or resolution.repo is None:
-        return tmux.open_session(path, name=name)
+        return {}
     org = resolution.org.name
-    return tmux.open_session(path, name=name, org=org,
-                             default="%s-%s" % (org, resolution.repo))
+    return {"org": org, "default": "%s-%s" % (org, resolution.repo)}
+
+
+def open_repo(path, resolution, name=None):
+    """Open `path`, named and tagged by `session_naming`."""
+    return tmux.open_session(path, name=name, **session_naming(resolution))
 
 
 def open_org(name, repos):
