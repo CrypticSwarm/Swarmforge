@@ -255,12 +255,16 @@ class FakeChannels:
             raise self._deliver_error
 
 
+LAUNCH = "0a1b2c3d"
+
+
 def _opts(workspace=None, anvil_image="anvil:img", harness="opencode",
           tmux=None, tmux_pane=None, swarmforge_bin=None):
     return launcher.LauncherOptions(
         layer_dirs=[], workspace=workspace, approvals=None, providers=None,
         harness=harness, anvil_image=anvil_image, no_prompt=False,
         tmux=tmux, tmux_pane=tmux_pane, swarmforge_bin=swarmforge_bin,
+        launch_id=LAUNCH,
     )
 
 
@@ -277,7 +281,7 @@ class _Clock:
 
 SHARED_NET = tongs.shared_network_name()
 
-SESSION_NET = tongs.session_network_name("claude-myproject")
+SESSION_NET = tongs.session_network_name("claude-myproject", LAUNCH)
 
 SHARED_OLLAMA = {
     "lifecycle": "shared",
@@ -913,18 +917,18 @@ class RunWithTongsTests(unittest.TestCase):
         docker = FakeDocker()
         rc = self._run(docker, _merged("pg", SESSION_PORT, source=tongs.REPO))
         self.assertEqual(rc, 0)
-        net = tongs.session_network_name("claude-myproject")
+        net = SESSION_NET
         self.assertIn(("ensure_network", net), docker.calls)
         self.assertEqual(len(docker.run_argvs), 1)
         started = docker.run_argvs[0]
-        self.assertIn("claude-myproject-tong-pg", started)
+        self.assertIn("claude-myproject-0a1b2c3d-pg", started)
         self.assertEqual(started[started.index("--network") + 1], net)
         self.assertEqual(started[started.index("--network-alias") + 1], "pg")
         self.assertEqual(docker.anvil_argv[docker.anvil_argv.index("--network") + 1], net)
         self.assertEqual(docker.anvil_extra_networks, ["user-net"])
         self.assertIn("SWARMFORGE_TONG_PG_HOST=pg", docker.anvil_argv)
         # docker refuses a network rm while its endpoints are still attached.
-        self.assertIn(("rm_force", "claude-myproject-tong-pg"), docker.calls)
+        self.assertIn(("rm_force", "claude-myproject-0a1b2c3d-pg"), docker.calls)
         self.assertIn(("rm_force", "claude-myproject"), docker.calls)
         self.assertIn(("network_rm", net), docker.calls)
         self.assertLess(
@@ -932,9 +936,34 @@ class RunWithTongsTests(unittest.TestCase):
             docker.calls.index(("network_rm", net)),
         )
         self.assertLess(
-            docker.calls.index(("rm_force", "claude-myproject-tong-pg")),
+            docker.calls.index(("rm_force", "claude-myproject-0a1b2c3d-pg")),
             docker.calls.index(("network_rm", net)),
         )
+
+    def test_two_launches_of_one_handle_share_no_network_or_tong(self):
+        names = []
+        for launch_id in ("0a1b2c3d", "4e5f6a7b"):
+            docker = FakeDocker()
+            launcher.run_with_tongs(
+                _merged("pg", SESSION_PORT, source=tongs.REPO), ANVIL_ARGV,
+                _opts()._replace(launch_id=launch_id),
+                docker=docker, sleep=lambda _s: None, monotonic=_Clock())
+            started = docker.run_argvs[0]
+            names.append((started[started.index("--network") + 1],
+                          started[started.index("--name") + 1]))
+            self.assertEqual(docker.calls[-1], ("network_rm", names[-1][0]))
+            self.assertIn(("rm_force", "claude-myproject"), docker.calls)
+        (first_net, first_tong), (second_net, second_tong) = names
+        self.assertNotEqual(first_net, second_net)
+        self.assertNotEqual(first_tong, second_tong)
+
+    def test_a_launch_without_an_id_raises_before_any_docker_call(self):
+        docker = FakeDocker()
+        with self.assertRaises(launcher.OrchestrationError):
+            launcher.run_with_tongs(
+                {}, ANVIL_ARGV, _opts()._replace(launch_id=None),
+                docker=docker, sleep=lambda _s: None, monotonic=_Clock())
+        self.assertEqual(docker.calls, [])
 
     def test_declared_aliases_reach_the_session_and_shared_tongs(self):
         # A session tong registers its aliases at start, a shared tong at connect.
@@ -949,9 +978,9 @@ class RunWithTongsTests(unittest.TestCase):
             "ollama": {"source": tongs.REPO, "definition": shared},
         }
         self._run(docker, merged)
-        net = tongs.session_network_name("claude-myproject")
+        net = SESSION_NET
         started = next(argv for argv in docker.run_argvs
-                       if "claude-myproject-tong-pg" in argv)
+                       if "claude-myproject-0a1b2c3d-pg" in argv)
         flagged = [started[i + 1] for i, part in enumerate(started)
                    if part == "--network-alias"]
         self.assertEqual(flagged, ["pg", "db", "local.example.test"])
@@ -969,7 +998,7 @@ class RunWithTongsTests(unittest.TestCase):
             "ollama": {"source": tongs.REPO, "definition": SHARED_OLLAMA},
         }
         self._run(docker, merged)
-        net = tongs.session_network_name("claude-myproject")
+        net = SESSION_NET
         self.assertIn(
             ("network_connect", net, "swarmforge-shared-ollama", ("ollama",)), docker.calls
         )
@@ -993,7 +1022,7 @@ class RunWithTongsTests(unittest.TestCase):
             "interface": {"kind": "port", "port": 5432}, "readiness": {"mode": "tcp"},
         }
         self._run(docker, _merged("pg", defn, source=tongs.REPO))
-        net = tongs.session_network_name("claude-myproject")
+        net = SESSION_NET
         self.assertIn(("tcp_probe", net, "pg", 5432, "anvil:img"), docker.calls)
 
     def test_session_teardown_runs_on_keyboard_interrupt(self):
@@ -1005,16 +1034,16 @@ class RunWithTongsTests(unittest.TestCase):
             raise KeyboardInterrupt
 
         docker.run_foreground_multi = interrupt
-        net = tongs.session_network_name("claude-myproject")
+        net = SESSION_NET
         with self.assertRaises(KeyboardInterrupt):
             self._run(docker, _merged("pg", SESSION_PORT, source=tongs.REPO))
-        self.assertIn(("rm_force", "claude-myproject-tong-pg"), docker.calls)
+        self.assertIn(("rm_force", "claude-myproject-0a1b2c3d-pg"), docker.calls)
         self.assertIn(("rm_force", "claude-myproject"), docker.calls)
         self.assertIn(("network_rm", net), docker.calls)
 
     def test_teardown_runs_inside_the_callers_guard(self):
         docker = FakeDocker()
-        net = tongs.session_network_name("claude-myproject")
+        net = SESSION_NET
 
         @contextlib.contextmanager
         def guard():
@@ -1028,7 +1057,7 @@ class RunWithTongsTests(unittest.TestCase):
         )
         guarded = docker.calls[docker.calls.index("guard-enter"):]
         self.assertEqual(guarded[-1], "guard-exit")
-        self.assertIn(("rm_force", "claude-myproject-tong-pg"), guarded)
+        self.assertIn(("rm_force", "claude-myproject-0a1b2c3d-pg"), guarded)
         self.assertIn(("network_rm", net), guarded)
 
     def test_session_teardown_runs_on_termination_signal(self):
@@ -1039,10 +1068,10 @@ class RunWithTongsTests(unittest.TestCase):
             raise launcher.TerminationSignal(signal.SIGHUP)
 
         docker.run_foreground_multi = hang_up
-        net = tongs.session_network_name("claude-myproject")
+        net = SESSION_NET
         with self.assertRaises(launcher.TerminationSignal):
             self._run(docker, _merged("pg", SESSION_PORT, source=tongs.REPO))
-        self.assertIn(("rm_force", "claude-myproject-tong-pg"), docker.calls)
+        self.assertIn(("rm_force", "claude-myproject-0a1b2c3d-pg"), docker.calls)
         self.assertIn(("rm_force", "claude-myproject"), docker.calls)
         self.assertIn(("network_rm", net), docker.calls)
 
@@ -1057,12 +1086,12 @@ class RunWithTongsTests(unittest.TestCase):
         with self.assertRaises(launcher.DockerError):
             self._run(docker, _merged("pg", SESSION_PORT, source=tongs.REPO))
         self.assertNotIn(("rm_force", "claude-myproject"), docker.calls)
-        self.assertIn(("rm_force", "claude-myproject-tong-pg"), docker.calls)
+        self.assertIn(("rm_force", "claude-myproject-0a1b2c3d-pg"), docker.calls)
 
     def test_tong_whose_docker_run_is_cut_short_is_removed(self):
         # The daemon may have started it before the client was killed.
         docker = FakeDocker()
-        container = "claude-myproject-tong-pg"
+        container = "claude-myproject-0a1b2c3d-pg"
 
         def cut_short(argv):
             docker.calls.append(("run_detached", container))
@@ -1076,7 +1105,7 @@ class RunWithTongsTests(unittest.TestCase):
 
     def test_network_whose_create_is_cut_short_is_removed(self):
         docker = FakeDocker()
-        net = tongs.session_network_name("claude-myproject")
+        net = SESSION_NET
 
         def cut_short(name):
             raise launcher.TerminationSignal(signal.SIGHUP)
@@ -1155,7 +1184,7 @@ class RunWithTongsTests(unittest.TestCase):
         )
         self.assertEqual(rc, 0)
         spawner = next(argv for argv in docker.run_argvs
-                       if "claude-myproject-tong-spawner" in argv)
+                       if "claude-myproject-0a1b2c3d-spawner" in argv)
         self.assertIn("TMUX=/run/swarmforge-tmux/default,4242,3", spawner)
         self.assertIn("TMUX_PANE=%7", spawner)
         self.assertIn("SWARMFORGE_SESSION_HANDLE=claude-myproject", spawner)
@@ -1163,7 +1192,7 @@ class RunWithTongsTests(unittest.TestCase):
         self.assertIn("SWARMFORGE_BIN_HOST_PATH=/sf/bin/swarmforge", spawner)
         self.assertNotIn(tongs.REPOSITORY_HOST_ENV, " ".join(spawner))
         self.assertIn("/tmp/tmux-1000:/run/swarmforge-tmux:ro", spawner)
-        pg = next(argv for argv in docker.run_argvs if "claude-myproject-tong-pg" in argv)
+        pg = next(argv for argv in docker.run_argvs if "claude-myproject-0a1b2c3d-pg" in argv)
         for argv in (pg, docker.anvil_argv):
             self.assertNotIn("TMUX", " ".join(argv))
             self.assertNotIn("/sf/bin/swarmforge", " ".join(argv))
@@ -1185,7 +1214,7 @@ class RunWithTongsTests(unittest.TestCase):
             docker = FakeDocker()
             self._run_tmux(docker, tmux=tmux, check_tmux_dir=launcher.check_tmux_socket_dir)
         spawner = next(argv for argv in docker.run_argvs
-                       if "claude-myproject-tong-spawner" in argv)
+                       if "claude-myproject-0a1b2c3d-spawner" in argv)
         self.assertIn("%s:/run/swarmforge-tmux:ro" % tmux_dir, spawner)
 
     # --- Per-org isolation of `shared` tongs --------------------------------
@@ -1198,6 +1227,7 @@ class RunWithTongsTests(unittest.TestCase):
         opts = launcher.LauncherOptions(
             layer_dirs=[(tongs.ORG, org_dir)], workspace=None, approvals=None,
             providers=None, harness=harness, anvil_image="anvil:img", no_prompt=False,
+            launch_id=LAUNCH,
         )
         return launcher.run_with_tongs(
             merged, anvil or ANVIL_ARGV, opts,
@@ -1325,6 +1355,7 @@ class VolumeScopeTests(unittest.TestCase):
         opts = launcher.LauncherOptions(
             layer_dirs=layer_dirs, workspace=workspace, approvals=None,
             providers=None, harness="opencode", anvil_image="anvil:img", no_prompt=False,
+            launch_id=LAUNCH,
         )
         return launcher.run_with_tongs(
             merged, anvil or ANVIL_ARGV, opts,
@@ -1392,9 +1423,9 @@ class VolumeScopeTests(unittest.TestCase):
         self._run(docker, _merged("cache", SESSION_VOLUME, source=tongs.REPO))
         teardown = docker.calls[[c[0] for c in docker.calls].index("run_foreground_multi") + 1:]
         self.assertEqual(teardown, [
-            ("rm_force", "claude-myproject-tong-cache"),
+            ("rm_force", "claude-myproject-0a1b2c3d-cache"),
             ("rm_force", "claude-myproject"),
-            ("network_rm", tongs.session_network_name("claude-myproject")),
+            ("network_rm", SESSION_NET),
         ])
 
 

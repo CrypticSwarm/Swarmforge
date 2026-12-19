@@ -474,7 +474,8 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
     injected into the anvil argv -- `port` env vars and, for `mcp` tongs, the
     per-harness MCP config -- and the anvil is created, joined to its extra
     networks, and started in the foreground. An `opts.opening_message` file is
-    mounted into it read-only.
+    mounted into it read-only. The per-session network and the `session` tongs
+    are named for the anvil's `--name` and `opts.launch_id`.
 
     On exit -- including SIGINT, and SIGHUP/SIGTERM once `cli.main` makes them
     raise -- the anvil, the `session` tongs and the per-session network are
@@ -491,7 +492,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
 
     Returns the anvil's exit code. Raises `OrchestrationError` if a tong never
     becomes ready (the anvil does not run against a half-up environment), the
-    anvil has no `--name` to name its per-session network by, the launcher's
+    anvil has no `--name` or `opts` no `launch_id` to name its session by, the launcher's
     tmux server fails those checks, or `resolve_host_user` refuses, and
     `SecretResolutionError` if a secret reference cannot be resolved.
     """
@@ -506,6 +507,8 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
         raise OrchestrationError(
             "the anvil needs '--name' as the handle of the launch's per-session network"
         )
+    if not opts.launch_id:
+        raise OrchestrationError("the launch needs a launch id to name its session by")
 
     tmux_names = [
         name for name in sorted(merged)
@@ -532,7 +535,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
         for name in merged
     }
 
-    plan = tongs.plan_network(merged, base_network, session_id)
+    plan = tongs.plan_network(merged, base_network, session_id, opts.launch_id)
     injection = tongs.plan_injection(merged, opts.harness)
 
     started_sessions = []
@@ -550,7 +553,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
             defn = merged[name]["definition"]
             alias = tongs.canonical_alias(name, defn)
             if defn.get("lifecycle") == "session":
-                container = tongs.session_container_name(session_id, name)
+                container = tongs.session_container_name(session_id, name, opts.launch_id)
                 started_sessions.append(container)
                 _start_one_tong(
                     docker, name, defn,

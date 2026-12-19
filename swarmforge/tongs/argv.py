@@ -9,8 +9,9 @@ they return argv lists and run no docker -- so the exact flags can be unit-teste
 """
 
 import os
+import uuid
 
-from swarmforge.names import canonical_path, dir_hint, path_token, sanitize_token
+from swarmforge.names import canonical_path, dir_hint, join_tokens, path_token
 
 from .mcp import _is_network_facing, _ordered_aliases
 from .model import (
@@ -40,6 +41,8 @@ SHARED_CONTAINER_PREFIX = "swarmforge-shared"
 SHARED_NETWORK_PREFIX = "swarmforge-shared-net"
 
 RUN_CONTAINER_PREFIX = "swarmforge-run"
+
+LAUNCH_ID_LENGTH = 8
 
 
 def org_scope_token(org_tongs_dir):
@@ -75,13 +78,7 @@ def shared_container_name(name, scope=None):
     identically-named shared tongs owned by different scopes -- so two orgs
     shipping the same tong do not collide on one daemon-global container name.
     """
-    token = sanitize_token(name)
-    parts = [SHARED_CONTAINER_PREFIX]
-    if scope:
-        parts.append(scope)
-    if token:
-        parts.append(token)
-    return "-".join(parts)
+    return join_tokens(SHARED_CONTAINER_PREFIX, scope, name)
 
 
 def shared_network_name(scope=None):
@@ -97,16 +94,25 @@ def shared_network_name(scope=None):
     return "%s-%s" % (SHARED_NETWORK_PREFIX, scope) if scope else SHARED_NETWORK_PREFIX
 
 
-def session_container_name(session_id, name):
-    """Per-session container name for a `session` tong.
+def new_launch_id():
+    """A fresh id for one anvil launch, which its session names and labels carry.
+
+    Hex, and `LAUNCH_ID_LENGTH` long so a session tong's container name stays
+    within the DNS label budget `swarmforge.names` sets.
+    """
+    return uuid.uuid4().hex[:LAUNCH_ID_LENGTH]
+
+
+def session_container_name(session_id, name, launch_id):
+    """Container name for a `session` tong: `<handle>-<launch_id>-<tong>`.
 
     Carries the session handle (the anvil container name, which identifies one
-    project directory -- see `swarmforge.names`) so concurrent sessions never
-    collide on a container name, while the tong's canonical alias -- not this
-    name -- is what the anvil dials.
+    project directory -- see `swarmforge.names`) and the launch id, so neither
+    concurrent sessions nor two launches of one handle collide on a container
+    name, while the tong's canonical alias -- not this name -- is what the
+    anvil dials.
     """
-    token = sanitize_token(name)
-    return "%s-tong-%s" % (session_id, token) if token else "%s-tong" % session_id
+    return join_tokens(session_id, launch_id, name)
 
 
 def run_container_name(name, launch_id):
@@ -114,8 +120,7 @@ def run_container_name(name, launch_id):
 
     Carries `launch_id` so two runs of the same tong never collide on a name.
     """
-    token = sanitize_token(name)
-    return "-".join(part for part in (RUN_CONTAINER_PREFIX, token, launch_id) if part)
+    return join_tokens(RUN_CONTAINER_PREFIX, name, launch_id)
 
 
 def tong_resource_flags(defn):

@@ -60,8 +60,8 @@ LAYER_FLAGS = {
 LauncherOptions = collections.namedtuple(
     "LauncherOptions",
     ["layer_dirs", "workspace", "approvals", "providers", "harness", "anvil_image",
-     "no_prompt", "tmux", "tmux_pane", "opening_message", "swarmforge_bin"],
-    defaults=(None, None, None, None),
+     "no_prompt", "tmux", "tmux_pane", "opening_message", "swarmforge_bin", "launch_id"],
+    defaults=(None, None, None, None, None),
 )
 
 
@@ -77,7 +77,7 @@ def parse_args(argv, environ=None, swarmforge_bin=None):
     were given) and ``anvil_cmd`` is the argv after ``--``. ``tmux`` and
     ``tmux_pane`` are read unvalidated from ``environ`` (the process environment
     by default); the orchestrator checks them. ``swarmforge_bin`` is carried
-    into the options as given. Raises ``UsageError``
+    into the options as given, and ``launch_id`` is minted fresh. Raises ``UsageError``
     if the separator is missing, the command is empty, or an option is malformed.
     """
     environ = os.environ if environ is None else environ
@@ -102,7 +102,7 @@ def parse_args(argv, environ=None, swarmforge_bin=None):
                     layer_dirs, workspace, approvals, providers, harness,
                     anvil_image, no_prompt,
                     environ.get("TMUX") or None, environ.get("TMUX_PANE") or None,
-                    opening_message, swarmforge_bin,
+                    opening_message, swarmforge_bin, tongs.new_launch_id(),
                 ),
                 anvil_cmd,
             )
