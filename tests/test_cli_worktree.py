@@ -4,6 +4,7 @@
 import io
 import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -17,10 +18,11 @@ if REPO_ROOT not in sys.path:
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
-from swarmforge import cli, harness, names, orgs, tmux, worktrees
+from swarmforge import anvil, cli, harness, names, orgs, tmux, worktrees
 from swarmforge.anvil import DockerError
-from swarmforge.cli import worktree
+from swarmforge.cli import launch, worktree
 
+from anvil_fixtures import OPENING_TEXT, private_tempdir, write_message
 from git_fixtures import git, quiet
 from org_fixtures import OrgCase
 from tmux_fixtures import SessionCase
@@ -226,6 +228,132 @@ class WindowTests(WorktreeCommandCase):
         self.assertEqual((window["argv"], window["directory"]), (argv, self.feature))
         self.assertEqual(window["options_at_start"], {
             tmux.PATH_OPTION: self.feature, "remain-on-exit": "on"})
+
+
+class LaunchOptionTests(WorktreeCommandCase):
+    """The options `new` passes to the window's `swarmforge launch`."""
+
+    def setUp(self):
+        super().setUp()
+        private_tempdir(self)
+        self.private = anvil.opening_message_dir()
+        self.feature = os.path.join(self.root, "feature", "x")
+
+    def launched(self):
+        _, window = self.window(self.feature)
+        return window["argv"]
+
+    def copies(self):
+        return os.listdir(self.private) if os.path.exists(self.private) else []
+
+    def run_launch(self):
+        """The make argv and message the window's launch hands make.
+
+        It runs with only the window's own environment telling it the temp
+        dir, as when the tmux server's differs.
+        """
+        handed = []
+
+        def exec_make(make):
+            with open(make[-1].partition("=")[2], "rb") as handle:
+                handed.append((make, handle.read()))
+
+        _, window = self.window(self.feature)
+        environment = dict(word.split("=", 1) for word in window["env"])
+        self.chdir(self.feature)
+        with mock.patch.object(launch, "exec_make", exec_make), \
+                mock.patch.object(tempfile, "tempdir", None), \
+                mock.patch.dict(os.environ, environment):
+            cli.main(window["argv"][1:], out=self.out, err=self.err,
+                     checkout=CHECKOUT)
+        self.assertEqual(self.err.getvalue(), "")
+        return handed[0]
+
+    def test_no_prompt_passes_through(self):
+        self.assertEqual(self.new("feature/x", "--harness", "claude", "--no-prompt"), 0)
+        self.assertEqual(self.launched()[1:], ["launch", "claude", "--no-prompt"])
+        self.assertEqual(self.window(self.feature)[1]["env"], [])
+
+    def test_launch_options_need_a_harness(self):
+        for args in (["-m", "hi"], ["--message-file", write_message(self.path("m"))],
+                     ["--no-prompt"]):
+            with self.subTest(args=args[0]):
+                self.err = io.StringIO()
+                self.assertEqual(self.new("feature/x", *args), 2)
+                self.assertIn("need --harness", self.err.getvalue())
+        self.assertFalse(worktrees.has_branch(self.git_dir, "feature/x"))
+        self.assertEqual(self.server.calls, [])
+        self.assertEqual(self.copies(), [])
+
+    def test_the_two_message_options_exclude_each_other(self):
+        self.assertEqual(self.new("feature/x", "--harness", "claude", "-m", "hi",
+                                  "--message-file", write_message(self.path("m"))), 2)
+        self.assertIn("not allowed with", self.err.getvalue())
+
+    def test_a_message_reaches_launch_only_as_a_private_copys_path(self):
+        source = write_message(self.path("message"))
+        for name, args in (("feature/x", ["-m", OPENING_TEXT]),
+                           ("feature/y", ["--message-file", source])):
+            with self.subTest(args=args[0]):
+                self.server.calls.clear()
+                self.feature = os.path.join(self.root, name)
+                self.assertEqual(self.new(name, "--harness", "claude", *args), 0)
+                argv = self.launched()
+                self.assertEqual(argv[1:-1], ["launch", "claude", "--message-file"])
+                self.assertEqual(os.path.dirname(argv[-1]), self.private)
+                self.assertEqual(self.window(self.feature)[1]["env"],
+                                 ["TMPDIR=" + tempfile.gettempdir()])
+                make, data = self.run_launch()
+                self.assertEqual(data, OPENING_TEXT.encode())
+                self.assertEqual(make[-1], "OPENING_MESSAGE_FILE=" + argv[-1])
+                for word in [*make, *(w for call in self.server.calls for w in call)]:
+                    self.assertNotIn("start here", word)
+                self.assertEqual(self.copies(), [])
+        self.assertTrue(os.path.exists(source))
+
+    def test_an_unusable_message_is_refused_before_anything_is_made(self):
+        for args in (["-m", "start here \udcff"],
+                     ["--message-file", write_message(self.path("bad"), b"\xff")],
+                     ["--message-file", self.path("missing")]):
+            with self.subTest(args=args):
+                self.err = io.StringIO()
+                self.assertEqual(self.new("feature/x", "--harness", "claude", *args), 1)
+                self.assertIn("opening message", self.err.getvalue())
+                self.assertNotIn("start here", self.err.getvalue())
+        self.assertFalse(worktrees.has_branch(self.git_dir, "feature/x"))
+        self.assertEqual(self.server.calls, [])
+        self.assertEqual(self.copies(), [])
+
+    def test_the_copy_is_discarded_when_no_launch_starts(self):
+        failing = mock.Mock(side_effect=tmux.TmuxError("respawn failed"))
+        with mock.patch.object(tmux, "respawn_window", failing):
+            self.assertEqual(self.new("feature/x", "--harness", "claude", "-m", "hi"), 1)
+        self.assertEqual(self.copies(), [])
+        self.assertIn("respawn failed", self.err.getvalue())
+        self.err = io.StringIO()
+        self.assertEqual(self.new("feature/x", "--harness", "claude", "-m", "hi"), 0)
+        self.assertEqual(self.err.getvalue(), "swarmforge: %s already has a window, "
+                         "so the opening message was not delivered\n" % self.feature)
+        self.assertEqual(self.called("respawn-window"), [])
+        self.assertEqual(self.copies(), [])
+
+    def test_a_private_copy_given_as_the_file_is_copied_and_kept(self):
+        own = anvil.write_opening_message_copy(OPENING_TEXT.encode())
+        for _ in range(2):
+            self.assertEqual(self.new("feature/x", "--harness", "claude",
+                                      "--message-file", own), 0)
+            self.assertNotEqual(self.launched()[-1], own)
+            self.assertTrue(os.path.exists(own))
+
+    def test_a_temp_dir_tmux_would_split_at_is_refused_before_anything_is_made(self):
+        split = os.path.join(tempfile.gettempdir(), "x;")
+        os.mkdir(split)
+        with mock.patch.object(tempfile, "tempdir", split):
+            self.assertEqual(self.new("feature/x", "--harness", "claude", "-m", "hi"), 1)
+            self.assertEqual(os.listdir(anvil.opening_message_dir()), [])
+        self.assertRegex(self.err.getvalue(), r"\Aswarmforge: .*may not end in ';'")
+        self.assertFalse(worktrees.has_branch(self.git_dir, "feature/x"))
+        self.assertEqual(self.called("new-window"), [])
 
 
 class RunningTwiceTests(WorktreeCommandCase):

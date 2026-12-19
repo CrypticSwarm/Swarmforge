@@ -287,20 +287,27 @@ def planned_window(windows, path):
     raise TmuxError("%s is not a worktree of %s" % (path, windows[0].directory))
 
 
-def check_command(argv):
+def _assignments(env):
+    """`env`'s entries as the `NAME=VALUE` words tmux's `-e` takes."""
+    return ["%s=%s" % item for item in (env or {}).items()]
+
+
+def check_command(argv, env=None):
     """Refuse a window command tmux would not run as the words given.
 
-    It must be a sequence of two or more words, none ending in `;`, else it
-    is a ValueError: tmux runs a one-word command through `$SHELL -c`, and
-    splits its arguments into separate tmux commands at any word ending in
-    `;`, even after `--`.
+    It must be a sequence of two or more words, and neither one of them nor
+    an `env` entry as `NAME=VALUE` may end in `;`, else it is a ValueError:
+    tmux runs a one-word command through `$SHELL -c`, and splits its
+    arguments into separate tmux commands at any word ending in `;`, even
+    after `--`.
     """
     if isinstance(argv, str) or len(argv) < 2:
         raise ValueError("a window command needs two or more words, not %r"
                          % (argv,))
-    if any(word.endswith(";") for word in argv):
+    words = [*argv, *_assignments(env)]
+    if any(word.endswith(";") for word in words):
         raise ValueError("a window command word may not end in ';': %r"
-                         % (argv,))
+                         % (words,))
 
 
 def open_window(session_id, window, argv=None):
@@ -325,14 +332,17 @@ def remain_on_exit(window_id):
     tmux("set-option", "-w", "-t", window_id, "remain-on-exit", "on")
 
 
-def respawn_window(window_id, window, argv):
+def respawn_window(window_id, window, argv, env=None):
     """Kill what window `window_id` runs and start `argv` there, in `window`'s directory.
 
-    `argv` goes after `--`, checked by `check_command`.
+    `argv` goes after `--`, and each name in `env` is set to its value in
+    its environment; `check_command` checks both.
     """
-    check_command(argv)
+    check_command(argv, env)
     tmux("respawn-window", "-k", "-t", window_id,
-         "-c", _literal(window.directory), "--", *argv)
+         "-c", _literal(window.directory),
+         *(word for entry in _assignments(env) for word in ("-e", entry)),
+         "--", *argv)
 
 
 def kill_window(window_id):

@@ -5,8 +5,8 @@ shell would expand it; only the file's path does. run-anvil mounts the file
 read-only at OPENING_MESSAGE_CONTAINER_PATH, names that path in
 OPENING_MESSAGE_FILE_ENV, and once the launch is over removes it if it is a
 private copy: a file in this user's own directory under the system temp dir,
-where `swarmforge launch` writes one for each `-m` or `--message-file`.
-A file anywhere else is mounted the same way and never removed.
+where `write_opening_message_copy` writes every one. A file anywhere else is
+mounted the same way and never removed.
 """
 
 import os
@@ -86,8 +86,8 @@ def opening_message_args(path):
             "-e", "%s=%s" % (OPENING_MESSAGE_FILE_ENV, OPENING_MESSAGE_CONTAINER_PATH)]
 
 
-def _private_copy(path):
-    """`path` resolved, if it is a regular file directly in `opening_message_dir()`.
+def private_opening_message_copy(path):
+    """`path` resolved, if it is a private copy: a regular file directly in `opening_message_dir()`.
 
     None otherwise. The directory part is resolved the way the kernel walks it,
     symlinks before `..`, and the directory must still pass
@@ -112,7 +112,7 @@ def _private_copy(path):
 
 def discard_opening_message_copy(path):
     """Remove `path` if it is a private copy; anything else is left alone."""
-    resolved = _private_copy(path) if path else None
+    resolved = private_opening_message_copy(path) if path else None
     if resolved:
         try:
             os.unlink(resolved)

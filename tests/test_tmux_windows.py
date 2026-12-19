@@ -189,10 +189,23 @@ class OpeningOneWindow(WindowCase):
         tmux.remain_on_exit(window_id)
         tmux.respawn_window(window_id, alpha, ["true", "1"])
         window = self.server.find(window_id, window=True)
-        self.assertEqual((window["argv"], window["directory"]),
-                         (["true", "1"], alpha.directory))
+        self.assertEqual((window["argv"], window["directory"], window["env"]),
+                         (["true", "1"], alpha.directory, []))
         self.assertEqual(window["options_at_start"], {
             tmux.PATH_OPTION: alpha.directory, "remain-on-exit": "on"})
+
+    def test_a_respawned_command_gets_the_environment_given(self):
+        root = self.layout(others=("alpha",))
+        windows, session, _, _ = self.session(root)
+        alpha = tmux.planned_window(windows, os.path.join(root, "alpha"))
+        window_id = tmux.open_window(session.id, alpha)
+        with self.assertRaisesRegex(ValueError, "may not end in ';'"):
+            tmux.respawn_window(window_id, alpha, ["true", "1"], {"A": "x;"})
+        tmux.respawn_window(window_id, alpha, ["true", "1"],
+                            {"TMPDIR": "/t #1", "B": "2"})
+        window = self.server.find(window_id, window=True)
+        self.assertEqual((window["argv"], window["env"]),
+                         (["true", "1"], ["TMPDIR=/t #1", "B=2"]))
 
     def test_tmux_open_then_recognises_the_window(self):
         root = self.layout()

@@ -176,13 +176,24 @@ class OpeningMessageTests(LaunchCase):
         self.assert_handed_over("--message=" + OPENING_TEXT)
 
     def test_a_file_reaches_make_only_as_a_private_copy(self):
-        self.assert_handed_over("--message-file", self.message_file())
+        path = self.message_file()
+        self.assert_handed_over("--message-file", path)
+        self.assertTrue(os.path.exists(path))
+
+    def test_a_private_copy_is_handed_over_as_it_is(self):
+        copy = anvil.write_opening_message_copy(OPENING_TEXT.encode())
+        relative = os.path.relpath(copy)
+        self.assert_handed_over("--message-file", relative)
+        self.assertEqual(self.copies[0][0], copy)
 
     def test_the_private_copy_is_removed_if_make_cannot_start(self):
-        with mock.patch.object(launch, "exec_make",
-                               side_effect=command.CommandError("no make")):
-            self.assertEqual(self.launch("claude", "-m", "hi"), (1, None))
-        self.assertEqual(os.listdir(self.private), [])
+        for argv in (("--message-file", anvil.write_opening_message_copy(b"hi")),
+                     ("-m", "hi")):
+            with self.subTest(argv=argv[0]):
+                with mock.patch.object(launch, "exec_make",
+                                       side_effect=command.CommandError("no make")):
+                    self.assertEqual(self.launch("claude", *argv), (1, None))
+                self.assertEqual(os.listdir(self.private), [])
 
     def test_a_refused_message_writes_nothing_and_never_quotes_it(self):
         fifo = self.path("fifo")

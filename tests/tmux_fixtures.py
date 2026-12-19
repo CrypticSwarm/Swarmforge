@@ -22,7 +22,10 @@ from swarmforge import tmux
 from git_fixtures import LayoutCase, git
 
 # Flags of the tmux commands the module runs that take a value.
-VALUED_FLAGS = {"-t", "-s", "-n", "-c", "-F"}
+VALUED_FLAGS = {"-t", "-s", "-n", "-c", "-F", "-e"}
+
+# Valued flags that may repeat, gathered into a list.
+LISTED_FLAGS = {"-e"}
 
 # Flags new-session and new-window expand as a format; checked in every command.
 FORMAT_FLAGS = {"-s", "-c"}
@@ -99,6 +102,7 @@ class FakeServer:
             assert "-k" in flags and argv is not None and len(argv) >= 2
             window = self.find(flags["-t"], window=True)
             window.update(argv=argv, directory=flags["-c"],
+                          env=flags.get("-e", []),
                           options_at_start=dict(window["options"]))
             return None
         if command_name == "rename-window":
@@ -135,7 +139,10 @@ class FakeServer:
                         raise AssertionError(
                             "%s %r would be expanded" % (word, value))
                     value = value.replace("##", "#")
-                flags[word] = value
+                if word in LISTED_FLAGS:
+                    flags.setdefault(word, []).append(value)
+                else:
+                    flags[word] = value
         return flags, positional
 
     @staticmethod
