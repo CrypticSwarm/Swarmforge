@@ -38,6 +38,9 @@ _TCP_PROBE_SCRIPT = (
 # Teardown waits on this; under a TTY the forwarded signal just ends the client.
 _FOREGROUND_STOP_GRACE_S = 3
 
+# A hung daemon would otherwise hold `container_exists` forever.
+_INSPECT_TIMEOUT_S = 10
+
 
 class DockerCLI:
     def __init__(self, run=None):
@@ -88,6 +91,30 @@ class DockerCLI:
     def container_status(self, container):
         """`created`, `running`, `exited`, ... for a container, or None if absent."""
         return self._inspect_field(container, "{{.State.Status}}")
+
+    def container_exists(self, container):
+        """Whether docker has a container named `container`, in any state.
+
+        Only docker's "No such container" is False. A docker that cannot be
+        run, fails otherwise, or does not answer in `_INSPECT_TIMEOUT_S` is a
+        DockerError, so a caller never takes an unanswered question for absence.
+        """
+        argv = ["docker", "container", "inspect", "--format", "{{.Id}}", container]
+        try:
+            completed = self._run(argv, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.PIPE, timeout=_INSPECT_TIMEOUT_S)
+        except OSError as exc:
+            raise DockerError("could not run docker: %s" % (exc.strerror or exc))
+        except subprocess.TimeoutExpired:
+            raise DockerError("docker did not answer within %d seconds"
+                              % _INSPECT_TIMEOUT_S)
+        if completed.returncode == 0:
+            return True
+        stderr = _decode(completed.stderr).strip()
+        if "no such container" in stderr.lower():
+            return False
+        raise DockerError("docker container inspect %s failed (exit %d): %s"
+                          % (container, completed.returncode, stderr))
 
     def _inspect_field(self, container, fmt):
         completed = self._run(

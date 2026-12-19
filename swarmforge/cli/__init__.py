@@ -9,6 +9,7 @@ the same layout, one from a remote and one empty, and a third opens it:
     swarmforge tmux open [PATH] [--name NAME] [--detach]
     swarmforge tmux open --org NAME [REPO...] [--detach]
     swarmforge worktree new NAME [--harness NAME] [--from REF] [--detach]
+    swarmforge worktree close NAME [--force]
     swarmforge doctor [--project PATH] [--harness NAME] [--json]
     swarmforge setup [--project PATH] [--harness NAME]
     swarmforge launch HARNESS [--org NAME] [--no-prompt]
@@ -36,7 +37,7 @@ One module per concern:
     launch  the `launch` subcommand
     org     the `org` subcommand: creating, inspecting and editing org files
     tmux    the `tmux` subcommand and its actions
-    worktree  the `worktree` subcommand: a new worktree in its own window
+    worktree  the `worktree` subcommand: worktrees in their own windows, added and removed
 
 A subcommand module exposes `configure(parser)` and `run(options)`; the layout
 work itself lives in `swarmforge.worktrees` and the tmux work in

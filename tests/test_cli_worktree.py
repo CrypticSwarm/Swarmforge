@@ -17,7 +17,9 @@ if REPO_ROOT not in sys.path:
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
-from swarmforge import cli, orgs, tmux, worktrees
+from swarmforge import cli, harness, names, orgs, tmux, worktrees
+from swarmforge.anvil import DockerError
+from swarmforge.cli import worktree
 
 from git_fixtures import git, quiet
 from org_fixtures import OrgCase
@@ -255,6 +257,166 @@ class RunningTwiceTests(WorktreeCommandCase):
         self.assertEqual(self.server.window_list(), ["Repo", "Feature X"])
         self.assertEqual(len(self.called("new-window")), 1)
         self.assertEqual(self.attached, [])
+
+
+class FakeDocker:
+    """Docker holding each container named in `polls` for that many checks, or raising `error`."""
+
+    def __init__(self, polls=None, error=None):
+        self.polls = dict(polls or {})
+        self.error = error
+        self.asked = []
+
+    def container_exists(self, name):
+        self.asked.append(name)
+        if self.error:
+            raise self.error
+        if not self.polls.get(name):
+            return False
+        self.polls[name] -= 1
+        return True
+
+
+class CloseTests(WorktreeCommandCase):
+    """`feature/x` is open in its window, with no anvil container until a test adds one."""
+
+    def setUp(self):
+        super().setUp()
+        self.feature = os.path.join(self.root, "feature", "x")
+        self.new("feature/x", "-d")
+        self.container = names.anvil_container_name("claude", self.feature)
+        os.environ.pop("TMUX_PANE", None)
+        self.docker = FakeDocker()
+        for name, value in (("DockerCLI", lambda: self.docker), ("POLL_INTERVAL", 0)):
+            patch = mock.patch.object(worktree, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def close(self, *args):
+        with quiet():
+            return cli.main(["worktree", "close", *args], out=self.out,
+                            err=self.err, checkout=CHECKOUT)
+
+    def tagged(self):
+        return [window["options"].get(tmux.PATH_OPTION)
+                for record in self.server.records for window in record["windows"]]
+
+    def assert_untouched(self):
+        """Neither the window nor the worktree was closed."""
+        self.assertEqual(self.called("kill-window"), [])
+        self.assertIn(self.feature, self.tagged())
+        self.assertTrue(os.path.isdir(self.feature))
+
+    def test_refused_before_the_window_is_closed(self):
+        os.makedirs(os.path.join(self.root, "stray"))
+        elsewhere = self.path("elsewhere")
+        git(self.main_tree, "worktree", "add", "-q", "-b", "elsewhere", elsewhere)
+        for name, reason in (
+                ("unknown", "is not a worktree of"),
+                ("elsewhere", "is not a worktree of"),
+                ("stray", "already exists and is not a worktree"),
+                (".", "not a usable worktree name"),
+                ("plan", "own repository"),
+                ("main", "the default branch main's worktree")):
+            with self.subTest(name=name):
+                self.err = io.StringIO()
+                self.assertEqual(self.close(name), 1)
+                self.assertIn(reason, self.err.getvalue())
+        self.assert_untouched()
+        self.assertEqual(self.docker.asked, [])
+        self.assertEqual(len(worktrees.list_worktrees(self.root)), 4)
+
+    def test_the_default_branchs_place_is_refused_on_a_detached_head(self):
+        git(self.main_tree, "switch", "-q", "--detach")
+        self.assertEqual(self.close("main"), 1)
+        self.assertIn("the default branch main's worktree", self.err.getvalue())
+        self.assertTrue(os.path.isdir(self.main_tree))
+        self.assertEqual(self.docker.asked, [])
+
+    def test_run_from_the_window_it_would_close_it_is_refused(self):
+        _, window = self.window(self.feature)
+        with mock.patch.dict(os.environ, {"TMUX_PANE": window["pane_id"]}):
+            self.assertEqual(self.close("feature/x"), 1)
+        self.assertIn("run close from another window", self.err.getvalue())
+        self.assert_untouched()
+        self.assertEqual(self.docker.asked, [])
+
+    def test_run_from_another_window_it_closes(self):
+        _, repo_window = self.window(self.root)
+        with mock.patch.dict(os.environ, {"TMUX_PANE": repo_window["pane_id"]}):
+            self.assertEqual(self.close("feature/x"), 0, self.err.getvalue())
+        self.assertFalse(os.path.exists(self.feature))
+
+    def test_a_docker_that_cannot_answer_refuses_before_the_window_is_closed(self):
+        self.docker.error = DockerError("could not run docker: No such file")
+        self.assertEqual(self.close("feature/x"), 1)
+        self.assertIn("swarmforge: could not run docker", self.err.getvalue())
+        self.assert_untouched()
+
+    def test_an_ordinary_checkout_is_refused(self):
+        plain = self.path("plain")
+        os.makedirs(plain)
+        git(plain, "init", "-q")
+        self.chdir(plain)
+        self.assertEqual(self.close("main"), 1)
+        self.assertIn("`swarmforge clone`", self.err.getvalue())
+        self.assertEqual(self.docker.asked, [])
+
+    def test_the_window_is_closed_and_the_worktree_removed_keeping_its_branch(self):
+        self.assertEqual(self.close("feature/x"), 0, self.err.getvalue())
+        self.assertEqual(len(self.called("kill-window")), 1)
+        self.assertEqual(self.tagged(), [self.root])
+        self.assertEqual(set(self.docker.asked), {
+            names.anvil_container_name(each, self.feature)
+            for each in harness.names()})
+        self.assertFalse(os.path.exists(self.feature))
+        self.assertTrue(worktrees.has_branch(self.git_dir, "feature/x"))
+
+    def test_a_worktree_without_a_window_is_removed_all_the_same(self):
+        alpha = os.path.join(self.root, "alpha")
+        git(self.main_tree, "worktree", "add", "-q", "-b", "alpha", alpha)
+        self.assertEqual(self.close("alpha"), 0, self.err.getvalue())
+        self.assertEqual(self.called("kill-window"), [])
+        self.assertIn(self.feature, self.tagged())
+        self.assertFalse(os.path.exists(alpha))
+
+    def test_an_anvil_with_no_window_to_close_is_refused_at_once(self):
+        alpha = os.path.join(self.root, "alpha")
+        git(self.main_tree, "worktree", "add", "-q", "-b", "alpha", alpha)
+        container = names.anvil_container_name("codex", alpha)
+        self.docker.polls[container] = 100
+        self.assertEqual(self.close("alpha"), 1)
+        self.assertIn("container %s is there for %s, which has no tagged window to close; "
+                      "stop that session first" % (container, alpha), self.err.getvalue())
+        self.assertTrue(os.path.isdir(alpha))
+        self.assert_untouched()
+
+    def test_removal_waits_until_the_anvil_container_is_gone(self):
+        self.docker.polls[self.container] = 3
+        self.assertEqual(self.close("feature/x"), 0, self.err.getvalue())
+        self.assertEqual(self.docker.asked.count(self.container), 4)
+        self.assertFalse(os.path.exists(self.feature))
+
+    def test_a_container_that_outlasts_the_wait_leaves_the_worktree(self):
+        self.docker.polls[self.container] = 5
+        with mock.patch.object(worktree, "CLOSE_TIMEOUT", 0):
+            self.assertEqual(self.close("feature/x"), 1)
+        self.assertIn("the anvil container %s is still there" % self.container,
+                      self.err.getvalue())
+        self.assertIn("%s was not removed; if it is not running, remove it with `docker rm %s`"
+                      % (self.feature, self.container), self.err.getvalue())
+        self.assertTrue(os.path.isdir(self.feature))
+
+    def test_a_dirty_worktree_keeps_its_window_unless_forced(self):
+        open(os.path.join(self.feature, "notes"), "w").close()
+        self.assertEqual(self.close("feature/x"), 1)
+        self.assertIn("has changes or untracked files", self.err.getvalue())
+        self.assert_untouched()
+        self.assertEqual(self.docker.asked, [])
+        self.assertEqual(self.close("feature/x", "--force"), 0, self.err.getvalue())
+        self.assertEqual(len(self.called("kill-window")), 1)
+        self.assertFalse(os.path.exists(self.feature))
+        self.assertTrue(worktrees.has_branch(self.git_dir, "feature/x"))
 
 
 if __name__ == "__main__":

@@ -592,7 +592,7 @@ class GeneratedNamesIdentifyOneDirectory(MakeRecipeCase):
             project = self.make_repo(os.path.join("repo1", branch))
             self.assertEqual(
                 self.make_output("name_claude", project),
-                "claude-%s" % names.project_token(project),
+                names.anvil_container_name("claude", project),
                 branch)
 
     def test_the_same_directory_gets_the_same_name_every_run(self):
@@ -611,13 +611,14 @@ class GeneratedNamesIdentifyOneDirectory(MakeRecipeCase):
         harnesses = [target[len("run_"):] for target in make_argv_fixtures.RUN_ARGV]
         self.assertTrue(harnesses)
         project = self.make_repo("repo1/master")
-        names = {
+        containers = {
             harness: self.container_name("run_%s" % harness, project)
             for harness in harnesses
         }
-        self.assertEqual(len(set(names.values())), len(names))
-        for harness, name in names.items():
+        self.assertEqual(len(set(containers.values())), len(containers))
+        for harness, name in containers.items():
             self.assertTrue(name.startswith("%s-master-" % harness), name)
+            self.assertEqual(name, names.anvil_container_name(harness, project))
 
 
 def _networks(argv):

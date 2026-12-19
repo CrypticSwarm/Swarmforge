@@ -4,8 +4,8 @@
 exposes `configure(parser)` and `run(options)` returning an exit code. Adding a
 subcommand is adding a module and an entry here.
 
-Exit codes: 2 for a usage error (argparse's own), 1 for a layout, git, tmux
-or org failure reported as one line rather than a traceback, 130 for an
+Exit codes: 2 for a usage error (argparse's own), 1 for a layout, git, tmux,
+docker or org failure reported as one line rather than a traceback, 130 for an
 interrupt, 0 otherwise; `run` exits with the tong's status, 128 + n for a
 signal.
 """
@@ -16,6 +16,7 @@ import os
 import sys
 
 from swarmforge import command, orgs, worktrees
+from swarmforge.anvil import DockerError
 
 from . import clone, doctor, init, launch, org, run, setup, tmux, worktree
 
@@ -73,7 +74,8 @@ def main(argv, out=sys.stdout, err=sys.stderr, checkout=None):
 
         try:
             return COMMANDS[options.command].run(options)
-        except (command.CommandError, orgs.OrgError, worktrees.LayoutError) as exc:
+        except (command.CommandError, DockerError, orgs.OrgError,
+                worktrees.LayoutError) as exc:
             err.write("swarmforge: %s\n" % exc)
             return 1
         except KeyboardInterrupt:

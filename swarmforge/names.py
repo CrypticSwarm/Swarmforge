@@ -94,6 +94,15 @@ def project_token(project_dir):
     return path_token(resolved, "-".join(hint for hint in hints if hint))
 
 
+def anvil_container_name(harness, project_dir):
+    """The default name of the container `make run_<harness>` starts for `project_dir`.
+
+    It is what harness.mk's `<PREFIX>_CTR ?=` gives, so a `<PREFIX>_CTR` set
+    by the user names the container instead.
+    """
+    return "%s-%s" % (harness, project_token(project_dir))
+
+
 def main(argv):
     """Print the token naming one project directory, for the Makefile.
 
