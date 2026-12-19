@@ -23,6 +23,7 @@ _INSPECT_STATE_FORMAT = (
     '{{.State.Running}}|{{index .Config.Labels "%s"}}' % tongs.LABEL_CONFIG_HASH
 )
 _INSPECT_HEALTH_FORMAT = "{{if .State.Health}}{{.State.Health.Status}}{{end}}"
+_LAUNCH_LABEL_FORMAT = '{{.Label "%s"}}' % tongs.LABEL_SESSION_LAUNCH
 
 # Exits with the connect error as its message, so a failed probe says why.
 _TCP_PROBE_SCRIPT = (
@@ -38,8 +39,8 @@ _TCP_PROBE_SCRIPT = (
 # Teardown waits on this; under a TTY the forwarded signal just ends the client.
 _FOREGROUND_STOP_GRACE_S = 3
 
-# A hung daemon would otherwise hold `container_exists` forever.
-_INSPECT_TIMEOUT_S = 10
+# Bounds each `_answered` query, which a hung daemon would otherwise hold forever.
+_QUERY_TIMEOUT_S = 10
 
 
 class DockerCLI:
@@ -96,18 +97,11 @@ class DockerCLI:
         """Whether docker has a container named `container`, in any state.
 
         Only docker's "No such container" is False. A docker that cannot be
-        run, fails otherwise, or does not answer in `_INSPECT_TIMEOUT_S` is a
+        run, fails otherwise, or does not answer in `_QUERY_TIMEOUT_S` is a
         DockerError, so a caller never takes an unanswered question for absence.
         """
         argv = ["docker", "container", "inspect", "--format", "{{.Id}}", container]
-        try:
-            completed = self._run(argv, stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.PIPE, timeout=_INSPECT_TIMEOUT_S)
-        except OSError as exc:
-            raise DockerError("could not run docker: %s" % (exc.strerror or exc))
-        except subprocess.TimeoutExpired:
-            raise DockerError("docker did not answer within %d seconds"
-                              % _INSPECT_TIMEOUT_S)
+        completed = self._answered(argv, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         if completed.returncode == 0:
             return True
         stderr = _decode(completed.stderr).strip()
@@ -115,6 +109,45 @@ class DockerCLI:
             return False
         raise DockerError("docker container inspect %s failed (exit %d): %s"
                           % (container, completed.returncode, stderr))
+
+    def session_tongs(self, handle):
+        """`[(container, launch)]` for each session tong labelled with `handle`, in any state."""
+        return self._by_launch([
+            "docker", "ps", "-a", "--filter", "label=%s" % tongs.LABEL_TONG_NAME,
+            *_handle_filter(handle), "--format", "{{.Names}}|" + _LAUNCH_LABEL_FORMAT])
+
+    def session_networks(self, handle):
+        """`[(network, launch)]` for each session network labelled with `handle`."""
+        return self._by_launch([
+            "docker", "network", "ls", *_handle_filter(handle),
+            "--format", "{{.Name}}|" + _LAUNCH_LABEL_FORMAT])
+
+    def network_containers(self, network):
+        """Names of the containers attached to `network`."""
+        return self._listed([
+            "docker", "network", "inspect", "--format",
+            "{{range .Containers}}{{println .Name}}{{end}}", network])
+
+    def _by_launch(self, argv):
+        return [tuple(line.partition("|")[::2]) for line in self._listed(argv)]
+
+    def _listed(self, argv):
+        """The non-blank lines `argv` prints; a failure is a DockerError."""
+        completed = self._answered(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        if completed.returncode != 0:
+            raise DockerError("docker command failed (exit %d): %s"
+                              % (completed.returncode, " ".join(argv[:3])))
+        return [line for line in _decode(completed.stdout).splitlines() if line.strip()]
+
+    def _answered(self, argv, **kwargs):
+        """`argv` run within `_QUERY_TIMEOUT_S`; a docker that cannot run or answer is a DockerError."""
+        try:
+            return self._run(argv, timeout=_QUERY_TIMEOUT_S, **kwargs)
+        except OSError as exc:
+            raise DockerError("could not run docker: %s" % (exc.strerror or exc))
+        except subprocess.TimeoutExpired:
+            raise DockerError("docker did not answer within %d seconds"
+                              % _QUERY_TIMEOUT_S)
 
     def _inspect_field(self, container, fmt):
         completed = self._run(
@@ -368,6 +401,10 @@ def _wait_out_grace(proc):
 def _tcp_probe_argv(network, host, port, image):
     return ["docker", "run", "--rm", "--network", network,
             "--entrypoint", "python3", image, "-c", _TCP_PROBE_SCRIPT, host, str(port)]
+
+
+def _handle_filter(handle):
+    return ["--filter", "label=%s=%s" % (tongs.LABEL_SESSION_HANDLE, handle)]
 
 
 def _decode(output):
