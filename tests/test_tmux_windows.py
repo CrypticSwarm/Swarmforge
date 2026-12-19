@@ -94,6 +94,27 @@ class FindingOrCreatingTheSession(WindowCase):
             os.path.join(root, "feature", "tmux-tui")]))
 
 
+    def test_finding_the_session_creates_and_tags_nothing(self):
+        root = self.layout(others=())
+        self.assertEqual(tmux.find_repo_session(root, default="acme-repo"), (None, {}))
+        self.server.add_session("acme-repo", [("Repo", root), ("Main", "/m", "/m")])
+        self.assertEqual(tmux.find_repo_session(root, default="acme-repo"),
+                         (tmux.Session("$0", "acme-repo"), {"/m": "@2"}))
+        self.assertEqual(self.server.tags("acme-repo"), (None, [None, "/m"]))
+        self.server.add_session("repo", [("Repo", "/x")], root="/x")
+        with self.assertRaisesRegex(tmux.TmuxError,
+                                    "open for /x; .*`swarmforge tmux open --name NAME`"):
+            tmux.find_repo_session(root)
+        self.assertEqual(list(self.server.sessions), ["acme-repo", "repo"])
+
+    def test_finding_the_session_needs_a_tmux_that_runs(self):
+        missing = mock.Mock(side_effect=tmux.TmuxError("could not run tmux"))
+        with mock.patch.object(tmux, "tmux", missing):
+            with self.assertRaisesRegex(tmux.TmuxError, "could not run tmux"):
+                tmux.find_repo_session("/r")
+            self.assertEqual(tmux.find_session("/r", "r"), (None, False))
+
+
 class PlanningOneWindow(WindowCase):
     def test_a_colliding_name_is_numbered_as_tmux_open_numbers_it(self):
         root = self.layout(others=("feature/x", "feature-x"))
@@ -155,7 +176,23 @@ class OpeningOneWindow(WindowCase):
             with self.subTest(argv=argv), \
                     self.assertRaisesRegex(ValueError, reason):
                 tmux.open_window("$0", window, argv)
+            with self.subTest(argv=argv, respawn=True), \
+                    self.assertRaisesRegex(ValueError, reason):
+                tmux.respawn_window("@1", window, argv)
         self.assertEqual(self.server.calls, [])
+
+    def test_a_respawned_window_runs_its_command_kept_open_in_its_directory(self):
+        root = self.layout(others=("alpha",))
+        windows, session, _, _ = self.session(root)
+        alpha = tmux.planned_window(windows, os.path.join(root, "alpha"))
+        window_id = tmux.open_window(session.id, alpha)
+        tmux.remain_on_exit(window_id)
+        tmux.respawn_window(window_id, alpha, ["true", "1"])
+        window = self.server.find(window_id, window=True)
+        self.assertEqual((window["argv"], window["directory"]),
+                         (["true", "1"], alpha.directory))
+        self.assertEqual(window["options_at_start"], {
+            tmux.PATH_OPTION: alpha.directory, "remain-on-exit": "on"})
 
     def test_tmux_open_then_recognises_the_window(self):
         root = self.layout()

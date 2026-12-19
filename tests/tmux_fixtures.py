@@ -90,6 +90,12 @@ class FakeServer:
                 self.records.remove(source)
             self.find(session_id)["windows"].append(window)
             return None
+        if command_name == "respawn-window":
+            assert "-k" in flags and argv is not None and len(argv) >= 2
+            window = self.find(flags["-t"], window=True)
+            window.update(argv=argv, directory=flags["-c"],
+                          options_at_start=dict(window["options"]))
+            return None
         if command_name == "rename-window":
             name, = words
             self.find(flags["-t"], window=True)["window_name"] = name
