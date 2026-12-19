@@ -46,7 +46,8 @@ moving and renaming no window. One without a window on branch NAME gets
 one, as a new worktree would; on another branch or a detached HEAD, it is
 refused. With --harness, a path without a window is refused while an anvil
 container `swarmforge launch` names for it by default is there, or while
-docker cannot say whether one is.
+docker cannot say whether one is. A window this opened whose launch cannot
+be started is closed again, and the worktree kept.
 """
 
 NEW_USAGE = ("%(prog)s NAME [--harness HARNESS [--no-prompt] "
@@ -252,6 +253,26 @@ def check_on_branch(path, registered, name):
             % (path, on, name))
 
 
+def launch_in(window_id, window, argv, env):
+    """Run `argv` in the window `window_id` just opened, kept open once it exits.
+
+    If it cannot be started, that window, which holds only the shell tmux
+    opened it with, is closed again; the error says whether that worked.
+    """
+    try:
+        tmux.remain_on_exit(window_id)
+        tmux.respawn_window(window_id, window, argv, env)
+    except tmux.TmuxError as exc:
+        try:
+            tmux.kill_window(window_id)
+            closed = "was closed"
+        except tmux.TmuxError as kill_exc:
+            closed = "could not be closed (%s)" % kill_exc
+        raise tmux.TmuxError(
+            "%s; the window opened for %s %s, and the worktree kept"
+            % (exc, window.directory, closed), exc.returncode) from None
+
+
 def new_action(options):
     """Add worktree NAME and open its window, or switch to the window it has.
 
@@ -301,8 +322,7 @@ def new_action(options):
         if window_id is None:
             window_id = tmux.open_window(session.id, window)
             if argv:
-                tmux.remain_on_exit(window_id)
-                tmux.respawn_window(window_id, window, argv, env)
+                launch_in(window_id, window, argv, env)
                 message = None
         elif message:
             note("%s already has a window, so the opening message was not "

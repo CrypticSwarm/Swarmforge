@@ -103,6 +103,7 @@ The window opens in the repo's session, named and tagged as [`tmux open`](cli.md
 `new` switches to it, or with `-d` prints `SESSION:WINDOW_ID`, the session name and tmux window id such as `repo:@7`, and stays put.
 Without `--harness` the window is a shell.
 With `--harness HARNESS` it runs [`swarmforge launch HARNESS`](cli.md#launching-a-harness) in the worktree, as in [Running a harness from a worktree](cli.md#running-a-harness-from-a-worktree), with `--no-prompt` if given, and stays open once the launch exits.
+If the launch cannot be started, the window `new` opened for it is closed again and the worktree kept, so running `new` again retries.
 Running `new` again for a worktree that has a window switches to that window and starts nothing; with `--here` it is refused.
 A worktree without a window gets one, as a new worktree would, `--here` included, if it is on branch NAME; on another branch or a detached HEAD it is refused.
 With `--harness`, a path without a window is refused while an anvil container is there under the name `launch` gives it by default, whether or not the worktree exists, and when docker cannot say whether one is.
