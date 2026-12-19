@@ -17,7 +17,7 @@ import sys
 
 from swarmforge import command, orgs, worktrees
 
-from . import clone, doctor, init, launch, org, run, setup, tmux
+from . import clone, doctor, init, launch, org, run, setup, tmux, worktree
 
 COMMANDS = {
     "clone": clone,
@@ -28,6 +28,7 @@ COMMANDS = {
     "doctor": doctor,
     "setup": setup,
     "tmux": tmux,
+    "worktree": worktree,
 }
 
 

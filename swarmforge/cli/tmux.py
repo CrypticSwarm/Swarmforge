@@ -50,7 +50,7 @@ def configure(parser):
 
 
 def session_naming(resolution):
-    """The `org` and `default` keyword arguments for `tmux.open_session`, from `resolution`.
+    """The `org` and `default` keyword arguments naming a repo's session, from `resolution`.
 
     For an org resolution with a repo, the session is named `<org>-<repo>`
     and tagged with its org; otherwise there are none.
