@@ -75,7 +75,8 @@ swarmforge launch codex --message-file task.md
 swarmforge launch opencode --message='-v is broken; look at the parser'
 ```
 
-`launch HARNESS` runs `make run_HARNESS PROJECT_DIR=$(pwd)` against this checkout's Makefile, replacing itself with make.
+`launch HARNESS` runs `make run_HARNESS PROJECT_DIR=$(pwd)` against this checkout's Makefile and exits as make does.
+It stays make's parent, so closing its terminal ends the session even when it is a tmux window's own command, as `worktree new --harness` runs it.
 When the directory belongs to an [org](orgs.md#which-org-applies), it adds [that org's variables](orgs.md#what-each-key-sets).
 `--no-prompt` adds `NO_PROMPT=1`, so a workspace tong that needs [approval](tongs/approval.md) refuses the launch instead of asking; use it when no one is at the terminal to answer.
 `-m TEXT` or `--message-file FILE` starts the harness with that text as its opening prompt; a message starting with `-` needs the `=` form, `--message=-...`.

@@ -19,9 +19,9 @@ if REPO_ROOT not in sys.path:
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
-from swarmforge import anvil, cli, harness, names, orgs, tmux, worktrees
+from swarmforge import anvil, cli, command, harness, names, orgs, tmux, worktrees
 from swarmforge.anvil import DockerError
-from swarmforge.cli import launch, worktree
+from swarmforge.cli import worktree
 
 from anvil_fixtures import OPENING_TEXT, private_tempdir, write_message
 from git_fixtures import git, quiet
@@ -257,14 +257,15 @@ class LaunchOptionTests(WorktreeCommandCase):
         """
         handed = []
 
-        def exec_make(make):
+        def run_make(make):
             with open(make[-1].partition("=")[2], "rb") as handle:
                 handed.append((make, handle.read()))
+            return 0
 
         _, window = self.window(self.feature)
         environment = dict(word.split("=", 1) for word in window["env"])
         self.chdir(self.feature)
-        with mock.patch.object(launch, "exec_argv", exec_make), \
+        with mock.patch.object(command, "run_foreground", run_make), \
                 mock.patch.object(tempfile, "tempdir", None), \
                 mock.patch.dict(os.environ, environment):
             cli.main(window["argv"][1:], out=self.out, err=self.err,

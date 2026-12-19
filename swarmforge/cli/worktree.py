@@ -12,7 +12,7 @@ from swarmforge.anvil import DockerCLI, discard_opening_message_copy
 from swarmforge.privatefile import user_temp_dir_env
 
 from .args import configure_no_prompt, configure_opening_message, nonempty, note
-from .launch import exec_argv, new_opening_message_copy
+from .launch import new_opening_message_copy
 from .tmux import session_naming
 
 NEW_DESCRIPTION = """\
@@ -238,7 +238,10 @@ def exec_launch(path, argv):
     os.chdir(path)
     # launch takes $PWD as the project, as tmux sets it in a window it opens.
     os.environ["PWD"] = path
-    exec_argv(argv)
+    try:
+        os.execvp(argv[0], argv)
+    except OSError as exc:
+        raise command.CommandError(command.not_runnable(argv[:1], exc))
 
 
 def new_action(options):

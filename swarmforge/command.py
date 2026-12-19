@@ -3,7 +3,9 @@
 A leaf: nothing in the package is below it.
 """
 
+import contextlib
 import os
+import signal
 import subprocess
 
 
@@ -55,3 +57,65 @@ def run(argv, error=CommandError, capture=False, quiet=False, env=None, text=Tru
         raise error("%s exited %d" % (" ".join(argv), completed.returncode),
                     completed.returncode)
     return completed.stdout if capture else None
+
+
+@contextlib.contextmanager
+def _handling(handlers):
+    """Install `handlers`, a handler per signal, for the duration; a signal ignored on entry stays ignored."""
+    previous = {}
+    try:
+        for signum, handler in handlers.items():
+            current = signal.getsignal(signum)
+            if current is signal.SIG_IGN:
+                continue
+            previous[signum] = current
+            signal.signal(signum, handler)
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, signal.SIG_DFL if handler is None else handler)
+
+
+def run_foreground(argv):
+    """Run `argv` on this terminal as this process's child; its `Popen.returncode`.
+
+    This process waits as `argv`'s parent rather than exec'ing it, for a
+    hangup. When this process leads its session, as the command a tmux
+    window runs, a hangup reaches it alone; its exit then hangs up the
+    terminal's foreground group, `argv` and everything under it included.
+    make neither passes a SIGHUP on nor exits before its children, so as
+    the leader it would leave them running. SIGHUP keeps its default action
+    here for that. SIGTERM is passed on to `argv`; SIGINT and SIGQUIT, which
+    the terminal sends the whole group, only leave this waiting for it.
+    """
+    children = []
+
+    def wait_on(signum, frame):
+        pass
+
+    def pass_on(signum, frame):
+        for child in children:
+            child.send_signal(signum)
+
+    with _handling({signal.SIGINT: wait_on, signal.SIGQUIT: wait_on,
+                    signal.SIGTERM: pass_on}):
+        try:
+            children.append(subprocess.Popen(argv))
+        except OSError as exc:
+            raise CommandError(not_runnable(argv[:1], exc))
+        return children[0].wait()
+
+
+def exit_status(returncode):
+    """The exit status for a child's `returncode`; for a signal's, this process ends by that signal instead.
+
+    A caller then sees what it would have seen had this process exec'd the
+    child. A signal whose default action does not end a process falls back
+    to 128 + its number.
+    """
+    if returncode >= 0:
+        return returncode
+    signum = -returncode
+    signal.signal(signum, signal.SIG_DFL)
+    os.kill(os.getpid(), signum)
+    return 128 + signum

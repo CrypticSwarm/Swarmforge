@@ -11,13 +11,12 @@ from git_fixtures import LayoutCase
 from harness_fixtures import ORG_VARIABLES
 
 from swarmforge import anvil, cli, command
-from swarmforge.cli import launch
 
-REAL_EXEC = launch.exec_argv
+REAL_RUN = command.run_foreground
 
 
 class LaunchCase(LayoutCase):
-    """A user layer with org acme listing `repo`, run from inside it; exec is faked."""
+    """A user layer with org acme listing `repo`, run from inside it; running make is faked."""
 
     def setUp(self):
         super().setUp()
@@ -46,11 +45,15 @@ class LaunchCase(LayoutCase):
         self.addCleanup(patch.stop)
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.repo)
-        self.execs = []
-        patch = mock.patch.object(launch, "exec_argv", self.execs.append)
+        self.makes = []
+        patch = mock.patch.object(command, "run_foreground", self.run_make)
         patch.start()
         self.addCleanup(patch.stop)
         self.err = io.StringIO()
+
+    def run_make(self, argv):
+        self.makes.append(argv)
+        return 0
 
     def write_org(self, name, text):
         with open(self.path("assets", "orgs", name + ".yaml"), "w") as handle:
@@ -59,7 +62,7 @@ class LaunchCase(LayoutCase):
     def launch(self, *argv):
         code = cli.main(["launch", *argv], out=io.StringIO(), err=self.err,
                         checkout="/sf")
-        return code, self.execs[-1] if self.execs else None
+        return code, self.makes[-1] if self.makes else None
 
     def argv(self, name, project, *variables):
         return ["make", "-f", "/sf/Makefile", "run_" + name,
@@ -147,16 +150,12 @@ class OpeningMessageTests(LaunchCase):
         self.private = anvil.opening_message_dir()
         self.copies = []
 
-        def exec_make(argv):
-            self.execs.append(argv)
-            name, _, path = argv[-1].partition("=")
-            if name == "OPENING_MESSAGE_FILE":
-                with open(path, "rb") as handle:
-                    self.copies.append((path, handle.read()))
-
-        patch = mock.patch.object(launch, "exec_argv", exec_make)
-        patch.start()
-        self.addCleanup(patch.stop)
+    def run_make(self, argv):
+        name, _, path = argv[-1].partition("=")
+        if name == "OPENING_MESSAGE_FILE":
+            with open(path, "rb") as handle:
+                self.copies.append((path, handle.read()))
+        return super().run_make(argv)
 
     def message_file(self, data=OPENING_TEXT.encode()):
         return write_message(self.path("message"), data)
@@ -186,11 +185,16 @@ class OpeningMessageTests(LaunchCase):
         self.assert_handed_over("--message-file", relative)
         self.assertEqual(self.copies[0][0], copy)
 
+    def test_the_private_copy_is_removed_once_make_exits(self):
+        self.launch("claude", "-m", "hi")
+        self.assertEqual(len(self.copies), 1)
+        self.assertEqual(os.listdir(self.private), [])
+
     def test_the_private_copy_is_removed_if_make_cannot_start(self):
         for argv in (("--message-file", anvil.write_opening_message_copy(b"hi")),
                      ("-m", "hi")):
             with self.subTest(argv=argv[0]):
-                with mock.patch.object(launch, "exec_argv",
+                with mock.patch.object(command, "run_foreground",
                                        side_effect=command.CommandError("no make")):
                     self.assertEqual(self.launch("claude", *argv), (1, None))
                 self.assertEqual(os.listdir(self.private), [])
@@ -217,6 +221,12 @@ class OpeningMessageTests(LaunchCase):
         self.assertEqual(code, 2)
 
 
+class ExitTests(LaunchCase):
+    def test_make_exit_status_is_the_launch_exit_status(self):
+        with mock.patch.object(command, "run_foreground", return_value=3):
+            self.assertEqual(self.launch("claude")[0], 3)
+
+
 class RefusalTests(LaunchCase):
     def test_an_unknown_harness_is_a_usage_error(self):
         self.assertEqual(self.launch("bogus"), (2, None))
@@ -226,12 +236,11 @@ class RefusalTests(LaunchCase):
         self.assertEqual(self.launch("opencode", "--org", "nope"), (1, None))
         self.assertRegex(self.err.getvalue(), r"\Aswarmforge: .*no org 'nope'.*\n\Z")
 
-    def test_make_that_cannot_run_is_a_command_error(self):
-        missing = FileNotFoundError(2, "No such file or directory")
-        with mock.patch.object(os, "execvp", side_effect=missing):
-            with self.assertRaisesRegex(command.CommandError,
-                                        r"\Acould not run make: No such file or directory\Z"):
-                REAL_EXEC(["make", "-f", "/sf/Makefile"])
+    def test_make_that_cannot_run_is_one_line_and_exit_1(self):
+        os.environ["PATH"] = self.tmp
+        with mock.patch.object(command, "run_foreground", REAL_RUN):
+            self.assertEqual(self.launch("claude"), (1, None))
+        self.assertRegex(self.err.getvalue(), r"\Aswarmforge: could not run make: .*\n\Z")
 
 
 if __name__ == "__main__":

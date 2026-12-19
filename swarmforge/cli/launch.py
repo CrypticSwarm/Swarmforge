@@ -4,8 +4,9 @@
                       [-m TEXT | --message-file FILE] [-- MAKE_ARGS...]
 
 Runs `make run_HARNESS PROJECT_DIR=<current directory>` against this
-checkout's Makefile, replacing this process so the terminal, signals and exit
-status are make's. The org for the directory (`--org`, else SWARMFORGE_ORG,
+checkout's Makefile on this terminal, waiting for it and exiting as it does;
+closing the terminal ends the launch, even run directly as a tmux window's
+command. The org for the directory (`--org`, else SWARMFORGE_ORG,
 else the org listing the repo) adds the make variables
 `orgs.launch_variables` gives, and `--no-prompt` adds `NO_PROMPT=1`, so an
 unapproved workspace tong refuses the launch instead of asking. `-m` or
@@ -103,24 +104,17 @@ def opening_message_copy(options):
     return new_opening_message_copy(options)
 
 
-def exec_argv(argv):
-    """Replace this process with `argv`, found on PATH; returns only by raising."""
-    try:
-        os.execvp(argv[0], argv)
-    except OSError as exc:
-        raise command.CommandError(command.not_runnable(argv[:1], exc))
-
-
 def run(options):
-    """Exec make; a message, org or exec failure raises for main to report.
+    """Run make and exit as it does; a message, org or start failure raises for main to report.
 
-    The message's private copy is in hand before make is resolved.
+    The message's private copy is in hand before make is resolved, and is
+    removed once make is over, whether or not run-anvil removed it already.
     """
     path = opening_message_copy(options)
     try:
-        exec_argv(launch_argv(options.checkout, options.harness, os.environ,
-                              options.org, options.make_args, options.no_prompt,
-                              path))
+        returncode = command.run_foreground(launch_argv(
+            options.checkout, options.harness, os.environ, options.org,
+            options.make_args, options.no_prompt, path))
     finally:
-        # Reached only when make never started, so run-anvil will not remove it.
         discard_opening_message_copy(path)
+    return command.exit_status(returncode)
