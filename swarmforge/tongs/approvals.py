@@ -107,22 +107,28 @@ def save_approvals(path, approvals):
         handle.write("\n")
 
 
-def is_approved(approvals, workspace_path, name, defn):
+def is_approved(approvals, workspace_path, name, defn, key=None):
     """True if `defn` (by its config hash) is approved for this workspace+tong.
 
-    Fails closed (returns False) on a missing or malformed store entry rather
-    than raising -- a hand-edited approvals.json must never crash the gate.
+    `key` is the workspace's approval key, its `workspace_key` when None; an
+    entry under either counts. Fails closed (returns False) on a missing or
+    malformed store entry rather than raising -- a hand-edited approvals.json
+    must never crash the gate.
     """
-    entry = approvals.get(workspace_key(workspace_path))
-    if not isinstance(entry, dict):
-        return False
-    return entry.get(name) == config_hash(defn)
+    wanted = config_hash(defn)
+    path = workspace_key(workspace_path)
+    for candidate in (key or path, path):
+        entry = approvals.get(candidate)
+        if isinstance(entry, dict) and entry.get(name) == wanted:
+            return True
+    return False
 
 
-def record_approval(approvals, workspace_path, name, defn):
+def record_approval(approvals, workspace_path, name, defn, key=None):
     """Return `approvals` updated to approve `defn` for this workspace+tong.
 
-    Mutates and returns the store (same object) so callers can persist it.
+    Recorded under `key`, as for `is_approved`. Mutates and returns the store
+    (same object) so callers can persist it.
     """
-    approvals.setdefault(workspace_key(workspace_path), {})[name] = config_hash(defn)
+    approvals.setdefault(key or workspace_key(workspace_path), {})[name] = config_hash(defn)
     return approvals
