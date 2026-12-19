@@ -80,10 +80,11 @@ def opening_message(options):
     return None
 
 
-def new_opening_message_copy(options):
-    """A new private copy of the message `-m` or `--message-file` gives, or None for neither."""
+def new_opening_message_copy(options, data=None):
+    """A new private copy of the message bytes `data`, else of the one `-m` or `--message-file` gives; None for neither."""
     try:
-        data = opening_message(options)
+        if data is None:
+            data = opening_message(options)
         return None if data is None else write_opening_message_copy(data)
     except OpeningMessageError as exc:
         raise command.CommandError(str(exc)) from None
@@ -102,8 +103,8 @@ def opening_message_copy(options):
     return new_opening_message_copy(options)
 
 
-def exec_make(argv):
-    """Replace this process with `argv`; returns only by raising."""
+def exec_argv(argv):
+    """Replace this process with `argv`, found on PATH; returns only by raising."""
     try:
         os.execvp(argv[0], argv)
     except OSError as exc:
@@ -117,7 +118,7 @@ def run(options):
     """
     path = opening_message_copy(options)
     try:
-        exec_make(launch_argv(options.checkout, options.harness, os.environ,
+        exec_argv(launch_argv(options.checkout, options.harness, os.environ,
                               options.org, options.make_args, options.no_prompt,
                               path))
     finally:

@@ -34,8 +34,8 @@ def make_argv(checkout, target, variables, *flags):
                for name, value in variables.items()])
 
 
-def run(argv, error=CommandError, capture=False, quiet=False, env=None):
-    """Run `argv`, returning its stdout when `capture` is set.
+def run(argv, error=CommandError, capture=False, quiet=False, env=None, text=True):
+    """Run `argv`, returning its stdout when `capture` is set, as bytes unless `text`.
 
     Failure raises `error`, a `CommandError` subclass. Only a captured result
     comes back on stdout; everything else the command says reaches the
@@ -46,7 +46,7 @@ def run(argv, error=CommandError, capture=False, quiet=False, env=None):
     try:
         # Raw fd 2: a caller's `sys.stderr` may be a stream with no fileno.
         completed = subprocess.run(
-            argv, text=True, env=env,
+            argv, text=text, env=env,
             stdout=subprocess.PIPE if capture else 2,
             stderr=subprocess.DEVNULL if quiet else None)
     except OSError as exc:

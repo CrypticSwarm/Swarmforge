@@ -241,17 +241,33 @@ class MovingAWindow(WindowCase):
         self.assertEqual(self.server.calls, [])
 
 
+class TakingABuffer(WindowCase):
+    def test_a_buffer_is_read_as_bytes_then_deleted(self):
+        self.server.buffers["swarmforge-message-a"] = b"hi\r\n\xff"
+        self.assertEqual(tmux.take_buffer("swarmforge-message-a"), b"hi\r\n\xff")
+        self.assertEqual(self.server.buffers, {})
+        self.assertEqual(self.server.calls, [
+            ("show-buffer", "-b", "swarmforge-message-a"),
+            ("delete-buffer", "-b", "swarmforge-message-a")])
+
+    def test_a_missing_buffer_is_an_error(self):
+        with self.assertRaisesRegex(tmux.TmuxError, "unknown buffer"):
+            tmux.take_buffer("swarmforge-message-a")
+
+
 class KillingAWindow(WindowCase):
     def test_only_the_window_named_is_closed(self):
         record = self.server.add_session("repo", [("Repo", "/r"), ("Alpha", "/r/a")])
         tmux.kill_window(record["windows"][1]["window_id"])
         self.assertEqual(self.server.window_list(), ["Repo"])
 
-    def test_a_pane_is_traced_to_its_window(self):
-        alpha = self.server.add_session("repo", [("Repo", "/r"), ("Alpha", "/r/a")])["windows"][1]
-        self.assertEqual(tmux.pane_window(alpha["pane_id"]), alpha["window_id"])
-        self.assertIn(("display-message", "-p", "-t", alpha["pane_id"], "#{window_id}"),
-                      self.server.calls)
+    def test_a_pane_is_traced_to_its_window_and_its_tag(self):
+        repo, alpha = self.server.add_session(
+            "repo", [("Repo", "/r"), ("Alpha", "/r/a\tb", "/r/a\tb")])["windows"]
+        self.assertEqual(tmux.pane_window(alpha["pane_id"]), (alpha["window_id"], "/r/a\tb"))
+        self.assertEqual(tmux.pane_window(repo["pane_id"]), (repo["window_id"], ""))
+        self.assertIn(("display-message", "-p", "-t", alpha["pane_id"],
+                       "#{window_id}\t#{%s}" % tmux.PATH_OPTION), self.server.calls)
 
 
 if __name__ == "__main__":

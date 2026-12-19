@@ -13,7 +13,7 @@ from harness_fixtures import ORG_VARIABLES
 from swarmforge import anvil, cli, command
 from swarmforge.cli import launch
 
-REAL_EXEC = launch.exec_make
+REAL_EXEC = launch.exec_argv
 
 
 class LaunchCase(LayoutCase):
@@ -47,7 +47,7 @@ class LaunchCase(LayoutCase):
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.repo)
         self.execs = []
-        patch = mock.patch.object(launch, "exec_make", self.execs.append)
+        patch = mock.patch.object(launch, "exec_argv", self.execs.append)
         patch.start()
         self.addCleanup(patch.stop)
         self.err = io.StringIO()
@@ -154,7 +154,7 @@ class OpeningMessageTests(LaunchCase):
                 with open(path, "rb") as handle:
                     self.copies.append((path, handle.read()))
 
-        patch = mock.patch.object(launch, "exec_make", exec_make)
+        patch = mock.patch.object(launch, "exec_argv", exec_make)
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -190,7 +190,7 @@ class OpeningMessageTests(LaunchCase):
         for argv in (("--message-file", anvil.write_opening_message_copy(b"hi")),
                      ("-m", "hi")):
             with self.subTest(argv=argv[0]):
-                with mock.patch.object(launch, "exec_make",
+                with mock.patch.object(launch, "exec_argv",
                                        side_effect=command.CommandError("no make")):
                     self.assertEqual(self.launch("claude", *argv), (1, None))
                 self.assertEqual(os.listdir(self.private), [])
