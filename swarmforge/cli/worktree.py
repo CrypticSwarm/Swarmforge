@@ -36,13 +36,17 @@ as soon as it is read; once read, it is gone even if `new` then refuses.
 opening one, and needs --harness. A window tagged for a worktree, of any
 repository, is refused untouched; any other is kept open once its command
 exits, before anything can be made, so a later refusal stays readable. Once
-the worktree is made, the window moves into the repository's session, named
+the worktree is there, the window moves into the repository's session, named
 and tagged as above, and this process is replaced by the launch, run in the
 worktree.
 
 For a worktree that already has a window, it switches to that window and
 starts nothing, noting a message it did not deliver; with --here it fails,
-moving and renaming no window. One without a window is refused.
+moving and renaming no window. One without a window on branch NAME gets
+one, as a new worktree would; on another branch or a detached HEAD, it is
+refused. With --harness, a path without a window is refused while an anvil
+container `swarmforge launch` names for it by default is there, or while
+docker cannot say whether one is.
 """
 
 NEW_USAGE = ("%(prog)s NAME [--harness HARNESS [--no-prompt] "
@@ -155,14 +159,8 @@ def check_out(git_dir, name, path, start):
             start=start or worktrees.local_default_branch(git_dir))
 
 
-def without_window(path):
-    return worktrees.LayoutError(
-        "%s already exists without a window; open it with `swarmforge tmux "
-        "open`, or run `swarmforge launch` in it" % path)
-
-
 Place = collections.namedtuple(
-    "Place", "repository path registered naming session tagged")
+    "Place", "repository path registered naming tagged")
 
 
 def find_place(name):
@@ -171,16 +169,16 @@ def find_place(name):
     `path` and `registered` are `worktrees.worktree_place`'s, once
     `clone_layout` and `worktrees.check_worktree_name` accept the layout
     and `name`. `naming` is the session naming for the directory's org, and
-    `session` and `tagged` what `tmux.find_repo_session` finds with it.
+    `tagged` the window ids by path tag `tmux.find_repo_session` finds with it.
     """
     cwd = os.getcwd()
     repository = clone_layout(cwd)
     worktrees.check_worktree_name(repository.git_dir, name)
     path, registered = worktrees.worktree_place(repository, name)
     naming = session_naming(orgs.resolve(cwd, os.environ))
-    session, tagged = tmux.find_repo_session(repository.root,
-                                             default=naming.get("default"))
-    return Place(repository, path, registered, naming, session, tagged)
+    _, tagged = tmux.find_repo_session(repository.root,
+                                       default=naming.get("default"))
+    return Place(repository, path, registered, naming, tagged)
 
 
 def launch_command(options, message):
@@ -244,13 +242,24 @@ def exec_launch(path, argv):
         raise command.CommandError(command.not_runnable(argv[:1], exc))
 
 
+def check_on_branch(path, registered, name):
+    """Refuse the Worktree `registered` at `path` unless it is on branch `name`."""
+    if registered.branch != name:
+        on = ("branch " + registered.branch if registered.branch
+              else "a detached HEAD")
+        raise worktrees.LayoutError(
+            "%s is on %s, not branch %s, so no window was opened for it"
+            % (path, on, name))
+
+
 def new_action(options):
     """Add worktree NAME and open its window, or switch to the window it has.
 
-    Checks that can refuse come first, after only --here's `this_window`. A
-    worktree added here has no window yet, so none is adopted for it. With
-    --here, this window is moved and tagged in place of a new one, and the
-    launch replaces this process.
+    Checks that can refuse come first, after only --here's `this_window`. No
+    window is adopted for the worktree: one tagged for it is switched to,
+    else one is opened for it, as for a worktree added here. With --here,
+    this window is moved and tagged in place of a new one, and the launch
+    replaces this process.
     The message's private copy passes to the launch once that starts; until
     then it is discarded on any exit.
     """
@@ -264,32 +273,32 @@ def new_action(options):
     here = this_window() if options.here else None
     message = message_copy(options)
     try:
-        repository, path, registered, naming, found, tagged = find_place(options.name)
+        repository, path, registered, naming, tagged = find_place(options.name)
         argv, env = (launch_command(options, message) if options.harness
                      else (None, None))
-        if registered and here and path in tagged:
-            raise worktrees.LayoutError(
-                "%s already has a window, so nothing was launched here" % path)
-        if registered and (found is None or here):
-            raise without_window(path)
         if not registered and path in tagged:
             raise worktrees.LayoutError(
                 "a tmux window is still open for %s; close it first" % path)
+        if here and path in tagged:
+            raise worktrees.LayoutError(
+                "%s already has a window, so nothing was launched here" % path)
+        if registered and path not in tagged:
+            check_on_branch(path, registered, options.name)
+        running = anvils(DockerCLI(), path) if argv and path not in tagged else ()
+        if running:
+            raise anvil_without_window(running, path, ", so none was opened")
         if not registered:
             check_out(repository.git_dir, options.name, path, options.start)
         windows = tmux.plan_windows(repository.root)
         window = tmux.planned_window(windows, path)
-        adopting = windows if registered else [
-            other for other in windows if other != window]
-        session, opened, tag_session = tmux.repo_session(adopting, **naming)
+        session, opened, tag_session = tmux.repo_session(
+            [other for other in windows if other != window], **naming)
         if here:
             tmux.move_window(here, session.id, window)
             tag_session()
             exec_launch(path, argv)
         window_id = opened.get(window.directory)
         if window_id is None:
-            if registered:
-                raise without_window(path)
             window_id = tmux.open_window(session.id, window)
             if argv:
                 tmux.remain_on_exit(window_id)
@@ -313,9 +322,23 @@ def present(docker, containers):
     return {name for name in containers if docker.container_exists(name)}
 
 
+def anvils(docker, path):
+    """The anvil containers docker has under the name `swarmforge launch` gives one for `path` by default, under any harness."""
+    return present(docker, {names.anvil_container_name(each, path)
+                            for each in harness.names()})
+
+
 def removal_hint(containers):
     """How to clear `containers` left behind by a session that no longer runs."""
     return "if it is not running, remove it with `docker rm %s`" % " ".join(sorted(containers))
+
+
+def anvil_without_window(running, path, outcome):
+    """The CommandError for the anvil containers `running` for `path`, which has no tagged window; `outcome` follows that."""
+    return command.CommandError(
+        "the anvil container %s is there for %s, which has no tagged window%s; "
+        "stop that session first, or %s"
+        % (", ".join(sorted(running)), path, outcome, removal_hint(running)))
 
 
 def wait_until_gone(docker, containers):
@@ -333,8 +356,7 @@ def close_action(options):
 
     The checks here, docker answering included, refuse before the window is
     closed; git's own refusals of `worktree remove`, such as of a locked
-    worktree, come after it. The anvil's container is the one `swarmforge
-    launch` names for the worktree by default, under any harness.
+    worktree, come after it. The anvil's containers are those `anvils` finds.
     """
     place = find_place(options.name)
     path, registered = place.path, place.registered
@@ -357,13 +379,9 @@ def close_action(options):
             "%s has changes or untracked files; commit or remove them, or "
             "pass --force" % path)
     docker = DockerCLI()
-    running = present(docker, {names.anvil_container_name(each, path)
-                               for each in harness.names()})
+    running = anvils(docker, path)
     if running and not window_id:
-        raise command.CommandError(
-            "the anvil container %s is there for %s, which has no tagged "
-            "window to close; stop that session first, or %s"
-            % (", ".join(sorted(running)), path, removal_hint(running)))
+        raise anvil_without_window(running, path, " to close")
     if window_id:
         tmux.kill_window(window_id)
     left = wait_until_gone(docker, running)

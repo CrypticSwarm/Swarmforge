@@ -103,8 +103,10 @@ The window opens in the repo's session, named and tagged as [`tmux open`](cli.md
 `new` switches to it, or with `-d` prints `SESSION:WINDOW_ID`, the session name and tmux window id such as `repo:@7`, and stays put.
 Without `--harness` the window is a shell.
 With `--harness HARNESS` it runs [`swarmforge launch HARNESS`](cli.md#launching-a-harness) in the worktree, as in [Running a harness from a worktree](cli.md#running-a-harness-from-a-worktree), with `--no-prompt` if given, and stays open once the launch exits.
-Running `new` again for a worktree that has a window switches to that window and starts nothing; `--here` only takes a worktree it creates.
-A worktree without a window is refused, so open it with `tmux open` or run `launch` in it; a new NAME whose path still has a tagged window is refused until you close that window.
+Running `new` again for a worktree that has a window switches to that window and starts nothing; with `--here` it is refused.
+A worktree without a window gets one, as a new worktree would, `--here` included, if it is on branch NAME; on another branch or a detached HEAD it is refused.
+With `--harness`, a path without a window is refused while an anvil container is there under the name `launch` gives it by default, whether or not the worktree exists, and when docker cannot say whether one is.
+A new NAME whose path still has a tagged window is refused until you close that window.
 
 `-m TEXT`, `--message-file FILE`, or `--message-buffer BUFFER` gives the launch an opening message; these, `--no-prompt`, and `--here` need `--harness`.
 The message is checked and written to a private copy, as `launch` does, before anything is made, and only the copy's path reaches the window's command; the launch removes the copy once it is over, and FILE is left as it is.
@@ -112,7 +114,7 @@ For a worktree that already has a window, the message is not delivered, and `new
 Respawning the pane after its launch ended does not reuse the message: the copy is gone, so the launch refuses the missing file.
 
 `--here` takes over the tmux window `new` runs in instead of opening one, so it runs inside tmux and needs `TMUX_PANE`.
-Once the worktree is made, that window is moved into the repo's session, renamed and tagged as above, and the launch replaces `new`.
+Once the worktree is there, that window is moved into the repo's session, renamed and tagged as above, and the launch replaces `new`.
 A window already tagged for a worktree of any repository is refused untouched; any other is kept open once its command exits, before anything can be made, so a refusal stays readable.
 `--message-buffer` reads the message from tmux buffer `swarmforge-message-TOKEN` and deletes it as soon as it is read, so it is gone even if `new` then refuses.
 

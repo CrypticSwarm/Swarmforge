@@ -33,10 +33,29 @@ CHECKOUT = "/opt/swarmforge"
 BUFFER = "swarmforge-message-T0k_en-1"
 
 
+class FakeDocker:
+    """Docker holding each container named in `polls` for that many checks, or raising `error`."""
+
+    def __init__(self, polls=None, error=None):
+        self.polls = dict(polls or {})
+        self.error = error
+        self.asked = []
+
+    def container_exists(self, name):
+        self.asked.append(name)
+        if self.error:
+            raise self.error
+        if not self.polls.get(name):
+            return False
+        self.polls[name] -= 1
+        return True
+
+
 class WorktreeCommandCase(SessionCase, OrgCase):
     """An `init` layout at `repo` with one commit on `main`, run from its worktree.
 
-    tmux is the fake server; no org applies until a test writes one.
+    tmux is the fake server and docker a FakeDocker with no containers; no
+    org applies until a test writes one.
     """
 
     def setUp(self):
@@ -45,9 +64,11 @@ class WorktreeCommandCase(SessionCase, OrgCase):
         os.environ["GIT_CEILING_DIRECTORIES"] = self.tmp
         self.out, self.err = io.StringIO(), io.StringIO()
         self.attached = []
-        patch = mock.patch.object(tmux, "attach", self.attached.append)
-        patch.start()
-        self.addCleanup(patch.stop)
+        self.docker = FakeDocker()
+        for patch in (mock.patch.object(tmux, "attach", self.attached.append),
+                      mock.patch.object(worktree, "DockerCLI", lambda: self.docker)):
+            patch.start()
+            self.addCleanup(patch.stop)
         self.root = self.path("repo")
         self.git_dir = os.path.join(self.root, ".git")
         self.main_tree = self.init(self.root, branch="main")
@@ -424,23 +445,88 @@ class RunningTwiceTests(WorktreeCommandCase):
         self.assertEqual(self.attached, [target, target])
         self.assertEqual(self.out.getvalue(), "repo:%s\n" % target.split(":")[1])
 
-    def test_a_worktree_without_a_window_is_refused_and_no_session_made(self):
+    def test_a_worktree_without_a_window_or_anvil_gets_one_launched(self):
         alpha = os.path.join(self.root, "alpha")
         git(self.main_tree, "worktree", "add", "-q", "-b", "alpha", alpha)
-        for name in ("alpha", "main"):
+        git(self.main_tree, "commit", "-q", "--allow-empty", "-m", "second")
+        for name, path in (("alpha", alpha), ("main", self.main_tree)):
             with self.subTest(name=name):
-                self.assertEqual(self.new(name, "--harness", "claude"), 1)
-                self.assertIn("run `swarmforge launch` in it", self.err.getvalue())
-                self.assertEqual(self.server.sessions, {})
-        self.assertEqual(git(alpha, "rev-parse", "HEAD"), self.commit_of("main"))
+                self.assertEqual(self.new(name, "--harness", "claude", "-d"), 0,
+                                 self.err.getvalue())
+                _, window = self.window(path)
+                self.assertEqual(window["argv"][1:], ["launch", "claude"])
+                self.assertEqual(set(self.docker.asked[-len(harness.names()):]), {
+                    names.anvil_container_name(each, path) for each in harness.names()})
+        self.assertEqual(self.server.window_list(), ["Repo", "Alpha", "Main"])
+        self.assertEqual(git(alpha, "rev-parse", "HEAD"), self.commit_of("main~"))
 
-    def test_a_worktree_missing_from_an_open_session_is_refused(self):
+    def test_a_worktree_without_a_window_but_with_an_anvil_is_refused(self):
         self.new("feature/x", "-d")
+        container = names.anvil_container_name("codex", self.main_tree)
+        self.docker.polls[container] = 100
+        before = copy.deepcopy(self.server.records)
         self.assertEqual(self.new("main", "--harness", "claude"), 1)
-        self.assertIn("run `swarmforge launch` in it", self.err.getvalue())
-        self.assertEqual(self.server.window_list(), ["Repo", "Feature X"])
-        self.assertEqual(len(self.called("new-window")), 1)
+        self.assertIn("container %s is there for %s, which has no tagged window, so "
+                      "none was opened" % (container, self.main_tree), self.err.getvalue())
+        self.assertEqual(self.server.records, before)
         self.assertEqual(self.attached, [])
+
+    def test_a_docker_that_cannot_answer_refuses_before_tmux_is_changed(self):
+        self.new("feature/x", "-d")
+        self.docker.error = DockerError("could not run docker: No such file")
+        before = copy.deepcopy(self.server.records)
+        self.assertEqual(self.new("main", "--harness", "claude"), 1)
+        self.assertIn("swarmforge: could not run docker", self.err.getvalue())
+        self.assertEqual(self.server.records, before)
+
+    def test_without_a_harness_docker_is_not_asked_and_a_shell_opens(self):
+        self.docker.error = DockerError("could not run docker: No such file")
+        for name, path in (("feature/x", os.path.join(self.root, "feature", "x")),
+                           ("main", self.main_tree)):
+            with self.subTest(name=name):
+                self.assertEqual(self.new(name, "-d"), 0, self.err.getvalue())
+                self.assertNotIn("argv", self.window(path)[1])
+        self.assertEqual(self.docker.asked, [])
+
+    def test_a_worktree_removed_while_its_anvil_runs_is_not_made_again(self):
+        feature = os.path.join(self.root, "feature", "x")
+        self.new("feature/x", "-d")
+        _, window = self.window(feature)
+        self.server("kill-window", "-t", window["window_id"])
+        git(self.root, "worktree", "remove", feature)
+        self.docker.polls[names.anvil_container_name("claude", feature)] = 100
+        before = copy.deepcopy(self.server.records)
+        self.assertEqual(self.new("feature/x", "--harness", "claude"), 1)
+        self.assertIn("which has no tagged window, so none was opened", self.err.getvalue())
+        self.assertFalse(os.path.exists(feature))
+        self.assertEqual(self.server.records, before)
+
+    def test_a_worktree_off_its_branch_is_refused_before_tmux_is_changed(self):
+        alpha = os.path.join(self.root, "alpha")
+        git(self.main_tree, "worktree", "add", "-q", "-b", "alpha", alpha)
+        self.new("feature/x", "-d")
+        before = copy.deepcopy(self.server.records)
+        for args, on in ((["switch", "-q", "-c", "other"], "branch other"),
+                         (["switch", "-q", "--detach"], "a detached HEAD")):
+            with self.subTest(on=on):
+                git(alpha, *args)
+                self.err = io.StringIO()
+                self.assertEqual(self.new("alpha", "--harness", "claude"), 1)
+                self.assertIn("%s is on %s, not branch alpha, so no window was opened"
+                              % (alpha, on), self.err.getvalue())
+                self.assertEqual(self.server.records, before)
+        self.assertEqual(self.docker.asked, [])
+
+    def test_an_untagged_window_of_its_name_is_left_alone_and_another_opened(self):
+        alpha = os.path.join(self.root, "alpha")
+        git(self.main_tree, "worktree", "add", "-q", "-b", "alpha", alpha)
+        record = self.server.add_session("repo", [("Repo", self.root), ("Alpha", alpha)])
+        old = record["windows"][1]
+        self.assertEqual(self.new("alpha", "--harness", "claude", "-d"), 0, self.err.getvalue())
+        self.assertEqual(old["options"], {})
+        self.assertNotIn("argv", old)
+        self.assertEqual(self.server.tags(), (self.root, [self.root, None, alpha]))
+        self.assertEqual(self.window(alpha)[1]["argv"][1:], ["launch", "claude"])
 
 
 class Launched(Exception):
@@ -550,12 +636,23 @@ class HereTests(WorktreeCommandCase):
         self.assertEqual(self.server.records, before)
         self.assertEqual(self.execs, [])
 
-    def test_a_worktree_without_a_window_is_refused(self):
+    def test_a_worktree_without_a_window_or_anvil_takes_this_one(self):
         self.new("feature/x", "-d")
         alpha = os.path.join(self.root, "alpha")
         git(self.main_tree, "worktree", "add", "-q", "-b", "alpha", alpha)
+        self.here("alpha")
+        self.assertEqual(self.server.window_list(), ["Repo", "Feature X", "Alpha"])
+        self.assertIs(self.window(alpha)[1], self.this)
+        (_, argv, cwd, _, _), = self.execs
+        self.assertEqual(argv[1:], ["launch", "claude"])
+        self.assertEqual(os.path.realpath(cwd), os.path.realpath(alpha))
+
+    def test_a_worktree_without_a_window_but_with_an_anvil_is_refused(self):
+        alpha = os.path.join(self.root, "alpha")
+        git(self.main_tree, "worktree", "add", "-q", "-b", "alpha", alpha)
+        self.docker.polls[names.anvil_container_name("claude", alpha)] = 100
         self.assertEqual(self.new("alpha", "--here", "--harness", "claude"), 1)
-        self.assertIn("run `swarmforge launch` in it", self.err.getvalue())
+        self.assertIn("which has no tagged window, so none was opened", self.err.getvalue())
         self.assertEqual(self.called("move-window"), [])
         self.assertEqual(self.execs, [])
 
@@ -597,24 +694,6 @@ class HereTests(WorktreeCommandCase):
         self.assertEqual(os.listdir(anvil.opening_message_dir()), [])
 
 
-class FakeDocker:
-    """Docker holding each container named in `polls` for that many checks, or raising `error`."""
-
-    def __init__(self, polls=None, error=None):
-        self.polls = dict(polls or {})
-        self.error = error
-        self.asked = []
-
-    def container_exists(self, name):
-        self.asked.append(name)
-        if self.error:
-            raise self.error
-        if not self.polls.get(name):
-            return False
-        self.polls[name] -= 1
-        return True
-
-
 class CloseTests(WorktreeCommandCase):
     """`feature/x` is open in its window, with no anvil container until a test adds one."""
 
@@ -624,11 +703,9 @@ class CloseTests(WorktreeCommandCase):
         self.new("feature/x", "-d")
         self.container = names.anvil_container_name("claude", self.feature)
         os.environ.pop("TMUX_PANE", None)
-        self.docker = FakeDocker()
-        for name, value in (("DockerCLI", lambda: self.docker), ("POLL_INTERVAL", 0)):
-            patch = mock.patch.object(worktree, name, value)
-            patch.start()
-            self.addCleanup(patch.stop)
+        patch = mock.patch.object(worktree, "POLL_INTERVAL", 0)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def close(self, *args):
         with quiet():
