@@ -49,6 +49,11 @@ class DockerCLITests(unittest.TestCase):
         self.assertEqual(rec.argvs[0][:4], ["docker", "network", "inspect", "sess-net"])
         self.assertIn(["docker", "network", "create", "sess-net"], rec.argvs)
 
+    def test_ensure_network_labels_the_network_it_creates(self):
+        rec = _RecordingRun({("docker", "network", "inspect"): 1})
+        launcher.DockerCLI(run=rec).ensure_network("sess-net", label_flags=["--label", "k=v"])
+        self.assertIn(["docker", "network", "create", "--label", "k=v", "sess-net"], rec.argvs)
+
     def test_ensure_network_reuses_existing(self):
         rec = _RecordingRun()  # inspect returns 0 => already present
         launcher.DockerCLI(run=rec).ensure_network("sess-net")

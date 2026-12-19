@@ -18,6 +18,8 @@ from .model import (
     BIN_HOST_ENV,
     LABEL_CONFIG_HASH,
     LABEL_RUN_LAUNCH,
+    LABEL_SESSION_HANDLE,
+    LABEL_SESSION_LAUNCH,
     LABEL_TONG_NAME,
     REPOSITORY_HOST_ENV,
     SESSION_HANDLE_ENV,
@@ -103,6 +105,14 @@ def new_launch_id():
     return uuid.uuid4().hex[:LAUNCH_ID_LENGTH]
 
 
+def session_label_flags(session_id, launch_id):
+    """`--label` options setting `LABEL_SESSION_HANDLE` and `LABEL_SESSION_LAUNCH`."""
+    return [
+        "--label", "%s=%s" % (LABEL_SESSION_HANDLE, session_id),
+        "--label", "%s=%s" % (LABEL_SESSION_LAUNCH, launch_id),
+    ]
+
+
 def session_container_name(session_id, name, launch_id):
     """Container name for a `session` tong: `<handle>-<launch_id>-<tong>`.
 
@@ -167,9 +177,10 @@ def tong_run_argv(
     swarmforge_bin=None,
     repository_root=None,
     attach=None,
-    launch_id=None,
+    run_launch_id=None,
     workdir=None,
     host_user=None,
+    label_flags=(),
 ):
     """Full argv that creates one tong container: detached, or to start attached.
 
@@ -218,8 +229,10 @@ def tong_run_argv(
 
     With `attach` unset the argv is `docker run -d`. `attach` of `"i"` or
     `"it"` builds `docker create -i`/`-it` instead, for a container started
-    attached; any other value is a `ValueError`. `launch_id` labels the
+    attached; any other value is a `ValueError`. `run_launch_id` labels the
     container with `LABEL_RUN_LAUNCH` and `workdir` is its `-w`.
+    `label_flags` are further `--label` options, a `session` tong's
+    `session_label_flags`.
 
     A `user: host` tong runs as `host_user`, from
     `swarmforge.anvil.resolve_host_user`; None passes no `--user`.
@@ -244,8 +257,9 @@ def tong_run_argv(
     argv += ["--label", "%s=%s" % (LABEL_TONG_NAME, name)]
     if label_hash:
         argv += ["--label", "%s=%s" % (LABEL_CONFIG_HASH, label_hash)]
-    if launch_id:
-        argv += ["--label", "%s=%s" % (LABEL_RUN_LAUNCH, launch_id)]
+    if run_launch_id:
+        argv += ["--label", "%s=%s" % (LABEL_RUN_LAUNCH, run_launch_id)]
+    argv += list(label_flags)
     if workdir:
         argv += ["-w", workdir]
     if host_user and runs_as_host_user(defn):

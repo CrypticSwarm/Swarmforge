@@ -308,7 +308,7 @@ def _secret_wrapper(docker, defn, secrets):
 def _start_one_tong(docker, name, defn, *, container, network, alias,
                     resolver, workspace, label_hash, make_channel, volume_scope,
                     tmux_server=None, session_handle=None, swarmforge_bin=None,
-                    repository_root=None, host_user=None):
+                    repository_root=None, host_user=None, label_flags=()):
     """Start one tong container detached, delivering any secret env over a FIFO.
 
     Resolves the definition's secret references through `resolver` and splits the
@@ -323,8 +323,8 @@ def _start_one_tong(docker, name, defn, *, container, network, alias,
     the bytes live only in docker's API stream and the container kernel's pipe
     buffer -- never `-e`, argv, or disk.
 
-    `tmux_server`, `session_handle`, `swarmforge_bin`, `repository_root` and
-    `host_user` pass through to `tongs.tong_run_argv`.
+    `tmux_server`, `session_handle`, `swarmforge_bin`, `repository_root`,
+    `host_user` and `label_flags` pass through to `tongs.tong_run_argv`.
 
     Once the argv is assembled, any existing container of the same name is removed
     so a stale or stopped one is replaced cleanly -- but a definition the argv
@@ -348,7 +348,7 @@ def _start_one_tong(docker, name, defn, *, container, network, alias,
             extra_mount_specs=git_dir_specs, volume_scope=volume_scope,
             tmux_server=tmux_server, session_handle=session_handle,
             swarmforge_bin=swarmforge_bin, repository_root=repository_root,
-            host_user=host_user, **secret_wiring,
+            host_user=host_user, label_flags=label_flags, **secret_wiring,
         )
 
     if not secrets:
@@ -475,7 +475,8 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
     per-harness MCP config -- and the anvil is created, joined to its extra
     networks, and started in the foreground. An `opts.opening_message` file is
     mounted into it read-only. The per-session network and the `session` tongs
-    are named for the anvil's `--name` and `opts.launch_id`.
+    are named for the anvil's `--name` and `opts.launch_id`, and they and the
+    anvil are labelled with both (`tongs.session_label_flags`).
 
     On exit -- including SIGINT, and SIGHUP/SIGTERM once `cli.main` makes them
     raise -- the anvil, the `session` tongs and the per-session network are
@@ -509,6 +510,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
         )
     if not opts.launch_id:
         raise OrchestrationError("the launch needs a launch id to name its session by")
+    session_labels = tongs.session_label_flags(session_id, opts.launch_id)
 
     tmux_names = [
         name for name in sorted(merged)
@@ -546,7 +548,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
     mcp_dir = None
     # Tongs and networks are recorded before creation: an interrupt can land mid-create.
     try:
-        docker.ensure_network(plan["network"])
+        docker.ensure_network(plan["network"], label_flags=session_labels)
 
         ready_checks = []  # (name, defn, alias, container, probe_network)
         for name in sorted(merged):
@@ -564,6 +566,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
                     tmux_server=tmux_server, session_handle=session_id,
                     swarmforge_bin=opts.swarmforge_bin,
                     repository_root=clone_root, host_user=host_user,
+                    label_flags=session_labels,
                 )
                 probe_network = plan["network"]
             else:
@@ -614,7 +617,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
                     % (name, "".join("\n  " + reason for reason in reasons))
                 )
 
-        pre_image_args = (_injection_pre_image_args(injection)
+        pre_image_args = (session_labels + _injection_pre_image_args(injection)
                           + opening_message_args(opts.opening_message))
         post_image_args = []
         if injection["mcp"]:
@@ -744,7 +747,7 @@ def run_tong(name, defn, args, *, docker, resolver, workspace, cwd, volume_scope
         container_name=container, network=networks[0] if networks else None,
         alias=None, env=plan["env"], workspace=workspace,
         extra_mount_specs=git_dir_specs, volume_scope=volume_scope,
-        attach="it" if tty else "i", launch_id=launch_id, workdir=workdir,
+        attach="it" if tty else "i", run_launch_id=launch_id, workdir=workdir,
         host_user=host_user, **secret_wiring,
     )
 

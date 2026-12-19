@@ -151,6 +151,7 @@ class FakeDocker:
         self.anvil_extra_networks = None
         self.wait_error = None
         self.statuses = {}
+        self.network_labels = {}
 
     def rm_force(self, container):
         self.calls.append(("rm_force", container))
@@ -191,8 +192,9 @@ class FakeDocker:
         self.inspected_images.append(image)
         return self._image_config
 
-    def ensure_network(self, name):
+    def ensure_network(self, name, label_flags=()):
         self.calls.append(("ensure_network", name))
+        self.network_labels[name] = list(label_flags)
 
     def network_connect(self, network, container, aliases=()):
         self.calls.append(("network_connect", network, container, tuple(aliases)))
@@ -282,6 +284,8 @@ class _Clock:
 SHARED_NET = tongs.shared_network_name()
 
 SESSION_NET = tongs.session_network_name("claude-myproject", LAUNCH)
+
+SESSION_LABELS = tongs.session_label_flags("claude-myproject", LAUNCH)
 
 SHARED_OLLAMA = {
     "lifecycle": "shared",
@@ -565,8 +569,8 @@ class RunWithTongsTests(unittest.TestCase):
     def test_none_tong_leaves_anvil_argv_unchanged(self):
         docker = FakeDocker()
         self._run(docker, _merged("shipper", SHARED_NONE, source=tongs.REPO))
-        self.assertEqual(docker.anvil_argv,
-                         tongs.inject_anvil_argv(ANVIL_ARGV, network=SESSION_NET))
+        self.assertEqual(docker.anvil_argv, tongs.inject_anvil_argv(
+            ANVIL_ARGV, network=SESSION_NET, pre_image_args=SESSION_LABELS))
 
     def test_an_opening_message_is_mounted_read_only_and_named_in_the_env(self):
         docker = FakeDocker()
@@ -575,7 +579,7 @@ class RunWithTongsTests(unittest.TestCase):
             docker=docker, sleep=lambda _s: None, monotonic=_Clock())
         path = launcher.OPENING_MESSAGE_CONTAINER_PATH
         self.assertEqual(docker.anvil_argv, tongs.inject_anvil_argv(
-            ANVIL_ARGV, network=SESSION_NET, pre_image_args=[
+            ANVIL_ARGV, network=SESSION_NET, pre_image_args=SESSION_LABELS + [
                 "-v", "/host/message:%s:ro" % path,
                 "-e", "%s=%s" % (OPENING_MESSAGE_FILE_ENV, path)]))
 
@@ -884,9 +888,11 @@ class RunWithTongsTests(unittest.TestCase):
                 docker = FakeDocker()
                 self.assertEqual(self._run(docker, {}, anvil=base), 0)
                 self.assertEqual(docker.calls[0], ("ensure_network", SESSION_NET))
+                self.assertEqual(docker.network_labels[SESSION_NET], SESSION_LABELS)
                 self.assertEqual(
                     docker.anvil_argv,
-                    tongs.inject_anvil_argv(base, network=SESSION_NET))
+                    tongs.inject_anvil_argv(
+                        base, network=SESSION_NET, pre_image_args=SESSION_LABELS))
                 self.assertEqual(docker.anvil_extra_networks, extra)
                 self.assertEqual(docker.run_argvs, [])
                 teardown = docker.calls[
@@ -956,6 +962,20 @@ class RunWithTongsTests(unittest.TestCase):
         (first_net, first_tong), (second_net, second_tong) = names
         self.assertNotEqual(first_net, second_net)
         self.assertNotEqual(first_tong, second_tong)
+
+    def test_session_tongs_network_and_anvil_carry_the_session_labels(self):
+        docker = FakeDocker()
+        merged = {
+            "pg": {"source": tongs.REPO, "definition": SESSION_PORT},
+            "ollama": {"source": tongs.REPO, "definition": SHARED_OLLAMA},
+        }
+        self._run(docker, merged)
+        self.assertEqual(docker.network_labels[SESSION_NET], SESSION_LABELS)
+        self.assertEqual(docker.network_labels[SHARED_NET], [])
+        labelled = [argv[argv.index("--name") + 1] for argv in docker.run_argvs
+                    + [docker.anvil_argv]
+                    if all(flag in argv for flag in SESSION_LABELS[1::2])]
+        self.assertEqual(labelled, ["claude-myproject-0a1b2c3d-pg", "claude-myproject"])
 
     def test_a_launch_without_an_id_raises_before_any_docker_call(self):
         docker = FakeDocker()
@@ -1107,7 +1127,7 @@ class RunWithTongsTests(unittest.TestCase):
         docker = FakeDocker()
         net = SESSION_NET
 
-        def cut_short(name):
+        def cut_short(name, label_flags=()):
             raise launcher.TerminationSignal(signal.SIGHUP)
 
         docker.ensure_network = cut_short

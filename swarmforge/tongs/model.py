@@ -30,6 +30,8 @@ LABEL_TONG_NAME = "swarmforge.tong.name"
 LABEL_CONFIG_HASH = "swarmforge.tong.config-hash"
 # One foreground run's container, so a killed run's leftover can be found.
 LABEL_RUN_LAUNCH = "swarmforge.run.launch"
+LABEL_SESSION_HANDLE = "swarmforge.session.handle"
+LABEL_SESSION_LAUNCH = "swarmforge.session.launch"
 
 ENV_PREFIX = "SWARMFORGE_TONG"
 

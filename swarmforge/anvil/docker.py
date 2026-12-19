@@ -239,19 +239,20 @@ class DockerCLI:
             for name, endpoint in networks.items()
         }
 
-    def ensure_network(self, name):
+    def ensure_network(self, name, label_flags=()):
         """Create docker network `name` unless it already exists.
 
         An existing network -- a leftover from a crashed session, or a shared
         network another launch made -- is reused rather than failing the launch. A create that fails because
         a concurrent launch created the network first is accepted too; any other
-        failure raises `DockerError`.
+        failure raises `DockerError`. `label_flags` are `--label` options for a
+        network this call creates.
         """
         inspect = ["docker", "network", "inspect", name]
         if self._quiet(inspect) == 0:
             return
         try:
-            self._checked(["docker", "network", "create", name])
+            self._checked(["docker", "network", "create", *label_flags, name])
         except DockerError:
             if self._quiet(inspect) != 0:
                 raise
