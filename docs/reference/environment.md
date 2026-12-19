@@ -178,6 +178,8 @@ The launcher reads `SWARMFORGE_USER_ASSETS_DIR` from its own environment too, as
 | `TMUX` | the launcher's `$TMUX`, with the socket re-pointed under `/run/swarmforge-tmux` | A `session` tong that mounts [`tmux-socket`](../tongs/definitions.md#mounts), so a stock `tmux` client reaches the host server. This and `TMUX_PANE` override any plain value the definition sets, and a secret reference to either is refused at validation; a definition may not set `SWARMFORGE_SESSION_HANDLE` at all. |
 | `TMUX_PANE` | the launcher's `$TMUX_PANE` | The same tong, as tmux's default target, not a restriction: the tong can still name any pane. Set only when the launcher has one; the definition's own value is dropped either way. |
 | `SWARMFORGE_SESSION_HANDLE` | the anvil's container name (`--name`) | The same tong, as the session it serves. |
+| `SWARMFORGE_BIN_HOST_PATH` | the host path of the launching checkout's `bin/swarmforge`, resolved by `bin/run-anvil` | The same tong, as the command to run on the host through tmux. |
+| `SWARMFORGE_REPOSITORY_HOST_PATH` | the host path of the `clone`/`init` layout's root, which holds its bare `.git` and worktrees; set only when the session runs at that root | The same tong, as the repository it can reach no other way: there `SWARMFORGE_WORKSPACE_HOST_PATH` is the `plan` repository. |
 | `CLAUDE_CONFIG_DIR` | [the merged config dir](../harnesses/claude-code.md#the-config-directory) | `claude`, set by its `pre_exec` hook. |
 | `CLAUDE_SECURESTORAGE_CONFIG_DIR` | `/home/anvil/.claude` | `claude`, set by the same hook. |
 | `PYTHONPATH` | `/usr/local/lib/swarmforge` | Both lifecycle drivers, so the copied package imports. Dropped before the harness is exec'd. |

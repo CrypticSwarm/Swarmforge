@@ -94,7 +94,7 @@ def run(options):
         tongs.warn(error)
     if errors:
         return 1
-    _, missing = session_repository(workspace, warn=tongs.warn)
+    _, missing, _ = session_repository(workspace, warn=tongs.warn)
     _, left_out = leave_out_unsourced_tongs(selected, missing)
     if left_out:
         tongs.warn(missing)

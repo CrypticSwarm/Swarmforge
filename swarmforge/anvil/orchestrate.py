@@ -70,34 +70,35 @@ def _workspace_git_dir_specs(defn, workspace, warn=None):
 
 
 def session_repository(workspace, warn=None):
-    """`(source, missing)` for the tongs of a session at `workspace`.
+    """`(source, missing, root)` for the tongs of a session at `workspace`.
 
     `source` is the host directory a tong's `workspace` mount binds: the
     session's repository from `gitguard.workspace_layout`, which is
-    `workspace` itself anywhere but a clone root. `missing` is None, or at a
+    `workspace` itself anywhere but a clone root. `root` is None, or at a
+    clone root the layout's root. `missing` is None, or at a
     clone root with no repository, why no tong can mount one: with the
     command that adds `plan` when there is none, else naming the `plan` that
     is not a repository of its own. `warn` gets the guard's reports only
     then, so no other workspace hears from it here.
     """
     if not workspace:
-        return workspace, None
+        return workspace, None, None
     reports = []
     layout = gitguard.workspace_layout(workspace, reports.append)
     if not layout.view_read_only:
-        return workspace, None
+        return workspace, None, None
     if layout.repository:
-        return layout.repository, None
+        return layout.repository, None, layout.view
     for report in reports if warn else ():
         warn(report)
     plan = os.path.join(layout.view, gitguard.PLAN)
     if os.path.lexists(plan):
         return None, ("%s is not a repository of its own, so no tong can "
-                      "mount the workspace" % plan)
+                      "mount the workspace" % plan), layout.view
     return None, (
         "%s has no %s repository, so no tong can mount the workspace; add "
         "one there with `mkdir %s && git -C %s init`"
-        % (layout.view, gitguard.PLAN, gitguard.PLAN, gitguard.PLAN))
+        % (layout.view, gitguard.PLAN, gitguard.PLAN, gitguard.PLAN)), layout.view
 
 
 def _needs_missing_repository(defn, missing):
@@ -306,7 +307,8 @@ def _secret_wrapper(docker, defn, secrets):
 
 def _start_one_tong(docker, name, defn, *, container, network, alias,
                     resolver, workspace, label_hash, make_channel, volume_scope,
-                    tmux_server=None, session_handle=None, host_user=None):
+                    tmux_server=None, session_handle=None, swarmforge_bin=None,
+                    repository_root=None, host_user=None):
     """Start one tong container detached, delivering any secret env over a FIFO.
 
     Resolves the definition's secret references through `resolver` and splits the
@@ -321,8 +323,8 @@ def _start_one_tong(docker, name, defn, *, container, network, alias,
     the bytes live only in docker's API stream and the container kernel's pipe
     buffer -- never `-e`, argv, or disk.
 
-    `tmux_server`, `session_handle` and `host_user` pass through to
-    `tongs.tong_run_argv`.
+    `tmux_server`, `session_handle`, `swarmforge_bin`, `repository_root` and
+    `host_user` pass through to `tongs.tong_run_argv`.
 
     Once the argv is assembled, any existing container of the same name is removed
     so a stale or stopped one is replaced cleanly -- but a definition the argv
@@ -345,6 +347,7 @@ def _start_one_tong(docker, name, defn, *, container, network, alias,
             env=plain_env, label_hash=label_hash, workspace=workspace,
             extra_mount_specs=git_dir_specs, volume_scope=volume_scope,
             tmux_server=tmux_server, session_handle=session_handle,
+            swarmforge_bin=swarmforge_bin, repository_root=repository_root,
             host_user=host_user, **secret_wiring,
         )
 
@@ -482,7 +485,9 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
     from cutting it short; the default guards nothing.
 
     When a tong mounts `tmux-socket`, `opts.tmux`/`opts.tmux_pane` are resolved
-    once and checked on disk by `check_tmux_dir` before anything starts.
+    once and checked on disk by `check_tmux_dir` before anything starts. Such a
+    tong is also handed `opts.swarmforge_bin` and, at a clone root, the
+    layout's root.
 
     Returns the anvil's exit code. Raises `OrchestrationError` if a tong never
     becomes ready (the anvil does not run against a half-up environment), the
@@ -491,7 +496,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
     `SecretResolutionError` if a secret reference cannot be resolved.
     """
     ensure_mcp_harness_supported(merged, opts.harness)
-    tong_workspace, _ = session_repository(opts.workspace)
+    tong_workspace, _, clone_root = session_repository(opts.workspace)
     resolver = make_secret_resolver(providers or {})
     base_network = tongs.anvil_option_value(anvil_cmd, "--network")
     session_id = tongs.anvil_option_value(anvil_cmd, "--name")
@@ -554,7 +559,8 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
                     label_hash=tongs.config_hash(defn), make_channel=make_channel,
                     volume_scope=volume_scopes[name],
                     tmux_server=tmux_server, session_handle=session_id,
-                    host_user=host_user,
+                    swarmforge_bin=opts.swarmforge_bin,
+                    repository_root=clone_root, host_user=host_user,
                 )
                 probe_network = plan["network"]
             else:
@@ -714,7 +720,7 @@ def run_tong(name, defn, args, *, docker, resolver, workspace, cwd, volume_scope
     if args:
         defn = dict(defn, command=list(args))
     # A backstop: `swarmforge run` has already reported and refused such a tong.
-    workspace, missing = session_repository(workspace)
+    workspace, missing, _ = session_repository(workspace)
     if _needs_missing_repository(defn, missing):
         raise OrchestrationError(
             "tong '%s' mounts the workspace, so it is not started: %s" % (name, missing))

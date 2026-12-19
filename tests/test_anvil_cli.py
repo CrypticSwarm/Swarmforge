@@ -191,6 +191,41 @@ class MainErrorTests(unittest.TestCase):
         self.assertEqual(launcher.main([]), 2)
 
 
+# Runs the shim at argv[2] as a command, printing the bin path its orchestrator gets.
+_SHIM_LAUNCHER = r"""
+import runpy, sys
+from unittest import mock
+sys.path.insert(0, sys.argv[1])
+from swarmforge.anvil import cli
+
+def run_with_tongs(merged, anvil_cmd, opts, **kwargs):
+    print(opts.swarmforge_bin)
+    return 0
+
+with mock.patch.object(cli, "run_with_tongs", run_with_tongs):
+    sys.argv = [sys.argv[2], "--", "true"]
+    runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+class SwarmforgeBinTests(unittest.TestCase):
+    def test_parse_args_defaults_to_no_bin_path(self):
+        opts, _ = launcher.parse_args(["--", "x"])
+        self.assertIsNone(opts.swarmforge_bin)
+
+    def test_a_symlinked_shim_hands_on_its_checkouts_bin_swarmforge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            link = os.path.join(tmp, "run-anvil")
+            os.symlink(LAUNCHER_BIN, link)
+            result = subprocess.run(
+                [sys.executable, "-c", _SHIM_LAUNCHER, REPO_ROOT, link],
+                cwd=tmp, env=dict(os.environ, SWARMFORGE_USER_ASSETS_DIR=tmp),
+                capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(result.stdout.strip(),
+                         os.path.realpath(os.path.join(REPO_ROOT, "bin", "swarmforge")))
+
+
 class NoTongsLaunchTests(unittest.TestCase):
     """No tongs discovered => the orchestrator still runs the anvil, argv unchanged."""
 

@@ -269,12 +269,13 @@ class ValidationTests(unittest.TestCase):
                 errors, ["t: env %r: the launcher owns the SWARMFORGE_* names, so a "
                          "definition may not set them" % name], env)
 
-    def test_session_handle_secret_on_tmux_tong_reported_once(self):
-        defn = self._base(mounts=["tmux-socket"],
-                          env={"SWARMFORGE_SESSION_HANDLE": "${secret:op:r}"})
-        errors = tongs.validate_tong("t", defn)
-        self.assertEqual(len(errors), 1, errors)
-        self.assertIn("the launcher owns", errors[0])
+    def test_launcher_owned_secret_on_tmux_tong_reported_once(self):
+        for name in ("SWARMFORGE_SESSION_HANDLE", "SWARMFORGE_BIN_HOST_PATH",
+                     "SWARMFORGE_REPOSITORY_HOST_PATH"):
+            defn = self._base(mounts=["tmux-socket"], env={name: "${secret:op:r}"})
+            errors = tongs.validate_tong("t", defn)
+            self.assertEqual(len(errors), 1, errors)
+            self.assertIn("the launcher owns", errors[0])
 
     def test_non_swarmforge_env_accepted(self):
         for env in ({"SWARMFORGE": "1"}, {"MY_SWARMFORGE_TOKEN": "${secret:op:r}"},

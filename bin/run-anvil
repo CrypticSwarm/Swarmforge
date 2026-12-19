@@ -4,9 +4,9 @@
 Swarmforge runs out of a checkout rather than an installed package, so nothing
 has put the repo root on the import path yet. This shim prepends it -- ahead of
 any copy that happens to be installed on the host -- and hands off to
-`swarmforge.anvil`. Resolving that path is the whole job: no launcher logic
-lives here, and no module under `swarmforge/` needs to know where it sits on
-disk.
+`swarmforge.anvil`, with the host path of this checkout's `bin/swarmforge`.
+Resolving those paths is the whole job: no launcher logic lives here, and no
+module under `swarmforge/` needs to know where it sits on disk.
 """
 
 import os
@@ -20,4 +20,5 @@ if _REPO_ROOT not in sys.path:
 from swarmforge.anvil import main  # noqa: E402  (needs the path above)
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main(sys.argv[1:],
+                  swarmforge_bin=os.path.join(_REPO_ROOT, "bin", "swarmforge")))

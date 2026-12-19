@@ -48,6 +48,10 @@ WORKSPACE_HOST_ENV = "SWARMFORGE_WORKSPACE_HOST_PATH"
 # A tmux-socket tong's handle on the session it serves: the anvil's `--name`.
 SESSION_HANDLE_ENV = "SWARMFORGE_SESSION_HANDLE"
 
+# Host paths a tmux-socket tong cannot compute: `bin/swarmforge` and the clone root.
+BIN_HOST_ENV = "SWARMFORGE_BIN_HOST_PATH"
+REPOSITORY_HOST_ENV = "SWARMFORGE_REPOSITORY_HOST_PATH"
+
 # The one `user:` value: run as the user running the launcher.
 HOST_USER = "host"
 

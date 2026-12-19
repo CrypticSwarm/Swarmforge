@@ -87,6 +87,7 @@ from .mcp import (
     tong_env_var,
 )
 from .model import (
+    BIN_HOST_ENV,
     DEFAULT_READINESS_TIMEOUT_S,
     ENV_PREFIX,
     GPU_COUNT_MAX,
@@ -100,6 +101,7 @@ from .model import (
     ORG,
     READINESS_MODES,
     REPO,
+    REPOSITORY_HOST_ENV,
     RUN_LIFECYCLE,
     SESSION_HANDLE_ENV,
     SOCKET_MOUNT,
@@ -220,6 +222,7 @@ __all__ = [
     "tong_aliases",
     "tong_env_prefix",
     "tong_env_var",
+    "BIN_HOST_ENV",
     "DEFAULT_READINESS_TIMEOUT_S",
     "ENV_PREFIX",
     "GPU_COUNT_MAX",
@@ -233,6 +236,7 @@ __all__ = [
     "ORG",
     "READINESS_MODES",
     "REPO",
+    "REPOSITORY_HOST_ENV",
     "RUN_LIFECYCLE",
     "SESSION_HANDLE_ENV",
     "SOCKET_MOUNT",

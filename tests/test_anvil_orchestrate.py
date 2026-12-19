@@ -256,11 +256,11 @@ class FakeChannels:
 
 
 def _opts(workspace=None, anvil_image="anvil:img", harness="opencode",
-          tmux=None, tmux_pane=None):
+          tmux=None, tmux_pane=None, swarmforge_bin=None):
     return launcher.LauncherOptions(
         layer_dirs=[], workspace=workspace, approvals=None, providers=None,
         harness=harness, anvil_image=anvil_image, no_prompt=False,
-        tmux=tmux, tmux_pane=tmux_pane,
+        tmux=tmux, tmux_pane=tmux_pane, swarmforge_bin=swarmforge_bin,
     )
 
 
@@ -327,6 +327,8 @@ SESSION_TMUX = {
     "interface": {"kind": "none"},
     "readiness": {"mode": "none"},
 }
+
+TMUX = "/tmp/tmux-1000/default,4242,3"
 
 # Built on the test interpreter, so no op/pass need be installed; it echoes the {ref}.
 ECHO_PROVIDERS = {
@@ -1102,7 +1104,8 @@ class RunWithTongsTests(unittest.TestCase):
         }
         return launcher.run_with_tongs(
             merged, ANVIL_ARGV,
-            _opts(workspace=workspace, tmux=tmux, tmux_pane=tmux_pane),
+            _opts(workspace=workspace, tmux=tmux, tmux_pane=tmux_pane,
+                  swarmforge_bin="/sf/bin/swarmforge"),
             docker=docker, check_tmux_dir=check_tmux_dir,
             sleep=lambda _s: None, monotonic=_Clock(),
         )
@@ -1157,10 +1160,13 @@ class RunWithTongsTests(unittest.TestCase):
         self.assertIn("TMUX_PANE=%7", spawner)
         self.assertIn("SWARMFORGE_SESSION_HANDLE=claude-myproject", spawner)
         self.assertIn("SWARMFORGE_WORKSPACE_HOST_PATH=/home/me/proj", spawner)
+        self.assertIn("SWARMFORGE_BIN_HOST_PATH=/sf/bin/swarmforge", spawner)
+        self.assertNotIn(tongs.REPOSITORY_HOST_ENV, " ".join(spawner))
         self.assertIn("/tmp/tmux-1000:/run/swarmforge-tmux:ro", spawner)
         pg = next(argv for argv in docker.run_argvs if "claude-myproject-tong-pg" in argv)
-        self.assertNotIn("TMUX", " ".join(pg))
-        self.assertNotIn("TMUX", " ".join(docker.anvil_argv))
+        for argv in (pg, docker.anvil_argv):
+            self.assertNotIn("TMUX", " ".join(argv))
+            self.assertNotIn("/sf/bin/swarmforge", " ".join(argv))
 
     def test_tmux_socket_dir_checked_on_disk_before_any_docker_call(self):
         parent = _tmux_test_dir(self)
@@ -1596,7 +1602,7 @@ def _git(cwd, *args):
 class _TongMounts:
     """The `-v` values a session tong mounting `self.workspace` starts with."""
 
-    def _started(self, mounts):
+    def _started(self, mounts, tmux=None):
         defn = {
             "lifecycle": "session",
             "image": "git-signing",
@@ -1607,8 +1613,9 @@ class _TongMounts:
         docker = FakeDocker()
         rc = launcher.run_with_tongs(
             _merged("sign", defn, source=tongs.USER), ANVIL_ARGV,
-            _opts(workspace=self.workspace),
-            docker=docker, sleep=lambda _s: None, monotonic=_Clock(),
+            _opts(workspace=self.workspace, tmux=tmux),
+            docker=docker, check_tmux_dir=_skip_tmux_dir_check,
+            sleep=lambda _s: None, monotonic=_Clock(),
         )
         self.assertEqual(rc, 0)
         self.assertEqual(len(docker.run_argvs), 1)
@@ -1656,6 +1663,11 @@ class WorktreeTongMountTests(_TongMounts, unittest.TestCase):
         self.assertIn("%s:/workspace:ro" % self.worktree, mounted)
         self.assertIn("%s:%s:ro" % (self.common, self.common), mounted)
 
+    def test_a_tmux_tong_gets_no_repository_root(self):
+        started = self._started(["tmux-socket"], tmux=TMUX)
+        self.assertIn("%s=%s" % (tongs.WORKSPACE_HOST_ENV, self.worktree), started)
+        self.assertNotIn(tongs.REPOSITORY_HOST_ENV, " ".join(started))
+
 
 BACKFILL = "`mkdir plan && git -C plan init`"
 
@@ -1690,15 +1702,23 @@ class CloneRootTongMountTests(_TongMounts, LayoutCase):
     def test_without_plan_a_socket_tong_starts_with_no_workspace(self):
         self.assertNotIn(tongs.WORKSPACE_HOST_ENV, " ".join(self._started(["docker-socket"])))
 
+    def test_a_tmux_tong_is_handed_the_root_with_or_without_plan(self):
+        root = "%s=%s" % (tongs.REPOSITORY_HOST_ENV, self.workspace)
+        self.assertIn(root, self._started(["tmux-socket"], tmux=TMUX))
+        _git(self.workspace, "init", "-q", "plan")
+        started = self._started(["tmux-socket"], tmux=TMUX)
+        self.assertIn(root, started)
+        self.assertIn("%s=%s" % (tongs.WORKSPACE_HOST_ENV, self.plan), started)
+
     def test_without_plan_the_reason_is_the_backfill(self):
-        _, missing = launcher.orchestrate.session_repository(self.workspace)
+        _, missing, _ = launcher.orchestrate.session_repository(self.workspace)
         self.assertIn(self.workspace, missing)
         self.assertIn(BACKFILL, missing)
 
     def test_a_plan_that_is_no_repository_is_named_without_the_backfill(self):
         os.makedirs(self.plan)
         warnings = []
-        source, missing = launcher.orchestrate.session_repository(
+        source, missing, _ = launcher.orchestrate.session_repository(
             self.workspace, warn=warnings.append)
         self.assertIsNone(source)
         self.assertIn(self.plan, missing)

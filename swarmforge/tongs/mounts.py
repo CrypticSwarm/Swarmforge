@@ -16,8 +16,10 @@ import re
 from swarmforge.names import canonical_path, name_hint
 
 from .model import (
+    BIN_HOST_ENV,
     ORG,
     REPO,
+    REPOSITORY_HOST_ENV,
     RUN_LIFECYCLE,
     SESSION_HANDLE_ENV,
     SOCKET_MOUNT,
@@ -49,7 +51,8 @@ _DECIMAL_RE = re.compile(r"[0-9]+")
 _TMUX_PANE_RE = re.compile(r"%[0-9]+")
 
 # The env the launcher sets on a tmux-socket tong, overriding the definition's.
-TMUX_LAUNCHER_ENV = ("TMUX", "TMUX_PANE", SESSION_HANDLE_ENV)
+TMUX_LAUNCHER_ENV = ("TMUX", "TMUX_PANE", SESSION_HANDLE_ENV, BIN_HOST_ENV,
+                     REPOSITORY_HOST_ENV)
 
 # One `mounts:` entry as `checked_mounts` judged it; `error` is None when it is accepted.
 CheckedMount = collections.namedtuple(

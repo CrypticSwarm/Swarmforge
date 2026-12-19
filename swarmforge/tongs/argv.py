@@ -14,9 +14,11 @@ from swarmforge.names import canonical_path, dir_hint, path_token, sanitize_toke
 
 from .mcp import _is_network_facing, _ordered_aliases
 from .model import (
+    BIN_HOST_ENV,
     LABEL_CONFIG_HASH,
     LABEL_RUN_LAUNCH,
     LABEL_TONG_NAME,
+    REPOSITORY_HOST_ENV,
     SESSION_HANDLE_ENV,
     SOCKET_MOUNT,
     TMUX_MOUNT,
@@ -157,6 +159,8 @@ def tong_run_argv(
     volume_scope=None,
     tmux_server=None,
     session_handle=None,
+    swarmforge_bin=None,
+    repository_root=None,
     attach=None,
     launch_id=None,
     workdir=None,
@@ -181,10 +185,12 @@ def tong_run_argv(
     across sessions, so a per-session workspace path would be stale (and a leak)
     for later ones.
 
-    Only a `tmux-socket` tong uses `tmux_server` (from `resolve_tmux_server`) and
-    `session_handle`, as its mount source and its `TMUX_LAUNCHER_ENV`. Those
-    describe a host and session the definition cannot know, so its own values
-    for those names are dropped, even where the launcher has none to give.
+    Only a `tmux-socket` tong uses `tmux_server` (from `resolve_tmux_server`),
+    `session_handle`, `swarmforge_bin` (the host path of `bin/swarmforge`) and
+    `repository_root` (the clone root the session runs at, else None), as its
+    mount source and its `TMUX_LAUNCHER_ENV`. Those describe a host and session
+    the definition cannot know, so its own values for those names are dropped,
+    even where the launcher has none to give.
     Raises `ValueError` for any mount `tong_mount_specs` refuses, including a
     `tmux-socket` mount with no `tmux_server`.
 
@@ -244,7 +250,11 @@ def tong_run_argv(
     effective_env = dict(env or {})
     mounts_tmux = mounts_word(defn, TMUX_MOUNT)
     if mounts_tmux and tmux_server:
-        launcher_env = dict(tmux_server.env, **{SESSION_HANDLE_ENV: session_handle})
+        launcher_env = dict(tmux_server.env, **{
+            SESSION_HANDLE_ENV: session_handle,
+            BIN_HOST_ENV: swarmforge_bin,
+            REPOSITORY_HOST_ENV: repository_root,
+        })
         for key in TMUX_LAUNCHER_ENV:
             effective_env.pop(key, None)
             if launcher_env.get(key):
