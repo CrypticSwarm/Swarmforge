@@ -69,7 +69,7 @@ def is_launcher_env_name(name):
 
 
 def workspace_key(workspace):
-    """The key a checkout's approvals and volumes are stored under: its path, symlinks resolved."""
+    """A checkout's path, symlinks resolved."""
     return os.path.realpath(workspace)
 
 

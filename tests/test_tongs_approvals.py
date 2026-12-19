@@ -174,5 +174,30 @@ class ApprovalKeyingTests(unittest.TestCase):
             self.assertEqual(tongs.load_approvals(bad), {})
 
 
+class SharedKeyTests(unittest.TestCase):
+    def setUp(self):
+        self.key = "/home/me/repo/.git"
+        self.defn = def_of(GITHUB_TONG)
+
+    def approved(self, approvals, workspace, key, defn=None):
+        return tongs.is_approved(approvals, workspace, "github", defn or self.defn, key)
+
+    def test_an_approval_covers_every_workspace_given_its_key(self):
+        approvals = tongs.record_approval({}, "/home/me/repo/a", "github", self.defn, self.key)
+        self.assertEqual(list(approvals), [self.key])
+        self.assertTrue(self.approved(approvals, "/home/me/repo/b", self.key))
+        self.assertFalse(self.approved(approvals, "/home/me/repo/b", None))
+
+    def test_a_changed_definition_is_unapproved_under_a_shared_key(self):
+        approvals = tongs.record_approval({}, "/home/me/repo/a", "github", self.defn, self.key)
+        changed = dict(self.defn, image="ghcr.io/crypticswarm/github-tong@sha256:MOVED")
+        self.assertFalse(self.approved(approvals, "/home/me/repo/b", self.key, changed))
+
+    def test_an_entry_under_a_workspace_path_counts_beside_its_key(self):
+        approvals = tongs.record_approval({}, "/home/me/repo/a", "github", self.defn)
+        self.assertTrue(self.approved(approvals, "/home/me/repo/a", self.key))
+        self.assertFalse(self.approved(approvals, "/home/me/repo/b", self.key))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
