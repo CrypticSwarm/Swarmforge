@@ -30,6 +30,7 @@ or not.
 
 import collections
 import os
+import re
 import shutil
 
 from swarmforge import command, gitguard
@@ -251,6 +252,79 @@ def add_worktree(git_dir, branch, path, start=None, orphan=False):
     else:
         args += [path, branch]
     git(git_dir, *args)
+
+
+WORKTREE_NAME_LIMIT = 100
+
+_WORKTREE_NAME = re.compile(r"[A-Za-z0-9._/-]+")
+
+
+def check_worktree_name(git_dir, name):
+    """Refuse `name` unless it can be both a branch of `git_dir` and a directory under its root.
+
+    A LayoutError unless `name` uses only `[A-Za-z0-9._/-]`, holds at most
+    WORKTREE_NAME_LIMIT characters, has no empty segment and none starting
+    with `-` or `.`, and passes `git check-ref-format --branch`.
+    """
+    if (len(name) > WORKTREE_NAME_LIMIT or not _WORKTREE_NAME.fullmatch(name)
+            or any(segment[:1] in ("", "-", ".") for segment in name.split("/"))):
+        raise LayoutError(
+            "%r is not a usable worktree name: use at most %d characters, "
+            "only letters, digits, `.`, `_`, `-` and `/`, with no empty "
+            "segment and none starting with `-` or `.`"
+            % (name, WORKTREE_NAME_LIMIT))
+    if not _succeeds(git_dir, "check-ref-format", "--branch", name):
+        raise LayoutError("%r is not a valid branch name" % name)
+
+
+def _unresolved(path):
+    """`path` with its directory resolved but not its last component."""
+    return os.path.join(os.path.realpath(os.path.dirname(path)),
+                        os.path.basename(path))
+
+
+def worktree_place(repository, name):
+    """The path `<root>/<name>` for a checked name, and whether a worktree is registered there.
+
+    A LayoutError if `name` starts in the `plan` slot the layout keeps for
+    its own repository, if anything else is at that path, or if anything on
+    the way down from the root is a symlink, not a directory, or holds a
+    `.git`, which would put the worktree inside another checkout.
+    """
+    root = repository.root
+    path = os.path.join(root, name)
+    segments = name.split("/")
+    if segments[0] == gitguard.PLAN:
+        raise LayoutError("%s is kept for the layout's own repository"
+                          % os.path.join(root, gitguard.PLAN))
+    for depth in range(1, len(segments)):
+        parent = os.path.join(root, *segments[:depth])
+        if os.path.islink(parent) or os.path.lexists(os.path.join(parent, ".git")) \
+                or (os.path.lexists(parent) and not os.path.isdir(parent)):
+            raise LayoutError("%s is a symlink, a checkout or not a directory, "
+                              "so %s cannot go inside it" % (parent, name))
+    registered = any(_unresolved(entry.path) == _unresolved(path)
+                     for entry in repository.worktrees)
+    if os.path.lexists(path) and not registered:
+        raise LayoutError("%s already exists and is not a worktree" % path)
+    return path, registered
+
+
+def has_branch(git_dir, branch):
+    """True if `git_dir` holds the local branch `branch`."""
+    return _succeeds(git_dir, "show-ref", "--verify", "--quiet",
+                     "refs/heads/" + branch)
+
+
+def _succeeds(cwd, *args):
+    """Whether git `args` exits 0 in `cwd`; a git that cannot run is a GitError."""
+    try:
+        git(cwd, *args, capture=True, quiet=True)
+    except GitError as exc:
+        if exc.returncode is None:
+            raise
+        return False
+    return True
 
 
 def add_plan(dest, warn=None):
