@@ -9,14 +9,17 @@ they return argv lists and run no docker -- so the exact flags can be unit-teste
 """
 
 import os
+import uuid
 
-from swarmforge.names import canonical_path, dir_hint, path_token, sanitize_token
+from swarmforge.names import canonical_path, dir_hint, join_tokens, path_token
 
 from .mcp import _is_network_facing, _ordered_aliases
 from .model import (
     BIN_HOST_ENV,
     LABEL_CONFIG_HASH,
     LABEL_RUN_LAUNCH,
+    LABEL_SESSION_HANDLE,
+    LABEL_SESSION_LAUNCH,
     LABEL_TONG_NAME,
     REPOSITORY_HOST_ENV,
     SESSION_HANDLE_ENV,
@@ -40,6 +43,8 @@ SHARED_CONTAINER_PREFIX = "swarmforge-shared"
 SHARED_NETWORK_PREFIX = "swarmforge-shared-net"
 
 RUN_CONTAINER_PREFIX = "swarmforge-run"
+
+LAUNCH_ID_LENGTH = 8
 
 
 def org_scope_token(org_tongs_dir):
@@ -75,13 +80,7 @@ def shared_container_name(name, scope=None):
     identically-named shared tongs owned by different scopes -- so two orgs
     shipping the same tong do not collide on one daemon-global container name.
     """
-    token = sanitize_token(name)
-    parts = [SHARED_CONTAINER_PREFIX]
-    if scope:
-        parts.append(scope)
-    if token:
-        parts.append(token)
-    return "-".join(parts)
+    return join_tokens(SHARED_CONTAINER_PREFIX, scope, name)
 
 
 def shared_network_name(scope=None):
@@ -97,16 +96,33 @@ def shared_network_name(scope=None):
     return "%s-%s" % (SHARED_NETWORK_PREFIX, scope) if scope else SHARED_NETWORK_PREFIX
 
 
-def session_container_name(session_id, name):
-    """Per-session container name for a `session` tong.
+def new_launch_id():
+    """A fresh id for one anvil launch, which its session names and labels carry.
+
+    Hex, and `LAUNCH_ID_LENGTH` long so a session tong's container name stays
+    within the DNS label budget `swarmforge.names` sets.
+    """
+    return uuid.uuid4().hex[:LAUNCH_ID_LENGTH]
+
+
+def session_label_flags(session_id, launch_id):
+    """`--label` options setting `LABEL_SESSION_HANDLE` and `LABEL_SESSION_LAUNCH`."""
+    return [
+        "--label", "%s=%s" % (LABEL_SESSION_HANDLE, session_id),
+        "--label", "%s=%s" % (LABEL_SESSION_LAUNCH, launch_id),
+    ]
+
+
+def session_container_name(session_id, name, launch_id):
+    """Container name for a `session` tong: `<handle>-<launch_id>-<tong>`.
 
     Carries the session handle (the anvil container name, which identifies one
-    project directory -- see `swarmforge.names`) so concurrent sessions never
-    collide on a container name, while the tong's canonical alias -- not this
-    name -- is what the anvil dials.
+    project directory -- see `swarmforge.names`) and the launch id, so neither
+    concurrent sessions nor two launches of one handle collide on a container
+    name, while the tong's canonical alias -- not this name -- is what the
+    anvil dials.
     """
-    token = sanitize_token(name)
-    return "%s-tong-%s" % (session_id, token) if token else "%s-tong" % session_id
+    return join_tokens(session_id, launch_id, name)
 
 
 def run_container_name(name, launch_id):
@@ -114,8 +130,7 @@ def run_container_name(name, launch_id):
 
     Carries `launch_id` so two runs of the same tong never collide on a name.
     """
-    token = sanitize_token(name)
-    return "-".join(part for part in (RUN_CONTAINER_PREFIX, token, launch_id) if part)
+    return join_tokens(RUN_CONTAINER_PREFIX, name, launch_id)
 
 
 def tong_resource_flags(defn):
@@ -162,9 +177,10 @@ def tong_run_argv(
     swarmforge_bin=None,
     repository_root=None,
     attach=None,
-    launch_id=None,
+    run_launch_id=None,
     workdir=None,
     host_user=None,
+    label_flags=(),
 ):
     """Full argv that creates one tong container: detached, or to start attached.
 
@@ -213,8 +229,10 @@ def tong_run_argv(
 
     With `attach` unset the argv is `docker run -d`. `attach` of `"i"` or
     `"it"` builds `docker create -i`/`-it` instead, for a container started
-    attached; any other value is a `ValueError`. `launch_id` labels the
+    attached; any other value is a `ValueError`. `run_launch_id` labels the
     container with `LABEL_RUN_LAUNCH` and `workdir` is its `-w`.
+    `label_flags` are further `--label` options, a `session` tong's
+    `session_label_flags`.
 
     A `user: host` tong runs as `host_user`, from
     `swarmforge.anvil.resolve_host_user`; None passes no `--user`.
@@ -239,8 +257,9 @@ def tong_run_argv(
     argv += ["--label", "%s=%s" % (LABEL_TONG_NAME, name)]
     if label_hash:
         argv += ["--label", "%s=%s" % (LABEL_CONFIG_HASH, label_hash)]
-    if launch_id:
-        argv += ["--label", "%s=%s" % (LABEL_RUN_LAUNCH, launch_id)]
+    if run_launch_id:
+        argv += ["--label", "%s=%s" % (LABEL_RUN_LAUNCH, run_launch_id)]
+    argv += list(label_flags)
     if workdir:
         argv += ["-w", workdir]
     if host_user and runs_as_host_user(defn):

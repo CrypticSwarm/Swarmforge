@@ -90,6 +90,12 @@ class ParseArgsTests(unittest.TestCase):
         opts, _ = launcher.parse_args(["--harness", "claude", "--", "x"])
         self.assertEqual(opts.harness, "claude")
 
+    def test_each_parse_mints_its_own_launch_id(self):
+        first = launcher.parse_args(["--", "x"])[0].launch_id
+        second = launcher.parse_args(["--", "x"])[0].launch_id
+        self.assertEqual(len(first), tongs.LAUNCH_ID_LENGTH)
+        self.assertNotEqual(first, second)
+
     def test_harness_defaults_to_none(self):
         opts, _ = launcher.parse_args(["--", "x"])
         self.assertIsNone(opts.harness)

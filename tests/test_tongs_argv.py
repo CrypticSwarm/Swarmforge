@@ -72,13 +72,38 @@ class DockerArgvTests(unittest.TestCase):
         token = tongs.org_scope_token("/home/me/orgs/acme/.swarmforge/tongs")
         self.assertTrue(token.startswith("acme-"), token)
 
-    def test_session_container_name_carries_session_and_sanitizes(self):
-        self.assertEqual(tongs.session_container_name("claude-proj", "github"), "claude-proj-tong-github")
-        self.assertEqual(tongs.session_container_name("claude-proj", "my tong/x"), "claude-proj-tong-my-tong-x")
+    def test_session_container_name_carries_session_launch_and_sanitizes(self):
+        self.assertEqual(tongs.session_container_name("claude-proj", "github", "ab12"),
+                         "claude-proj-ab12-github")
+        self.assertEqual(tongs.session_container_name("claude-proj", "my tong/x", "ab12"),
+                         "claude-proj-ab12-my-tong-x")
 
     def test_session_container_name_empty_token_has_no_trailing_dash(self):
         # A trailing dash would collide with every other empty-sanitizing name.
-        self.assertEqual(tongs.session_container_name("sess", "@@@"), "sess-tong")
+        self.assertEqual(tongs.session_container_name("sess", "@@@", "ab12"), "sess-ab12")
+
+    def test_two_launches_of_one_handle_get_distinct_tong_names(self):
+        self.assertNotEqual(tongs.session_container_name("sess", "github", "0a1b2c3d"),
+                            tongs.session_container_name("sess", "github", "4e5f6a7b"))
+
+    def test_launch_id_is_short_hex(self):
+        launch_id = tongs.new_launch_id()
+        self.assertEqual(len(launch_id), tongs.LAUNCH_ID_LENGTH)
+        int(launch_id, 16)
+
+    def test_session_label_flags_name_the_handle_and_launch(self):
+        self.assertEqual(tongs.session_label_flags("sess", "ab12"), [
+            "--label", "%s=sess" % tongs.LABEL_SESSION_HANDLE,
+            "--label", "%s=ab12" % tongs.LABEL_SESSION_LAUNCH,
+        ])
+
+    def test_run_argv_carries_the_given_label_flags(self):
+        flags = tongs.session_label_flags("sess", "ab12")
+        argv = tongs.tong_run_argv("g", def_of(NONE_TONG), container_name="c",
+                                   network="n", alias="g", label_flags=flags)
+        start = argv.index(flags[0], argv.index("%s=g" % tongs.LABEL_TONG_NAME))
+        self.assertEqual(argv[start:start + len(flags)], flags)
+        self.assertLess(start, argv.index(def_of(NONE_TONG)["image"]))
 
     def test_resource_flags_memory(self):
         self.assertEqual(tongs.tong_resource_flags({"resources": {"memory": "512m"}}), ["--memory", "512m"])
@@ -324,7 +349,7 @@ class DockerArgvTests(unittest.TestCase):
         for attach in ("i", "it"):
             argv = tongs.tong_run_argv(
                 "g", def_of(NONE_TONG), container_name="c", network=None, alias=None,
-                attach=attach, launch_id="ab12", workdir="/workspace/infra",
+                attach=attach, run_launch_id="ab12", workdir="/workspace/infra",
             )
             self.assertEqual(argv[:5], ["docker", "create", "-" + attach, "--name", "c"])
             self.assertNotIn("-d", argv)

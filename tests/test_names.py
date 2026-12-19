@@ -22,7 +22,7 @@ REPO_ROOT = os.path.dirname(HERE)
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-from swarmforge import names
+from swarmforge import names, tongs
 
 
 class SanitizeToken(unittest.TestCase):
@@ -40,6 +40,9 @@ class SanitizeToken(unittest.TestCase):
 
     def test_a_name_of_nothing_but_separators_sanitizes_away(self):
         self.assertEqual(names.sanitize_token("///"), "")
+
+    def test_joined_tokens_are_each_sanitized_and_empty_ones_left_out(self):
+        self.assertEqual(names.join_tokens("a b", None, "", "///", "c/"), "a-b-c")
 
 
 class CanonicalPath(unittest.TestCase):
@@ -169,7 +172,8 @@ class ProjectToken(unittest.TestCase):
         hint, _, digest = token.rpartition("-")
         self.assertEqual(hint, branch[:names.WORKTREE_HINT_LIMIT])
         self.assertEqual(len(digest), names.DIGEST_LENGTH)
-        longest = "opencode-%s-tong-github" % token
+        longest = tongs.session_container_name(
+            "opencode-%s" % token, "github", tongs.new_launch_id())
         self.assertLessEqual(len(longest), 63, longest)
 
     def test_the_cuts_leave_room_for_the_names_built_on_the_container(self):
@@ -177,8 +181,8 @@ class ProjectToken(unittest.TestCase):
         hint = "%s-%s" % (
             "x" * names.REPO_HINT_LIMIT, "x" * names.WORKTREE_HINT_LIMIT)
         container = "opencode-%s-%s" % (hint, "0" * names.DIGEST_LENGTH)
-        self.assertLessEqual(
-            len("%s-tong-%s" % (container, "x" * 15)), 63, container)
+        tong = tongs.session_container_name(container, "x" * 11, tongs.new_launch_id())
+        self.assertLessEqual(len(tong), 63, tong)
 
     def make_repo_dir(self, *parts):
         """A directory git would recognize as holding a repository."""
