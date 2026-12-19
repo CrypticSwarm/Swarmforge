@@ -152,6 +152,7 @@ class FakeDocker:
         self.wait_error = None
         self.statuses = {}
         self.network_labels = {}
+        self.existing_networks = set()
 
     def rm_force(self, container):
         self.calls.append(("rm_force", container))
@@ -192,9 +193,13 @@ class FakeDocker:
         self.inspected_images.append(image)
         return self._image_config
 
-    def ensure_network(self, name, label_flags=()):
+    def ensure_network(self, name):
         self.calls.append(("ensure_network", name))
+
+    def create_network(self, name, label_flags=()):
+        self.calls.append(("create_network", name))
         self.network_labels[name] = list(label_flags)
+        return name not in self.existing_networks
 
     def network_connect(self, network, container, aliases=()):
         self.calls.append(("network_connect", network, container, tuple(aliases)))
@@ -859,7 +864,7 @@ class RunWithTongsTests(unittest.TestCase):
     def test_shared_only_launch_gets_its_own_network_and_tears_it_down(self):
         docker = FakeDocker()
         self._run(docker, _merged("ollama", SHARED_OLLAMA, source=tongs.REPO))
-        self.assertEqual(docker.calls.count(("ensure_network", SESSION_NET)), 1)
+        self.assertEqual(docker.calls.count(("create_network", SESSION_NET)), 1)
         self.assertEqual(docker.calls.count(("ensure_network", SHARED_NET)), 1)
         self.assertEqual(docker.anvil_extra_networks, ["user-net"])
         teardown = docker.calls[[c[0] for c in docker.calls].index("run_foreground_multi") + 1:]
@@ -887,7 +892,7 @@ class RunWithTongsTests(unittest.TestCase):
             with self.subTest(extra=extra):
                 docker = FakeDocker()
                 self.assertEqual(self._run(docker, {}, anvil=base), 0)
-                self.assertEqual(docker.calls[0], ("ensure_network", SESSION_NET))
+                self.assertEqual(docker.calls[0], ("create_network", SESSION_NET))
                 self.assertEqual(docker.network_labels[SESSION_NET], SESSION_LABELS)
                 self.assertEqual(
                     docker.anvil_argv,
@@ -924,7 +929,7 @@ class RunWithTongsTests(unittest.TestCase):
         rc = self._run(docker, _merged("pg", SESSION_PORT, source=tongs.REPO))
         self.assertEqual(rc, 0)
         net = SESSION_NET
-        self.assertIn(("ensure_network", net), docker.calls)
+        self.assertIn(("create_network", net), docker.calls)
         self.assertEqual(len(docker.run_argvs), 1)
         started = docker.run_argvs[0]
         self.assertIn("claude-myproject-0a1b2c3d-pg", started)
@@ -970,12 +975,19 @@ class RunWithTongsTests(unittest.TestCase):
             "ollama": {"source": tongs.REPO, "definition": SHARED_OLLAMA},
         }
         self._run(docker, merged)
-        self.assertEqual(docker.network_labels[SESSION_NET], SESSION_LABELS)
-        self.assertEqual(docker.network_labels[SHARED_NET], [])
+        self.assertEqual(docker.network_labels, {SESSION_NET: SESSION_LABELS})
         labelled = [argv[argv.index("--name") + 1] for argv in docker.run_argvs
                     + [docker.anvil_argv]
                     if all(flag in argv for flag in SESSION_LABELS[1::2])]
         self.assertEqual(labelled, ["claude-myproject-0a1b2c3d-pg", "claude-myproject"])
+
+    def test_an_existing_session_network_is_refused_and_left_alone(self):
+        docker = FakeDocker()
+        docker.existing_networks.add(SESSION_NET)
+        with self.assertRaises(launcher.OrchestrationError) as caught:
+            self._run(docker, _merged("pg", SESSION_PORT, source=tongs.REPO))
+        self.assertIn(SESSION_NET, str(caught.exception))
+        self.assertEqual(docker.calls, [("create_network", SESSION_NET)])
 
     def test_a_launch_without_an_id_raises_before_any_docker_call(self):
         docker = FakeDocker()
@@ -1130,7 +1142,7 @@ class RunWithTongsTests(unittest.TestCase):
         def cut_short(name, label_flags=()):
             raise launcher.TerminationSignal(signal.SIGHUP)
 
-        docker.ensure_network = cut_short
+        docker.create_network = cut_short
         with self.assertRaises(launcher.TerminationSignal):
             self._run(docker, _merged("pg", SESSION_PORT, source=tongs.REPO))
         self.assertIn(("network_rm", net), docker.calls)

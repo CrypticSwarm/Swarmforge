@@ -49,10 +49,23 @@ class DockerCLITests(unittest.TestCase):
         self.assertEqual(rec.argvs[0][:4], ["docker", "network", "inspect", "sess-net"])
         self.assertIn(["docker", "network", "create", "sess-net"], rec.argvs)
 
-    def test_ensure_network_labels_the_network_it_creates(self):
-        rec = _RecordingRun({("docker", "network", "inspect"): 1})
-        launcher.DockerCLI(run=rec).ensure_network("sess-net", label_flags=["--label", "k=v"])
-        self.assertIn(["docker", "network", "create", "--label", "k=v", "sess-net"], rec.argvs)
+    def test_create_network_labels_the_network_it_creates(self):
+        rec = _RecordingRun()
+        created = launcher.DockerCLI(run=rec).create_network(
+            "sess-net", label_flags=["--label", "k=v"])
+        self.assertTrue(created)
+        self.assertEqual(rec.argvs, [["docker", "network", "create", "sess-net", "--label", "k=v"]])
+
+    def test_create_network_reports_one_that_already_exists(self):
+        rec = _RecordingRun({("docker", "network", "create"): 1})
+        self.assertFalse(launcher.DockerCLI(run=rec).create_network("sess-net"))
+
+    def test_create_network_raises_when_create_fails_for_another_reason(self):
+        rec = _RecordingRun(
+            {("docker", "network", "inspect"): 1, ("docker", "network", "create"): 1})
+        with self.assertRaises(launcher.DockerError) as caught:
+            launcher.DockerCLI(run=rec).create_network("sess-net", label_flags=["--label", "k=v"])
+        self.assertIn("sess-net", str(caught.exception))
 
     def test_ensure_network_reuses_existing(self):
         rec = _RecordingRun()  # inspect returns 0 => already present

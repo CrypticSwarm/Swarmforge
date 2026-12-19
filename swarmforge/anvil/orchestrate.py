@@ -493,8 +493,9 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
 
     Returns the anvil's exit code. Raises `OrchestrationError` if a tong never
     becomes ready (the anvil does not run against a half-up environment), the
-    anvil has no `--name` or `opts` no `launch_id` to name its session by, the launcher's
-    tmux server fails those checks, or `resolve_host_user` refuses, and
+    anvil has no `--name` or `opts` no `launch_id` to name its session by, a
+    network of the session network's name already exists (it is left alone), the
+    launcher's tmux server fails those checks, or `resolve_host_user` refuses, and
     `SecretResolutionError` if a secret reference cannot be resolved.
     """
     ensure_mcp_harness_supported(merged, opts.harness)
@@ -545,10 +546,15 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
     joined_shared_networks = []
     ensured_shared_networks = []
     created_anvil = []
+    session_network = [plan["network"]]
     mcp_dir = None
     # Tongs and networks are recorded before creation: an interrupt can land mid-create.
     try:
-        docker.ensure_network(plan["network"], label_flags=session_labels)
+        if not docker.create_network(plan["network"], label_flags=session_labels):
+            session_network.clear()
+            raise OrchestrationError(
+                "session network '%s' already exists; a launch never joins another's"
+                % plan["network"])
 
         ready_checks = []  # (name, defn, alias, container, probe_network)
         for name in sorted(merged):
@@ -649,7 +655,8 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
                 docker.rm_force(container)
             for network, container in connected_shared:
                 docker.network_disconnect(network, container)
-            docker.network_rm(plan["network"])
+            for network in session_network:
+                docker.network_rm(network)
             # Best-effort: docker refuses while the long-lived shared tong is still attached.
             for network in joined_shared_networks:
                 docker.network_rm(network)
