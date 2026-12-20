@@ -52,6 +52,7 @@ swarmforge tmux open --org acme           # a session per repo the org lists
 The session is named for the repo's root directory, so `repo/`, `repo/.git`, and every worktree under it open the same session; `--name` picks another for a new session.
 A repo an [org](orgs.md#repos) lists is named `<org>-<repo>` instead, such as `acme-api`, and its session is tagged `@swarmforge-org acme`; unless you give `--name`, an untagged `api` session from an older run is adopted under its old name.
 The session and its windows are tagged with the paths they belong to, so a re-run finds them even after you rename them; a session by that name that belongs to another repo is refused, so give this one another with `--name`.
+tmux splits its command line into separate commands at any word ending in `;`, so a root or worktree path, or a new session's `--name`, ending in `;` is refused before tmux gets it.
 
 The first window, `Repo`, is the root itself; the default branch's worktree comes next, then the rest in the order `git worktree list` gives them.
 A window is named for its worktree's path under the root, title-cased: `repo/onboarding-tui` opens as `Onboarding Tui` and `repo/release/1.0` as `Release 1 0`; a name already taken gets a number.
