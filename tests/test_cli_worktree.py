@@ -257,7 +257,7 @@ class LaunchOptionTests(WorktreeCommandCase):
         """
         handed = []
 
-        def run_make(make):
+        def run_make(make, on_hangup):
             with open(make[-1].partition("=")[2], "rb") as handle:
                 handed.append((make, handle.read()))
             return 0
