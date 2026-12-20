@@ -142,7 +142,7 @@ def local_default_branch(git_dir):
 
 FALLBACK_DEFAULT_BRANCHES = ("main", "master")
 
-Worktree = collections.namedtuple("Worktree", "path branch")
+Worktree = collections.namedtuple("Worktree", "path branch locked")
 
 Repository = collections.namedtuple("Repository", "git_dir root worktrees")
 
@@ -179,16 +179,19 @@ def common_dir(path):
 def list_worktrees(path):
     """Every worktree of `path`'s repository as git lists them, main first.
 
-    `branch` is the short branch name, or None for a bare or detached entry.
+    `branch` is the short branch name, or None for a bare or detached entry;
+    `locked` is whether `git worktree lock` holds it.
     """
     listing = git(path, "worktree", "list", "--porcelain", "-z", capture=True)
     entries = []
     for field in listing.split("\0"):
         if field.startswith("worktree "):
-            entries.append(Worktree(field[len("worktree "):], None))
+            entries.append(Worktree(field[len("worktree "):], None, False))
         elif field.startswith("branch refs/heads/") and entries:
             branch = field[len("branch refs/heads/"):]
             entries[-1] = entries[-1]._replace(branch=branch)
+        elif (field == "locked" or field.startswith("locked ")) and entries:
+            entries[-1] = entries[-1]._replace(locked=True)
     return entries
 
 

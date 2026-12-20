@@ -790,6 +790,20 @@ class CloseTests(WorktreeCommandCase):
             self.assertEqual(self.close("feature/x"), 0, self.err.getvalue())
         self.assertFalse(os.path.exists(self.feature))
 
+    def test_a_locked_worktree_is_refused_before_the_window_is_closed(self):
+        git(self.main_tree, "worktree", "lock", self.feature)
+        for args in ((), ("--force",)):
+            with self.subTest(args=args):
+                self.err = io.StringIO()
+                self.assertEqual(self.close("feature/x", *args), 1)
+                self.assertIn("%s is locked; unlock it with `git worktree unlock %s` first"
+                              % (self.feature, self.feature), self.err.getvalue())
+                self.assert_untouched()
+        self.assertEqual(self.docker.asked, [])
+        git(self.main_tree, "worktree", "unlock", self.feature)
+        self.assertEqual(self.close("feature/x"), 0, self.err.getvalue())
+        self.assertFalse(os.path.exists(self.feature))
+
     def test_a_docker_that_cannot_answer_refuses_before_the_window_is_closed(self):
         self.docker.error = DockerError("could not run docker: No such file")
         self.assertEqual(self.close("feature/x"), 1)

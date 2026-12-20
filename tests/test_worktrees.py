@@ -564,6 +564,17 @@ class RemovingAWorktree(LayoutCase):
         self.assertFalse(os.path.exists(self.alpha))
         self.assertTrue(worktrees.has_branch(self.git_dir, "alpha"))
 
+    def test_a_lock_is_listed_with_or_without_a_reason(self):
+        for args in ([], ["--reason", "on a stick\nbranch refs/heads/x"]):
+            with self.subTest(args=args):
+                git(self.git_dir, "worktree", "lock", *args, self.alpha)
+                listed = {entry.path: entry for entry in
+                          worktrees.list_worktrees(self.path("repo"))}
+                self.assertEqual(listed[self.alpha], (self.alpha, "alpha", True))
+                self.assertEqual({entry.locked for entry in listed.values()},
+                                 {True, False})
+                git(self.git_dir, "worktree", "unlock", self.alpha)
+
 
 class GuardedByGitGuard(LayoutCase):
     """The layout survives the mounts an anvil session puts over it.

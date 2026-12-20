@@ -65,7 +65,8 @@ Close the tmux window of the worktree <root>/NAME, then remove the worktree.
 
 NAME is a linked worktree of the layout holding the current directory, and
 not the default branch's; run this from another window than its own. One
-with changes or untracked files is refused unless --force. Closing its
+with changes or untracked files is refused unless --force, and a locked one
+until `git worktree unlock`. Closing its
 window hangs up the session running there; the worktree is removed once
 that session's anvil container is gone, waited for up to %d seconds, and if
 it outlasts them nothing is removed. An anvil running for a worktree with no
@@ -374,9 +375,9 @@ def wait_until_gone(docker, containers):
 def close_action(options):
     """Close worktree NAME's window, wait for its anvil to stop, and remove the worktree.
 
-    The checks here, docker answering included, refuse before the window is
-    closed; git's own refusals of `worktree remove`, such as of a locked
-    worktree, come after it. The anvil's containers are those `anvils` finds.
+    The checks here, a lock and docker answering included, refuse before the
+    window is closed; git's own refusals of `worktree remove` come after it.
+    The anvil's containers are those `anvils` finds.
     """
     place = find_place(options.name)
     path, registered = place.path, place.registered
@@ -388,6 +389,10 @@ def close_action(options):
         raise worktrees.LayoutError(
             "%s is the default branch %s's worktree, which stays checked out"
             % (path, default))
+    if registered.locked:
+        raise worktrees.LayoutError(
+            "%s is locked; unlock it with `git worktree unlock %s` first"
+            % (path, path))
     window_id = place.tagged.get(path)
     pane = os.environ.get("TMUX_PANE")
     if window_id and pane and tmux.pane_window(pane)[0] == window_id:
