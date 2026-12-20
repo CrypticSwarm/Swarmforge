@@ -16,6 +16,7 @@ as OPENING_MESSAGE_FILE.
 MAKE_ARGS come last, so they win.
 """
 
+import functools
 import os
 
 from swarmforge import command, harness, orgs
@@ -108,13 +109,15 @@ def run(options):
     """Run make and exit as it does; a message, org or start failure raises for main to report.
 
     The message's private copy is in hand before make is resolved, and is
-    removed once make is over, whether or not run-anvil removed it already.
+    removed once make is over, or by a hangup while make runs, whether or
+    not run-anvil removed it already.
     """
     path = opening_message_copy(options)
+    discard = functools.partial(discard_opening_message_copy, path) if path else None
     try:
         returncode = command.run_foreground(launch_argv(
             options.checkout, options.harness, os.environ, options.org,
-            options.make_args, options.no_prompt, path))
+            options.make_args, options.no_prompt, path), discard)
     finally:
         discard_opening_message_copy(path)
     return command.exit_status(returncode)
