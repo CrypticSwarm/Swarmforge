@@ -142,7 +142,7 @@ class ProjectDirTests(LaunchCase):
 
 
 class OpeningMessageTests(LaunchCase):
-    """`-m` and `--message-file` hand make only the path of a private copy."""
+    """`-m`, `--message-file` and `--message-copy` hand make only the path of a private copy."""
 
     def setUp(self):
         super().setUp()
@@ -179,11 +179,56 @@ class OpeningMessageTests(LaunchCase):
         self.assert_handed_over("--message-file", path)
         self.assertTrue(os.path.exists(path))
 
-    def test_a_private_copy_is_handed_over_as_it_is(self):
+    def test_a_private_copy_as_the_file_is_copied_and_kept(self):
         copy = anvil.write_opening_message_copy(OPENING_TEXT.encode())
-        relative = os.path.relpath(copy)
-        self.assert_handed_over("--message-file", relative)
+        self.assert_handed_over("--message-file", copy)
+        self.assertNotEqual(self.copies[0][0], copy)
+        self.assertEqual(os.listdir(self.private), [os.path.basename(copy)])
+
+    def test_a_private_copy_named_as_one_is_handed_over_and_removed(self):
+        copy = anvil.write_opening_message_copy(OPENING_TEXT.encode())
+        self.assert_handed_over("--message-copy", os.path.relpath(copy))
         self.assertEqual(self.copies[0][0], copy)
+        self.assertEqual(os.listdir(self.private), [])
+
+    def test_a_copy_that_is_gone_starts_without_a_message(self):
+        os.mkdir(self.private)
+        for path in (os.path.join(self.private, "message-gone"), self.path("gone")):
+            with self.subTest(path=path):
+                self.err = io.StringIO()
+                self.assertEqual(self.launch("claude", "--message-copy", path),
+                                 (0, self.launch("claude")[1]))
+                self.assertEqual(self.err.getvalue(), "swarmforge: %s is gone, so its "
+                                 "opening message was delivered or discarded already; "
+                                 "starting without one\n" % path)
+        self.assertEqual(self.copies, [])
+
+    def test_anything_but_a_private_copy_named_as_one_is_refused_and_kept(self):
+        os.mkdir(self.private, 0o700)
+        outside = self.message_file()
+        link = os.path.join(self.private, "message-link")
+        os.symlink(outside, link)
+        for path in (outside, link, self.private):
+            with self.subTest(path=path):
+                self.err = io.StringIO()
+                self.assertEqual(self.launch("claude", "--message-copy", path), (1, None))
+                self.assertEqual(self.err.getvalue(), "swarmforge: the opening message "
+                                 "%s is not a private copy, so it was left alone\n" % path)
+        self.assertTrue(os.path.exists(outside))
+        self.assertTrue(os.path.islink(link))
+
+    def test_a_dangling_symlink_named_as_a_copy_is_refused_not_gone(self):
+        os.mkdir(self.private, 0o700)
+        links = (os.path.join(self.private, "message-dangling"), self.path("dangling"))
+        for link in links:
+            os.symlink(self.path("nowhere"), link)
+            with self.subTest(link=link):
+                self.err = io.StringIO()
+                self.assertEqual(self.launch("claude", "--message-copy", link), (1, None))
+                self.assertIn("is not a private copy, so it was left alone",
+                              self.err.getvalue())
+                self.assertTrue(os.path.islink(link))
+        self.assertEqual(os.listdir(self.private), ["message-dangling"])
 
     def test_the_private_copy_is_removed_once_make_exits(self):
         self.launch("claude", "-m", "hi")
@@ -191,7 +236,7 @@ class OpeningMessageTests(LaunchCase):
         self.assertEqual(os.listdir(self.private), [])
 
     def test_the_private_copy_is_removed_if_make_cannot_start(self):
-        for argv in (("--message-file", anvil.write_opening_message_copy(b"hi")),
+        for argv in (("--message-copy", anvil.write_opening_message_copy(b"hi")),
                      ("-m", "hi")):
             with self.subTest(argv=argv[0]):
                 with mock.patch.object(command, "run_foreground",
@@ -216,9 +261,11 @@ class OpeningMessageTests(LaunchCase):
                 self.assertNotIn("start here", self.err.getvalue())
                 self.assertFalse(os.path.exists(self.private))
 
-    def test_the_two_options_exclude_each_other(self):
-        code, _ = self.launch("claude", "-m", "hi", "--message-file", self.message_file())
-        self.assertEqual(code, 2)
+    def test_the_message_options_exclude_each_other(self):
+        for other in (("--message-file", self.message_file()),
+                      ("--message-copy", self.path("gone"))):
+            with self.subTest(other=other[0]):
+                self.assertEqual(self.launch("claude", "-m", "hi", *other), (2, None))
 
 
 class ExitTests(LaunchCase):

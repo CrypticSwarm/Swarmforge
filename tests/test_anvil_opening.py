@@ -135,6 +135,20 @@ class PrivateCopyTests(OpeningCase):
                 self.assertTrue(os.path.exists(victim))
         self.assertTrue(os.path.islink(os.path.join(private, "victim-link")))
 
+    def test_a_copy_is_taken_if_there_none_if_gone_and_else_refused(self):
+        path = self.private_copy(b"x")
+        self.enter(launcher.opening_message_dir())
+        self.assertEqual(launcher.take_opening_message_copy("message-test"), path)
+        os.unlink(path)
+        self.assertIsNone(launcher.take_opening_message_copy(path))
+        victim = write_message(os.path.join(self.outside, "victim"))
+        os.symlink(victim, path)
+        for other in (victim, path, launcher.opening_message_dir()):
+            with self.subTest(path=other):
+                self.assertIn("is not a private copy", self.assert_refused(
+                    launcher.take_opening_message_copy, other))
+        self.assertTrue(os.path.exists(victim))
+
     def test_nothing_is_discarded_through_a_symlinked_private_directory(self):
         os.symlink(self.outside, launcher.opening_message_dir())
         victim = write_message(os.path.join(self.outside, "message"))

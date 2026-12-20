@@ -270,28 +270,32 @@ class LaunchOptionTests(WorktreeCommandCase):
     def copies(self):
         return os.listdir(self.private) if os.path.exists(self.private) else []
 
-    def run_launch(self):
-        """The make argv and message the window's launch hands make.
+    def run_launch(self, environment=None):
+        """The make argv and message, None for none, the window's launch hands make.
 
-        It runs with only the window's own environment telling it the temp
-        dir, as when the tmux server's differs.
+        It runs with only `environment`, by default the window's own,
+        telling it the temp dir, as when the tmux server's differs.
         """
         handed = []
 
         def run_make(make):
-            with open(make[-1].partition("=")[2], "rb") as handle:
-                handed.append((make, handle.read()))
+            name, _, path = make[-1].partition("=")
+            data = None
+            if name == "OPENING_MESSAGE_FILE":
+                with open(path, "rb") as handle:
+                    data = handle.read()
+            handed.append((make, data))
             return 0
 
         _, window = self.window(self.feature)
-        environment = dict(word.split("=", 1) for word in window["env"])
+        if environment is None:
+            environment = dict(word.split("=", 1) for word in window["env"])
         self.chdir(self.feature)
         with mock.patch.object(command, "run_foreground", run_make), \
                 mock.patch.object(tempfile, "tempdir", None), \
                 mock.patch.dict(os.environ, environment):
-            cli.main(window["argv"][1:], out=self.out, err=self.err,
-                     checkout=CHECKOUT)
-        self.assertEqual(self.err.getvalue(), "")
+            self.assertEqual(cli.main(window["argv"][1:], out=self.out,
+                                      err=self.err, checkout=CHECKOUT), 0)
         return handed[0]
 
     def test_no_prompt_passes_through(self):
@@ -324,17 +328,34 @@ class LaunchOptionTests(WorktreeCommandCase):
                 self.feature = os.path.join(self.root, name)
                 self.assertEqual(self.new(name, "--harness", "claude", *args), 0)
                 argv = self.launched()
-                self.assertEqual(argv[1:-1], ["launch", "claude", "--message-file"])
+                self.assertEqual(argv[1:-1], ["launch", "claude", "--message-copy"])
                 self.assertEqual(os.path.dirname(argv[-1]), self.private)
                 self.assertEqual(self.window(self.feature)[1]["env"],
                                  ["TMPDIR=" + tempfile.gettempdir()])
                 make, data = self.run_launch()
+                self.assertEqual(self.err.getvalue(), "")
                 self.assertEqual(data, OPENING_TEXT.encode())
                 self.assertEqual(make[-1], "OPENING_MESSAGE_FILE=" + argv[-1])
                 for word in [*make, *(w for call in self.server.calls for w in call)]:
                     self.assertNotIn("start here", word)
                 self.assertEqual(self.copies(), [])
         self.assertTrue(os.path.exists(source))
+
+    def test_the_windows_command_starts_a_session_once_its_copy_is_gone(self):
+        self.assertEqual(self.new("feature/x", "--harness", "claude", "-m", OPENING_TEXT), 0)
+        first, data = self.run_launch()
+        self.assertEqual(data, OPENING_TEXT.encode())
+        self.assertEqual(self.copies(), [])
+        server_tmp = self.path("server-tmp")
+        os.mkdir(server_tmp)
+        for environment in (None, {"TMPDIR": server_tmp}):
+            with self.subTest(environment=environment):
+                self.err = io.StringIO()
+                make, data = self.run_launch(environment)
+                self.assertEqual((make, data), (first[:-1], None))
+                self.assertEqual(self.err.getvalue(), "swarmforge: %s is gone, so its "
+                                 "opening message was delivered or discarded already; "
+                                 "starting without one\n" % self.launched()[-1])
 
     def test_an_unusable_message_is_refused_before_anything_is_made(self):
         for args in (["-m", "start here \udcff"],
@@ -358,11 +379,12 @@ class LaunchOptionTests(WorktreeCommandCase):
         self.assertEqual(self.new("feature/x", "--harness", "claude",
                                   "--message-buffer", BUFFER), 0, self.err.getvalue())
         argv = self.launched()
-        self.assertEqual(argv[1:-1], ["launch", "claude", "--message-file"])
+        self.assertEqual(argv[1:-1], ["launch", "claude", "--message-copy"])
         self.assertEqual(self.server.buffers, {})
         self.assertEqual(self.server.calls[:2], [("show-buffer", "-b", BUFFER),
                                                  ("delete-buffer", "-b", BUFFER)])
         make, data = self.run_launch()
+        self.assertEqual(self.err.getvalue(), "")
         self.assertEqual(data, OPENING_TEXT.encode())
         for word in [*make, *(w for call in self.server.calls for w in call)]:
             self.assertNotIn("start here", word)
@@ -577,7 +599,7 @@ class HereTests(WorktreeCommandCase):
 
     def execvp(self, path, argv):
         message = None
-        if "--message-file" in argv:
+        if "--message-copy" in argv:
             with open(argv[-1], "rb") as handle:
                 message = handle.read()
         self.execs.append((path, argv, os.getcwd(), os.environ["PWD"], message))
@@ -628,7 +650,7 @@ class HereTests(WorktreeCommandCase):
             ("show-buffer", "-b", BUFFER)])
         (path, argv, cwd, pwd, message), = self.execs
         self.assertEqual(argv[:-1], [path, "launch", "claude", "--no-prompt",
-                                     "--message-file"])
+                                     "--message-copy"])
         self.assertEqual(path, os.path.join(CHECKOUT, "bin", "swarmforge"))
         self.assertEqual(os.path.dirname(argv[-1]), anvil.opening_message_dir())
         self.assertEqual(message, OPENING_TEXT.encode())

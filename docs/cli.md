@@ -80,7 +80,10 @@ It stays make's parent, so closing its terminal ends the session even when it is
 When the directory belongs to an [org](orgs.md#which-org-applies), it adds [that org's variables](orgs.md#what-each-key-sets).
 `--no-prompt` adds `NO_PROMPT=1`, so a workspace tong that needs [approval](tongs/approval.md) refuses the launch instead of asking; use it when no one is at the terminal to answer.
 `-m TEXT` or `--message-file FILE` starts the harness with that text as its opening prompt; a message starting with `-` needs the `=` form, `--message=-...`.
-The text never reaches make's, run-anvil's or docker's command line: `launch` writes a private copy into a directory only you can write under the system temp dir, passes make only its path as `OPENING_MESSAGE_FILE`, and the copy is removed when the session ends.
+The text never reaches make's, run-anvil's or docker's command line: `launch` writes a new private copy into a directory only you can write under the system temp dir, even of a FILE that is such a copy already, passes make only its path as `OPENING_MESSAGE_FILE`, and the copy is removed when the session ends.
+`--message-copy PATH` hands over a private copy already made, as `worktree new` does, and that copy is removed the same way.
+When nothing is at PATH, its message was delivered or discarded already: `launch` says so and starts the harness without one.
+Anything else at PATH is refused and left alone; a private copy is one in that directory under the temp dir `launch`'s own environment gives.
 `-m TEXT` is still on `swarmforge`'s own command line, in `ps` until it hands over to make and in your shell history; `--message-file` keeps the text off every command line.
 A message over 64 KiB, one that is not UTF-8 or holds a NUL byte, and a FILE that is not a readable regular file are refused before anything starts.
 The `oc` alias that `install.sh` adds is `swarmforge launch opencode`, so make options need `--` there too: `oc -- -n`, while `oc TIMEZONE=UTC` works as before.
@@ -112,7 +115,7 @@ A new NAME whose path still has a tagged window is refused until you close that 
 `-m TEXT`, `--message-file FILE`, or `--message-buffer BUFFER` gives the launch an opening message; these, `--no-prompt`, and `--here` need `--harness`.
 The message is checked and written to a private copy, as `launch` does, before anything is made, and only the copy's path reaches the window's command; the launch removes the copy once it is over, and FILE is left as it is.
 For a worktree that already has a window, the message is not delivered, and `new` says so.
-Respawning the pane after its launch ended does not reuse the message: the copy is gone, so the launch refuses the missing file.
+The window's command names the copy with `--message-copy`, so respawning the pane after its launch ended starts a session without the message, since the copy is gone.
 
 `--here` takes over the tmux window `new` runs in instead of opening one, so it runs inside tmux and needs `TMUX_PANE`.
 Once the worktree is there, that window is moved into the repo's session, renamed and tagged as above, and the launch replaces `new`.
