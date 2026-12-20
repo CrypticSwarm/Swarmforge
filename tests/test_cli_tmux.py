@@ -22,6 +22,9 @@ from swarmforge import tmux
 from swarmforge import worktrees
 
 from git_fixtures import LayoutCase
+from tmux_fixtures import FakeServer
+
+OPEN_SESSION = tmux.open_session
 
 
 class TmuxCommandCase(LayoutCase):
@@ -84,6 +87,17 @@ class OpenTests(TmuxCommandCase):
                                side_effect=tmux.TmuxError("/x is not a directory")):
             self.assertEqual(self.main(["tmux", "open", "/x"]), 1)
         self.assertEqual(self.err.getvalue(), "swarmforge: /x is not a directory\n")
+
+    def test_a_name_tmux_would_split_at_is_one_line_and_exit_1(self):
+        self.clone(self.origin(others=()), self.path("repo"))
+        server = FakeServer()
+        with mock.patch.object(tmux, "open_session", OPEN_SESSION), \
+                mock.patch.object(tmux, "tmux", server):
+            self.assertEqual(self.main(["tmux", "open", self.path("repo"),
+                                        "--name", "x;"]), 1)
+        self.assertEqual(self.err.getvalue(),
+                         "swarmforge: a tmux word may not end in ';': 'x;'\n")
+        self.assertEqual(server.sessions, {})
 
     def test_an_empty_argument_is_a_usage_error(self):
         for argv in (["tmux", "open", ""], ["tmux", "open", "--name", ""]):

@@ -143,13 +143,33 @@ def _new(command_name, *args, fields, argv=()):
     return _rows(command_name, "-d", "-P", *args, fields=fields, argv=argv)[0]
 
 
+def _check_words(words, error=TmuxError):
+    """Refuse, as `error` naming it, any of `words` that ends in `;`.
+
+    tmux splits its argv into separate commands at any word ending in `;`,
+    even after `--`. Such a word is refused rather than escaped, as tmux's
+    escape rules differ between versions.
+    """
+    for word in words:
+        if word.endswith(";"):
+            raise error("a tmux word may not end in ';': %r" % word)
+
+
 def _tag(option, target, value):
     """Set the tag `option` on the session, or for PATH_OPTION the window, `target`.
 
     Without -F, tmux stores `value` as given, `#` and all.
     """
+    _check_words([value])
     scope = ("-w",) if option == PATH_OPTION else ()
     tmux("set-option", *scope, "-t", target, option, value)
+
+
+def _check_openable(windows):
+    """Refuse a window `_check_taggable` refuses, or whose name or directory `_check_words` does."""
+    _check_taggable(windows)
+    _check_words(word for window in windows
+                 for word in (window.name, window.directory))
 
 
 def _check_taggable(windows):
@@ -250,6 +270,9 @@ def repo_session(windows, name=None, org=None, default=None):
     opens are tagged: a session left untagged by a run cut short is adopted
     again, and resumed, by the next.
 
+    The name a new session is given, and the root and `org` the function
+    would tag, are checked by `_check_words` before anything is created.
+
     The session found by `find_session` keeps the name it has, and a new one
     has the name tmux stored, which escapes backslashes and control
     characters; either may not be `name`. A new session starts on its Repo
@@ -259,7 +282,12 @@ def repo_session(windows, name=None, org=None, default=None):
     root = windows[0].directory
     name, fallback = _session_names(root, name, default)
     session, tagged = find_session(root, name, fallback)
+    tagging = [org] if org else []
+    if not tagged:
+        tagging.append(root)
+    _check_words(tagging)
     if session is None:
+        _check_words([name])
         session_id, window_id, stored = _new(
             "new-session", "-s", _literal(name), "-n", REPO_WINDOW,
             "-c", _literal(root),
@@ -295,19 +323,14 @@ def _assignments(env):
 def check_command(argv, env=None):
     """Refuse a window command tmux would not run as the words given.
 
-    It must be a sequence of two or more words, and neither one of them nor
-    an `env` entry as `NAME=VALUE` may end in `;`, else it is a ValueError:
-    tmux runs a one-word command through `$SHELL -c`, and splits its
-    arguments into separate tmux commands at any word ending in `;`, even
-    after `--`.
+    It must be a sequence of two or more words, as tmux runs a one-word
+    command through `$SHELL -c`, and `_check_words` must accept each of
+    them and each `env` entry as `NAME=VALUE`; else it is a ValueError.
     """
     if isinstance(argv, str) or len(argv) < 2:
         raise ValueError("a window command needs two or more words, not %r"
                          % (argv,))
-    words = [*argv, *_assignments(env)]
-    if any(word.endswith(";") for word in words):
-        raise ValueError("a window command word may not end in ';': %r"
-                         % (words,))
+    _check_words([*argv, *_assignments(env)], ValueError)
 
 
 def open_window(session_id, window, argv=None):
@@ -318,7 +341,7 @@ def open_window(session_id, window, argv=None):
     """
     if argv is not None:
         check_command(argv)
-    _check_taggable([window])
+    _check_openable([window])
     window_id, = _new(
         "new-window", "-t", session_id + ":", "-n", window.name,
         "-c", _literal(window.directory), fields=("#{window_id}",),
@@ -339,6 +362,7 @@ def respawn_window(window_id, window, argv, env=None):
     its environment; `check_command` checks both.
     """
     check_command(argv, env)
+    _check_words([window.directory])
     tmux("respawn-window", "-k", "-t", window_id,
          "-c", _literal(window.directory),
          *(word for entry in _assignments(env) for word in ("-e", entry)),
@@ -360,6 +384,7 @@ def pane_window(pane_id):
 
 def take_buffer(name):
     """The bytes of paste buffer `name`, which is deleted once read; a missing one is a TmuxError."""
+    _check_words([name])
     data = tmux("show-buffer", "-b", name, capture=True, text=False)
     tmux("delete-buffer", "-b", name)
     return data
@@ -370,7 +395,7 @@ def move_window(window_id, session_id, window):
 
     The move leaves the session's current window selected.
     """
-    _check_taggable([window])
+    _check_openable([window])
     tmux("move-window", "-d", "-s", window_id, "-t", session_id + ":")
     _tag(PATH_OPTION, window_id, window.directory)
     tmux("rename-window", "-t", window_id, window.name)
@@ -381,9 +406,11 @@ def open_session(path, name=None, org=None, default=None):
 
     The session is found or created by `repo_session`, then given a window
     for each worktree with none tagged for it, then tagged. Windows added to
-    an existing session do not take focus.
+    an existing session do not take focus. Any window `_check_openable`
+    refuses is refused before tmux runs.
     """
     windows = plan_windows(path)
+    _check_openable(windows)
     session, opened, tag_session = repo_session(windows, name=name, org=org,
                                                 default=default)
     for window in windows:

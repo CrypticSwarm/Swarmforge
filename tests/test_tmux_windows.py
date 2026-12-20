@@ -181,6 +181,34 @@ class OpeningOneWindow(WindowCase):
                 tmux.respawn_window("@1", window, argv)
         self.assertEqual(self.server.calls, [])
 
+    def test_a_name_or_directory_tmux_would_split_at_is_refused(self):
+        for window, word in ((tmux.Window("A;", "/r/a"), "A;"),
+                             (tmux.Window("A", "/r/a;"), "/r/a;")):
+            pattern = "may not end in ';': %r" % word
+            with self.subTest(word=word), \
+                    self.assertRaisesRegex(tmux.TmuxError, pattern):
+                tmux.open_window("$0", window, ["true", "1"])
+            with self.subTest(word=word, move=True), \
+                    self.assertRaisesRegex(tmux.TmuxError, pattern):
+                tmux.move_window("@1", "$0", window)
+        with self.assertRaisesRegex(tmux.TmuxError, "may not end in ';': '/r/a;'"):
+            tmux.respawn_window("@1", tmux.Window("A", "/r/a;"), ["true", "1"])
+        self.assertEqual(self.server.calls, [])
+
+    def test_a_root_tmux_would_split_at_is_refused_before_a_session_is_made(self):
+        windows = [tmux.Window("Repo", "/r;"), tmux.Window("Alpha", "/r;/a")]
+        with self.assertRaisesRegex(tmux.TmuxError, "may not end in ';': '/r;'"):
+            tmux.repo_session(windows, name="work")
+        self.assertEqual(self.server.sessions, {})
+        self.assertEqual([call[1] for call in self.server.calls], ["list-sessions"])
+
+    def test_an_adopted_window_tmux_would_split_at_is_left_untagged(self):
+        self.server.add_session("r", [("Repo", "/r"), ("Alpha", "/r/a;")])
+        windows = [tmux.Window("Repo", "/r"), tmux.Window("Alpha", "/r/a;")]
+        with self.assertRaisesRegex(tmux.TmuxError, "may not end in ';': '/r/a;'"):
+            tmux.repo_session(windows)
+        self.assertEqual(self.server.tags("r"), (None, ["/r", None]))
+
     def test_a_respawned_window_runs_its_command_kept_open_in_its_directory(self):
         root = self.layout(others=("alpha",))
         windows, session, _, _ = self.session(root)
@@ -253,6 +281,11 @@ class TakingABuffer(WindowCase):
     def test_a_missing_buffer_is_an_error(self):
         with self.assertRaisesRegex(tmux.TmuxError, "unknown buffer"):
             tmux.take_buffer("swarmforge-message-a")
+
+    def test_a_name_tmux_would_split_at_is_refused_before_tmux_runs(self):
+        with self.assertRaisesRegex(tmux.TmuxError, "may not end in ';': 'a;'"):
+            tmux.take_buffer("a;")
+        self.assertEqual(self.server.calls, [])
 
 
 class KillingAWindow(WindowCase):
