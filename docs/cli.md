@@ -126,9 +126,11 @@ tmux new-window -d -c ROOT -- SWARMFORGE worktree new NAME --here --no-prompt --
 ```
 
 `worktree close NAME` closes the worktree's window, waits up to 60 seconds for its session's anvil container to go, then runs `git worktree remove`; the branch is kept.
-Before closing the window it refuses a NAME that is not a linked worktree of the layout, the default branch's worktree, a run from the worktree's own window, a worktree with changes or untracked files unless `--force`, a locked worktree until `git worktree unlock`, and an anvil running for a worktree with no window to close.
+A worktree with no window has none closed, and an anvil container there is waited for all the same.
+Before closing the window it refuses a NAME that is not a linked worktree of the layout, the default branch's worktree, a run from the worktree's own window, a worktree with changes or untracked files unless `--force`, and a locked worktree until `git worktree unlock`.
 Only the container's default name for each harness is waited for, not one a [`<PREFIX>_CTR`](reference/make-targets.md#container-names) make variable overrides.
 A container that outlasts the wait, and git's own refusals, stop `close` after the window is closed, and nothing is removed.
+After a container outlasted the wait, running `close` again once it is gone removes the worktree; a session that had no window to close must be stopped first.
 Ignored files are removed with the worktree, even without `--force`.
 
 ## Running a tong

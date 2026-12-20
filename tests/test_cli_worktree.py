@@ -837,16 +837,42 @@ class CloseTests(WorktreeCommandCase):
         self.assertIn(self.feature, self.tagged())
         self.assertFalse(os.path.exists(alpha))
 
-    def test_an_anvil_with_no_window_to_close_is_refused_at_once(self):
+    def test_an_anvil_with_no_window_to_close_is_waited_for(self):
         alpha = os.path.join(self.root, "alpha")
         git(self.main_tree, "worktree", "add", "-q", "-b", "alpha", alpha)
         container = names.anvil_container_name("codex", alpha)
-        self.docker.polls[container] = 100
-        self.assertEqual(self.close("alpha"), 1)
-        self.assertIn("container %s is there for %s, which has no tagged window to close; "
-                      "stop that session first" % (container, alpha), self.err.getvalue())
+        self.docker.polls[container] = 3
+        self.assertEqual(self.close("alpha"), 0, self.err.getvalue())
+        self.assertEqual(self.docker.asked.count(container), 4)
+        self.assertFalse(os.path.exists(alpha))
+        self.assertTrue(worktrees.has_branch(self.git_dir, "alpha"))
+        self.assertEqual(self.called("kill-window"), [])
+        self.assertIn(self.feature, self.tagged())
+
+    def test_an_anvil_with_no_window_that_outlasts_the_wait_is_to_be_stopped(self):
+        alpha = os.path.join(self.root, "alpha")
+        git(self.main_tree, "worktree", "add", "-q", "-b", "alpha", alpha)
+        container = names.anvil_container_name("codex", alpha)
+        self.docker.polls[container] = 5
+        with mock.patch.object(worktree, "CLOSE_TIMEOUT", 0):
+            self.assertEqual(self.close("alpha"), 1)
+        self.assertIn("%s was not removed; it has no tagged window to close, so stop that "
+                      "session, then run close again, or if it is not running, remove it "
+                      "with `docker rm %s`" % (alpha, container), self.err.getvalue())
         self.assertTrue(os.path.isdir(alpha))
         self.assert_untouched()
+
+    def test_a_close_run_again_after_the_wait_ran_out_removes_the_worktree(self):
+        self.docker.polls[self.container] = 5
+        with mock.patch.object(worktree, "CLOSE_TIMEOUT", 0):
+            self.assertEqual(self.close("feature/x"), 1)
+        self.assertEqual(self.tagged(), [self.root])
+        self.assertTrue(os.path.isdir(self.feature))
+        self.assertEqual(self.close("feature/x"), 0, self.err.getvalue())
+        self.assertEqual(self.docker.polls[self.container], 0)
+        self.assertEqual(len(self.called("kill-window")), 1)
+        self.assertFalse(os.path.exists(self.feature))
+        self.assertTrue(worktrees.has_branch(self.git_dir, "feature/x"))
 
     def test_removal_waits_until_the_anvil_container_is_gone(self):
         self.docker.polls[self.container] = 3
@@ -860,7 +886,8 @@ class CloseTests(WorktreeCommandCase):
             self.assertEqual(self.close("feature/x"), 1)
         self.assertIn("the anvil container %s is still there" % self.container,
                       self.err.getvalue())
-        self.assertIn("%s was not removed; if it is not running, remove it with `docker rm %s`"
+        self.assertIn("%s was not removed; run close again once it is gone, or if it is "
+                      "not running, remove it with `docker rm %s`"
                       % (self.feature, self.container), self.err.getvalue())
         self.assertTrue(os.path.isdir(self.feature))
 
