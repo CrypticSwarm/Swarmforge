@@ -65,13 +65,14 @@ Close the tmux window of the worktree <root>/NAME, then remove the worktree.
 
 NAME is a linked worktree of the layout holding the current directory, and
 not the default branch's; run this from another window than its own. One
-with changes or untracked files is refused unless --force. Closing its
-window hangs up the session running there; the worktree is removed once
-that session's anvil container is gone, waited for up to %d seconds, and if
-it outlasts them nothing is removed. An anvil running for a worktree with no
-window to close is refused at once. Only the container's default name is
-waited for, not one a `<PREFIX>_CTR` make variable overrides. The branch is
-kept.
+with changes or untracked files is refused unless --force, and a locked one
+until `git worktree unlock`. Closing its window, if it has one, hangs up the
+session running there; the worktree is removed once the anvil container
+there is gone, waited for up to %d seconds whether or not a window was
+closed. If the container outlasts them, nothing is removed; running close
+again once it is gone carries on, and a session with no window to close
+must be stopped first. Only the container's default name is waited for, not
+one a `<PREFIX>_CTR` make variable overrides. The branch is kept.
 """ % CLOSE_TIMEOUT
 
 
@@ -307,7 +308,7 @@ def new_action(options):
             check_on_branch(path, registered, options.name)
         running = anvils(DockerCLI(), path) if argv and path not in tagged else ()
         if running:
-            raise anvil_without_window(running, path, ", so none was opened")
+            raise anvil_without_window(running, path)
         if not registered:
             check_out(repository.git_dir, options.name, path, options.start)
         windows = tmux.plan_windows(repository.root)
@@ -353,12 +354,12 @@ def removal_hint(containers):
     return "if it is not running, remove it with `docker rm %s`" % " ".join(sorted(containers))
 
 
-def anvil_without_window(running, path, outcome):
-    """The CommandError for the anvil containers `running` for `path`, which has no tagged window; `outcome` follows that."""
+def anvil_without_window(running, path):
+    """The CommandError refusing to open a window for `path`, which has none, beside the anvil containers `running`."""
     return command.CommandError(
-        "the anvil container %s is there for %s, which has no tagged window%s; "
-        "stop that session first, or %s"
-        % (", ".join(sorted(running)), path, outcome, removal_hint(running)))
+        "the anvil container %s is there for %s, which has no tagged window, "
+        "so none was opened; stop that session first, or %s"
+        % (", ".join(sorted(running)), path, removal_hint(running)))
 
 
 def wait_until_gone(docker, containers):
@@ -374,9 +375,9 @@ def wait_until_gone(docker, containers):
 def close_action(options):
     """Close worktree NAME's window, wait for its anvil to stop, and remove the worktree.
 
-    The checks here, docker answering included, refuse before the window is
-    closed; git's own refusals of `worktree remove`, such as of a locked
-    worktree, come after it. The anvil's containers are those `anvils` finds.
+    The checks here, a lock and docker answering included, refuse before the
+    window is closed; git's own refusals of `worktree remove` come after it.
+    The anvil's containers are those `anvils` finds.
     """
     place = find_place(options.name)
     path, registered = place.path, place.registered
@@ -388,6 +389,10 @@ def close_action(options):
         raise worktrees.LayoutError(
             "%s is the default branch %s's worktree, which stays checked out"
             % (path, default))
+    if registered.locked:
+        raise worktrees.LayoutError(
+            "%s is locked; unlock it with `git worktree unlock %s` first"
+            % (path, path))
     window_id = place.tagged.get(path)
     pane = os.environ.get("TMUX_PANE")
     if window_id and pane and tmux.pane_window(pane)[0] == window_id:
@@ -400,16 +405,18 @@ def close_action(options):
             "pass --force" % path)
     docker = DockerCLI()
     running = anvils(docker, path)
-    if running and not window_id:
-        raise anvil_without_window(running, path, " to close")
     if window_id:
         tmux.kill_window(window_id)
     left = wait_until_gone(docker, running)
     if left:
+        retry = ("run close again once it is gone" if window_id else
+                 "it has no tagged window to close, so stop that session, then "
+                 "run close again")
         raise command.CommandError(
             "the anvil container %s is still there after %d seconds, so %s "
-            "was not removed; %s" % (", ".join(sorted(left)), CLOSE_TIMEOUT,
-                                     path, removal_hint(left)))
+            "was not removed; %s, or %s"
+            % (", ".join(sorted(left)), CLOSE_TIMEOUT, path, retry,
+               removal_hint(left)))
     worktrees.remove_worktree(place.repository.git_dir, path, force=options.force)
     return 0
 
