@@ -1,7 +1,8 @@
 """Run a harness on the current directory, with its org's settings.
 
     swarmforge launch HARNESS [--org NAME] [--no-prompt]
-                      [-m TEXT | --message-file FILE] [-- MAKE_ARGS...]
+                      [-m TEXT | --message-file FILE | --message-copy PATH]
+                      [-- MAKE_ARGS...]
 
 Runs `make run_HARNESS PROJECT_DIR=<current directory>` against this
 checkout's Makefile on this terminal, waiting for it and exiting as it does;
@@ -11,8 +12,10 @@ else the org listing the repo) adds the make variables
 `orgs.launch_variables` gives, and `--no-prompt` adds `NO_PROMPT=1`, so an
 unapproved workspace tong refuses the launch instead of asking. `-m` or
 `--message-file` gives the harness an opening prompt: the text is written to
-a private copy, unless FILE is one already, and only its path goes to make,
-as OPENING_MESSAGE_FILE.
+a new private copy, and only its path goes to make, as OPENING_MESSAGE_FILE.
+`--message-copy` hands over a private copy PATH already made, removed like
+one made here; with nothing at PATH, its message was delivered or discarded
+already, and the harness starts without one.
 MAKE_ARGS come last, so they win.
 """
 
@@ -23,12 +26,18 @@ from swarmforge.anvil import (
     OpeningMessageError,
     check_opening_message,
     discard_opening_message_copy,
-    private_opening_message_copy,
     read_opening_message_file,
+    take_opening_message_copy,
     write_opening_message_copy,
 )
 
-from .args import configure_no_prompt, configure_opening_message, configure_org
+from .args import (
+    configure_no_prompt,
+    configure_opening_message,
+    configure_org,
+    nonempty,
+    note,
+)
 
 
 def configure(parser):
@@ -36,7 +45,10 @@ def configure(parser):
     parser.add_argument("harness", choices=harness.names(), help="Harness to run")
     configure_org(parser, "Org to launch with")
     configure_no_prompt(parser)
-    configure_opening_message(parser)
+    configure_opening_message(parser).add_argument(
+        "--message-copy", metavar="PATH", type=nonempty,
+        help="Start the harness with the private copy PATH's text, removing it; "
+             "without one if PATH is gone")
     parser.add_argument("make_args", nargs="*", metavar="MAKE_ARGS",
                         help="Extra make arguments, after --")
 
@@ -92,16 +104,21 @@ def new_opening_message_copy(options, data=None):
 
 
 def opening_message_copy(options):
-    """The private copy holding the message `-m` or `--message-file` gives, or None for neither.
+    """The private copy holding the opening message, or None for none.
 
-    A `--message-file` that is a private copy already is that copy, taken
-    over as it is; any other message gets a new one.
+    `--message-copy` is `take_opening_message_copy`'s, noting a path with
+    nothing there; `-m` and `--message-file` get a new copy.
     """
-    if options.message_file is not None:
-        own = private_opening_message_copy(options.message_file)
-        if own:
-            return own
-    return new_opening_message_copy(options)
+    if options.message_copy is None:
+        return new_opening_message_copy(options)
+    try:
+        own = take_opening_message_copy(options.message_copy)
+    except OpeningMessageError as exc:
+        raise command.CommandError(str(exc)) from None
+    if own is None:
+        note("%s is gone, so its opening message was delivered or discarded "
+             "already; starting without one" % options.message_copy)
+    return own
 
 
 def run(options):

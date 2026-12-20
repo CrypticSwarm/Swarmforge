@@ -28,7 +28,8 @@ with --harness, staying open once that exits; without, a shell.
 --no-prompt and an opening message go to that launch. The message, from -m,
 --message-file or --message-buffer, is checked and written to a new private
 copy before anything is made, and only the copy's path is passed on; the
-launch removes the copy once it is over, and FILE is left as it is.
+launch removes the copy once it is over, and FILE is left as it is; the
+window's command, respawned later, starts the harness without the message.
 --message-buffer reads tmux buffer swarmforge-message-<token> and deletes it
 as soon as it is read; once read, it is gone even if `new` then refuses.
 
@@ -186,9 +187,11 @@ def find_place(name):
 def launch_command(options, message):
     """The window's `swarmforge launch` argv and environment, as `tmux.check_command` accepts them.
 
-    The opening message is named only by its private copy's path. tmux
-    starts the command in its server's environment, so the environment
-    points it at this process's temp dir, where that copy is.
+    The opening message is named only by its private copy's path, as
+    `--message-copy`, so the command still starts a session once the
+    launch has removed the copy. tmux starts the command in its server's
+    environment, so the environment points it at this process's temp dir,
+    where that copy is.
     """
     argv = [os.path.join(options.checkout, "bin", "swarmforge"),
             "launch", options.harness]
@@ -196,7 +199,7 @@ def launch_command(options, message):
     if options.no_prompt:
         argv.append("--no-prompt")
     if message:
-        argv += ["--message-file", message]
+        argv += ["--message-copy", message]
         env = user_temp_dir_env()
     try:
         tmux.check_command(argv, env)

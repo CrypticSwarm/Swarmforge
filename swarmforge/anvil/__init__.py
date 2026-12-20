@@ -148,8 +148,8 @@ from .opening import (
     opening_message_args,
     opening_message_dir,
     opening_message_source,
-    private_opening_message_copy,
     read_opening_message_file,
+    take_opening_message_copy,
     write_opening_message_copy,
 )
 from .orchestrate import (
@@ -196,8 +196,8 @@ __all__ = [
     "opening_message_args",
     "opening_message_dir",
     "opening_message_source",
-    "private_opening_message_copy",
     "read_opening_message_file",
+    "take_opening_message_copy",
     "write_opening_message_copy",
     "MCP_CONFIG_CONTAINER_PATH",
     "MCP_FILE_ENV",
