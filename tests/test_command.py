@@ -7,7 +7,6 @@ import pty
 import signal
 import sys
 import tempfile
-import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -16,6 +15,8 @@ REPO_ROOT = os.path.dirname(HERE)
 # Standing in for the CLI's entry-point shim keeps this file runnable on its own.
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
+
+from process_fixtures import end_group, wait_status, wait_until
 
 from swarmforge import command
 
@@ -88,6 +89,29 @@ from swarmforge import command
 sys.exit(command.exit_status(command.run_foreground(sys.argv[2:])))
 """
 
+# LEADER with a hangup cleanup that logs to argv[2].
+CLEANING_LEADER = """\
+import sys
+sys.path.insert(0, sys.argv[1])
+from swarmforge import command
+def clean_up():
+    with open(sys.argv[2], 'a') as log:
+        log.write('cleanup\\n')
+sys.exit(command.exit_status(command.run_foreground(sys.argv[3:], clean_up)))
+"""
+
+# Ignores SIGHUP, has its child send one, then prints whether the cleanup ran and SIGHUP is still ignored.
+IGNORING_LEADER = """\
+import signal, sys
+sys.path.insert(0, sys.argv[1])
+from swarmforge import command
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
+ran = []
+hang_up_parent = "import os, signal; os.kill(os.getppid(), signal.SIGHUP)"
+command.run_foreground([sys.executable, "-c", hang_up_parent], lambda: ran.append(1))
+print(ran, signal.getsignal(signal.SIGHUP) is signal.SIG_IGN)
+"""
+
 NOTE = "def note(text):\n    with open(sys.argv[1], 'a') as log:\n        log.write(text + '\\n')\n"
 
 # Waits out a SIGHUP for its child, as make does, and never passes it on.
@@ -134,51 +158,50 @@ class Foreground(unittest.TestCase):
         os.close(handle)
         self.addCleanup(os.unlink, self.log)
 
-    def lead(self, *argv):
+    def lead(self, *argv, leader=LEADER):
         """Fork a session leader running `argv` through `run_foreground`; its pid and the pty's master."""
         pid, master = pty.fork()
         if pid == 0:
-            os.execv(sys.executable, [sys.executable, "-c", LEADER, REPO_ROOT, *argv])
-        self.addCleanup(self.end_session, pid)
+            # The runner may have been started with SIGHUP ignored.
+            signal.signal(signal.SIGHUP, signal.SIG_DFL)
+            os.execv(sys.executable, [sys.executable, "-c", leader, REPO_ROOT, *argv])
+        self.addCleanup(end_group, pid)
         return pid, master
-
-    def end_session(self, pid):
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(pid, signal.SIGKILL)
-        with contextlib.suppress(ChildProcessError):
-            os.waitpid(pid, 0)
 
     def logged(self):
         with open(self.log) as log:
             return log.read().split()
 
     def wait_for(self, line):
-        deadline = time.monotonic() + 10
-        while line not in self.logged():
-            self.assertLess(time.monotonic(), deadline, "never logged %r" % line)
-            time.sleep(0.05)
+        wait_until(self, lambda: line in self.logged(), "logged %r" % line)
 
-    def wait_status(self, pid):
-        deadline = time.monotonic() + 10
-        while True:
-            done, status = os.waitpid(pid, os.WNOHANG)
-            if done:
-                return status
-            self.assertLess(time.monotonic(), deadline, "the leader never exited")
-            time.sleep(0.05)
+    def hang_up(self, master):
+        """Close the pty's `master` once "ready" is logged, failing or not."""
+        try:
+            self.wait_for("ready")
+        finally:
+            os.close(master)
 
     def test_a_hangup_reaches_what_a_make_like_child_waits_on(self):
         _, master = self.lead(sys.executable, "-c", MAKE_LIKE, self.log, HANGUP_LOGGER)
-        self.wait_for("ready")
-        os.close(master)
+        self.hang_up(master)
         self.wait_for("hangup")
+
+    def test_a_hangup_runs_the_cleanup_then_ends_the_leader_by_it(self):
+        pid, master = self.lead(self.log, sys.executable, "-c", MAKE_LIKE, self.log,
+                                HANGUP_LOGGER, leader=CLEANING_LEADER)
+        self.hang_up(master)
+        status = wait_status(self, pid)
+        self.wait_for("hangup")
+        self.assertEqual(self.logged(), ["ready", "cleanup", "hangup"])
+        self.assertEqual(os.waitstatus_to_exitcode(status), -signal.SIGHUP)
 
     def test_ctrl_c_leaves_the_leader_waiting_and_exiting_as_the_child_does(self):
         pid, master = self.lead(sys.executable, "-c", INTERRUPT_WAITER, self.log)
         self.addCleanup(os.close, master)
         self.wait_for("ready")
         os.killpg(pid, signal.SIGINT)
-        status = self.wait_status(pid)
+        status = wait_status(self, pid)
         self.assertEqual(self.logged(), ["ready", "done"])
         self.assertEqual(os.waitstatus_to_exitcode(status), 7)
 
@@ -187,13 +210,26 @@ class Foreground(unittest.TestCase):
         self.addCleanup(os.close, master)
         self.wait_for("ready")
         os.kill(pid, signal.SIGTERM)
-        self.assertEqual(os.waitstatus_to_exitcode(self.wait_status(pid)), -signal.SIGTERM)
+        self.assertEqual(os.waitstatus_to_exitcode(wait_status(self, pid)), -signal.SIGTERM)
 
     def test_a_command_that_cannot_start_is_a_command_error(self):
         with self.assertRaisesRegex(command.CommandError,
                                     r"\Acould not run /no/such/binary-xyz: "):
             command.run_foreground(["/no/such/binary-xyz"])
         self.assertEqual(signal.getsignal(signal.SIGTERM), signal.SIG_DFL)
+
+    def test_a_hangup_cleanup_gives_back_the_previous_handler_on_return(self):
+        def previous(signum, frame):
+            pass
+
+        self.addCleanup(signal.signal, signal.SIGHUP,
+                        signal.signal(signal.SIGHUP, previous))
+        self.assertEqual(command.run_foreground(python("pass"), self.fail), 0)
+        self.assertIs(signal.getsignal(signal.SIGHUP), previous)
+
+    def test_an_ignored_hangup_stays_ignored_and_never_runs_the_cleanup(self):
+        leader = [sys.executable, "-c", IGNORING_LEADER, REPO_ROOT]
+        self.assertEqual(command.run(leader, capture=True), "[] True\n")
 
 
 class MakeArgv(unittest.TestCase):
