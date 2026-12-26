@@ -2,6 +2,7 @@
 """Unit tests for swarmforge.anvil.orchestrate. Run: python3 tests/test_anvil_orchestrate.py"""
 
 import contextlib
+import io
 import json
 import os
 import shutil
@@ -153,6 +154,19 @@ class FakeDocker:
         self.statuses = {}
         self.network_labels = {}
         self.existing_networks = set()
+        # What the sweep's queries answer, never recorded in `calls`.
+        self.labelled_tongs = {}
+        self.labelled_networks = {}
+        self.attached = {}
+
+    def session_tongs(self, handle):
+        return self.labelled_tongs.get(handle, [])
+
+    def session_networks(self, handle):
+        return self.labelled_networks.get(handle, [])
+
+    def network_containers(self, network):
+        return self.attached.get(network, [])
 
     def rm_force(self, container):
         self.calls.append(("rm_force", container))
@@ -988,6 +1002,120 @@ class RunWithTongsTests(unittest.TestCase):
             self._run(docker, _merged("pg", SESSION_PORT, source=tongs.REPO))
         self.assertIn(SESSION_NET, str(caught.exception))
         self.assertEqual(docker.calls, [("create_network", SESSION_NET)])
+
+    OLD_TONGS = ["claude-myproject-4e5f6a7b-pg", "claude-myproject-9c8d7e6f-pg"]
+    OLD_NETS = [tongs.session_network_name("claude-myproject", launch)
+                for launch in ("4e5f6a7b", "9c8d7e6f")]
+
+    def _with_leftovers(self):
+        """A docker holding this launch's tong and network and two other launches'."""
+        docker = FakeDocker()
+        launches = [LAUNCH, "4e5f6a7b", "9c8d7e6f"]
+        docker.labelled_tongs["claude-myproject"] = list(
+            zip(["claude-myproject-0a1b2c3d-pg"] + self.OLD_TONGS, launches))
+        docker.labelled_networks["claude-myproject"] = list(
+            zip([SESSION_NET] + self.OLD_NETS, launches))
+        docker.attached = {SESSION_NET: ["claude-myproject"],
+                           self.OLD_NETS[0]: ["swarmforge-shared-ollama"],
+                           self.OLD_NETS[1]: ["swarmforge-shared-ollama"]}
+        return docker
+
+    def test_other_launches_leftovers_are_swept_outside_the_guard_once_the_anvil_is_created(self):
+        docker = self._with_leftovers()
+
+        @contextlib.contextmanager
+        def guard():
+            docker.calls.append("guard-enter")
+            yield
+            docker.calls.append("guard-exit")
+
+        launcher.run_with_tongs(
+            _merged("pg", SESSION_PORT, source=tongs.REPO), ANVIL_ARGV, _opts(),
+            docker=docker, teardown_guard=guard, sleep=lambda _s: None, monotonic=_Clock())
+        after_create = docker.calls[[c[0] for c in docker.calls].index("run_foreground_multi") + 1:]
+        self.assertEqual(after_create, [
+            ("rm_force", self.OLD_TONGS[0]),
+            ("rm_force", self.OLD_TONGS[1]),
+            ("network_disconnect", self.OLD_NETS[0], "swarmforge-shared-ollama"),
+            ("network_rm", self.OLD_NETS[0]),
+            ("network_disconnect", self.OLD_NETS[1], "swarmforge-shared-ollama"),
+            ("network_rm", self.OLD_NETS[1]),
+            "guard-enter",
+            ("rm_force", "claude-myproject-0a1b2c3d-pg"),
+            ("rm_force", "claude-myproject"),
+            ("network_rm", SESSION_NET),
+            "guard-exit",
+        ])
+
+    def test_leftovers_are_left_alone_when_the_anvil_create_fails(self):
+        docker = self._with_leftovers()
+
+        def name_conflict(argv, extra_networks, container, on_created):
+            raise launcher.DockerError("docker command failed (exit 125): docker create")
+
+        docker.run_foreground_multi = name_conflict
+        with self.assertRaises(launcher.DockerError):
+            self._run(docker, _merged("pg", SESSION_PORT, source=tongs.REPO))
+        swept = [("rm_force", tong) for tong in self.OLD_TONGS] + [
+            ("network_rm", net) for net in self.OLD_NETS]
+        self.assertFalse(set(swept) & set(docker.calls))
+
+    def test_a_docker_failure_in_the_sweep_does_not_fail_the_launch(self):
+        docker = self._with_leftovers()
+
+        def unanswered(handle):
+            raise launcher.DockerError("docker did not answer within 10 seconds")
+
+        docker.session_networks = unanswered
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            rc = self._run(docker, _merged("pg", SESSION_PORT, source=tongs.REPO))
+        self.assertEqual(rc, 0)
+        self.assertIn(("rm_force", self.OLD_TONGS[1]), docker.calls)
+        self.assertIn("did not answer", stderr.getvalue())
+        self.assertEqual(docker.calls[-1], ("network_rm", SESSION_NET))
+
+    def test_a_failed_sweep_step_still_sweeps_the_rest(self):
+        docker = self._with_leftovers()
+        remove = docker.rm_force
+
+        def rm_force(container):
+            remove(container)
+            if container == self.OLD_TONGS[0]:
+                raise OSError("docker went away")
+
+        def network_containers(network):
+            if network == self.OLD_NETS[0]:
+                raise launcher.DockerError("docker command failed (exit 1)")
+            return docker.attached.get(network, [])
+
+        docker.rm_force = rm_force
+        docker.network_containers = network_containers
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            rc = self._run(docker, _merged("pg", SESSION_PORT, source=tongs.REPO))
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(stderr.getvalue().splitlines()), 2)
+        for call in [("rm_force", self.OLD_TONGS[1]), ("network_rm", self.OLD_NETS[0]),
+                     ("network_disconnect", self.OLD_NETS[1], "swarmforge-shared-ollama"),
+                     ("network_rm", self.OLD_NETS[1])]:
+            self.assertIn(call, docker.calls)
+
+    def test_a_signal_during_the_sweep_ends_the_launch_through_teardown(self):
+        docker = self._with_leftovers()
+
+        def hang_up(handle):
+            raise launcher.TerminationSignal(signal.SIGTERM)
+
+        docker.session_networks = hang_up
+        with self.assertRaises(launcher.TerminationSignal):
+            self._run(docker, _merged("pg", SESSION_PORT, source=tongs.REPO))
+        self.assertNotIn(("network_rm", self.OLD_NETS[0]), docker.calls)
+        self.assertEqual(docker.calls[-3:], [
+            ("rm_force", "claude-myproject-0a1b2c3d-pg"),
+            ("rm_force", "claude-myproject"),
+            ("network_rm", SESSION_NET),
+        ])
 
     def test_a_launch_without_an_id_raises_before_any_docker_call(self):
         docker = FakeDocker()
