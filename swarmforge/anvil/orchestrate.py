@@ -308,7 +308,7 @@ def _secret_wrapper(docker, defn, secrets):
 def _start_one_tong(docker, name, defn, *, container, network, alias,
                     resolver, workspace, label_hash, make_channel, volume_scope,
                     tmux_server=None, session_handle=None, swarmforge_bin=None,
-                    repository_root=None, host_user=None):
+                    repository_root=None, host_user=None, label_flags=()):
     """Start one tong container detached, delivering any secret env over a FIFO.
 
     Resolves the definition's secret references through `resolver` and splits the
@@ -323,8 +323,8 @@ def _start_one_tong(docker, name, defn, *, container, network, alias,
     the bytes live only in docker's API stream and the container kernel's pipe
     buffer -- never `-e`, argv, or disk.
 
-    `tmux_server`, `session_handle`, `swarmforge_bin`, `repository_root` and
-    `host_user` pass through to `tongs.tong_run_argv`.
+    `tmux_server`, `session_handle`, `swarmforge_bin`, `repository_root`,
+    `host_user` and `label_flags` pass through to `tongs.tong_run_argv`.
 
     Once the argv is assembled, any existing container of the same name is removed
     so a stale or stopped one is replaced cleanly -- but a definition the argv
@@ -348,7 +348,7 @@ def _start_one_tong(docker, name, defn, *, container, network, alias,
             extra_mount_specs=git_dir_specs, volume_scope=volume_scope,
             tmux_server=tmux_server, session_handle=session_handle,
             swarmforge_bin=swarmforge_bin, repository_root=repository_root,
-            host_user=host_user, **secret_wiring,
+            host_user=host_user, label_flags=label_flags, **secret_wiring,
         )
 
     if not secrets:
@@ -474,7 +474,9 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
     injected into the anvil argv -- `port` env vars and, for `mcp` tongs, the
     per-harness MCP config -- and the anvil is created, joined to its extra
     networks, and started in the foreground. An `opts.opening_message` file is
-    mounted into it read-only.
+    mounted into it read-only. The per-session network and the `session` tongs
+    are named for the anvil's `--name` and `opts.launch_id`, and they and the
+    anvil are labelled with both (`tongs.session_label_flags`).
 
     On exit -- including SIGINT, and SIGHUP/SIGTERM once `cli.main` makes them
     raise -- the anvil, the `session` tongs and the per-session network are
@@ -491,8 +493,9 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
 
     Returns the anvil's exit code. Raises `OrchestrationError` if a tong never
     becomes ready (the anvil does not run against a half-up environment), the
-    anvil has no `--name` to name its per-session network by, the launcher's
-    tmux server fails those checks, or `resolve_host_user` refuses, and
+    anvil has no `--name` or `opts` no `launch_id` to name its session by, a
+    network of the session network's name already exists (it is left alone), the
+    launcher's tmux server fails those checks, or `resolve_host_user` refuses, and
     `SecretResolutionError` if a secret reference cannot be resolved.
     """
     ensure_mcp_harness_supported(merged, opts.harness)
@@ -506,6 +509,9 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
         raise OrchestrationError(
             "the anvil needs '--name' as the handle of the launch's per-session network"
         )
+    if not opts.launch_id:
+        raise OrchestrationError("the launch needs a launch id to name its session by")
+    session_labels = tongs.session_label_flags(session_id, opts.launch_id)
 
     tmux_names = [
         name for name in sorted(merged)
@@ -532,7 +538,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
         for name in merged
     }
 
-    plan = tongs.plan_network(merged, base_network, session_id)
+    plan = tongs.plan_network(merged, base_network, session_id, opts.launch_id)
     injection = tongs.plan_injection(merged, opts.harness)
 
     started_sessions = []
@@ -540,17 +546,22 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
     joined_shared_networks = []
     ensured_shared_networks = []
     created_anvil = []
+    session_network = [plan["network"]]
     mcp_dir = None
     # Tongs and networks are recorded before creation: an interrupt can land mid-create.
     try:
-        docker.ensure_network(plan["network"])
+        if not docker.create_network(plan["network"], label_flags=session_labels):
+            session_network.clear()
+            raise OrchestrationError(
+                "session network '%s' already exists; a launch never joins another's"
+                % plan["network"])
 
         ready_checks = []  # (name, defn, alias, container, probe_network)
         for name in sorted(merged):
             defn = merged[name]["definition"]
             alias = tongs.canonical_alias(name, defn)
             if defn.get("lifecycle") == "session":
-                container = tongs.session_container_name(session_id, name)
+                container = tongs.session_container_name(session_id, name, opts.launch_id)
                 started_sessions.append(container)
                 _start_one_tong(
                     docker, name, defn,
@@ -561,6 +572,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
                     tmux_server=tmux_server, session_handle=session_id,
                     swarmforge_bin=opts.swarmforge_bin,
                     repository_root=clone_root, host_user=host_user,
+                    label_flags=session_labels,
                 )
                 probe_network = plan["network"]
             else:
@@ -611,7 +623,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
                     % (name, "".join("\n  " + reason for reason in reasons))
                 )
 
-        pre_image_args = (_injection_pre_image_args(injection)
+        pre_image_args = (session_labels + _injection_pre_image_args(injection)
                           + opening_message_args(opts.opening_message))
         post_image_args = []
         if injection["mcp"]:
@@ -643,7 +655,8 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
                 docker.rm_force(container)
             for network, container in connected_shared:
                 docker.network_disconnect(network, container)
-            docker.network_rm(plan["network"])
+            for network in session_network:
+                docker.network_rm(network)
             # Best-effort: docker refuses while the long-lived shared tong is still attached.
             for network in joined_shared_networks:
                 docker.network_rm(network)
@@ -741,7 +754,7 @@ def run_tong(name, defn, args, *, docker, resolver, workspace, cwd, volume_scope
         container_name=container, network=networks[0] if networks else None,
         alias=None, env=plan["env"], workspace=workspace,
         extra_mount_specs=git_dir_specs, volume_scope=volume_scope,
-        attach="it" if tty else "i", launch_id=launch_id, workdir=workdir,
+        attach="it" if tty else "i", run_launch_id=launch_id, workdir=workdir,
         host_user=host_user, **secret_wiring,
     )
 

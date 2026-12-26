@@ -63,7 +63,7 @@ class NpmTongTests(unittest.TestCase):
         argv = tongs.tong_run_argv(
             "npm", dict(self.defn, command=["install"]), container_name="c",
             network=None, alias=None, env=self.defn["env"], workspace="/home/me/proj",
-            attach="i", launch_id="ab12", host_user="1000:100",
+            attach="i", run_launch_id="ab12", host_user="1000:100",
         )
         self.assertEqual(argv[argv.index("--entrypoint") + 1], "npm")
         self.assertEqual(argv[argv.index("--user") + 1], "1000:100")

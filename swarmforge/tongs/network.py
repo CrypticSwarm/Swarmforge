@@ -1,6 +1,6 @@
 """Planning the per-session docker network the anvil and its tongs share."""
 
-from swarmforge.names import sanitize_token
+from swarmforge.names import join_tokens
 
 from .mcp import tong_aliases
 from .model import LIFECYCLES, is_run_tong, warn
@@ -11,28 +11,27 @@ from .model import LIFECYCLES, is_run_tong, warn
 SESSION_NET_PREFIX = "swarmforge-session"
 
 
-def session_network_name(session_id):
-    """Per-session docker network name derived from a unique `session_id`.
+def session_network_name(session_id, launch_id):
+    """Per-launch docker network name: `swarmforge-session-<handle>-<launch_id>`.
 
     `session_id` is the launcher's per-session handle (e.g. the anvil container
     name, which identifies one project directory -- see `swarmforge.names`). It
     is sanitized to the characters docker permits in a network name and prefixed
-    so sessions never collide and the networks are recognizable as
-    Swarmforge-managed.
+    so the networks are recognizable as Swarmforge-managed. `launch_id` keeps
+    two launches of one handle off each other's network.
     """
-    token = sanitize_token(session_id)
-    return "%s-%s" % (SESSION_NET_PREFIX, token) if token else SESSION_NET_PREFIX
+    return join_tokens(SESSION_NET_PREFIX, session_id, launch_id)
 
 
-def plan_network(merged, base_network, session_id):
+def plan_network(merged, base_network, session_id, launch_id):
     """Network wiring for one anvil launch.
 
     Returns a plan of plain data the launcher applies:
 
-      * `network`         -- the per-session network, derived from `session_id`,
-                             which the launcher creates and tears down. It is
-                             the anvil's primary network, and the one `session`
-                             tongs run on.
+      * `network`         -- the per-session network, named for `session_id` and
+                             `launch_id`, which the launcher creates and tears
+                             down. It is the anvil's primary network, and the
+                             one `session` tongs run on.
       * `extra_networks`  -- pre-existing networks the anvil also joins: the
                              `NETWORK=` escape hatch `base_network`, when set.
       * `session_aliases` -- `[(tong_name, [alias, ...])]` for each network-facing
@@ -47,7 +46,7 @@ def plan_network(merged, base_network, session_id):
     Every launch gets its own per-session network, tongs or not, so anvils of
     different launches never share it.
     """
-    net = session_network_name(session_id)
+    net = session_network_name(session_id, launch_id)
     # Two tongs sharing an alias would resolve nondeterministically on one network.
     # One pass over both lifecycles keeps the winner the first by sorted name.
     session_aliases = []

@@ -23,9 +23,9 @@ _UNSAFE = re.compile(r"[^A-Za-z0-9_.-]+")
 DIGEST_LENGTH = 8
 
 # Characters of repository and of worktree the readable half of a project token
-# keeps. Docker registers a session tong's `<harness>-<hint>-<digest>-tong-<tong>`
+# keeps. Docker registers a session tong's `<harness>-<hint>-<digest>-<launch>-<tong>`
 # as a DNS label, capped at 63 and truncated by nothing downstream; 12 + 1 + 11
-# holds the container name to 42 and leaves 21 for `-tong-<tong>`.
+# holds the container name to 42 and leaves 21 for `-<launch>-<tong>`.
 REPO_HINT_LIMIT = 12
 WORKTREE_HINT_LIMIT = 11
 
@@ -33,6 +33,12 @@ WORKTREE_HINT_LIMIT = 11
 def sanitize_token(name):
     """`name` reduced to docker's characters, runs collapsed and ends trimmed."""
     return _UNSAFE.sub("-", name).strip("-_.")
+
+
+def join_tokens(*parts):
+    """`parts` joined by `-`, each a `sanitize_token`; empty or None parts are left out."""
+    tokens = (sanitize_token(part) for part in parts if part)
+    return "-".join(token for token in tokens if token)
 
 
 def canonical_path(path):
@@ -91,7 +97,7 @@ def project_token(project_dir):
     hints = [dir_hint(resolved, WORKTREE_HINT_LIMIT)]
     if parent != resolved and holds_a_repository(parent):
         hints.insert(0, dir_hint(parent, REPO_HINT_LIMIT))
-    return path_token(resolved, "-".join(hint for hint in hints if hint))
+    return path_token(resolved, join_tokens(*hints))
 
 
 def anvil_container_name(harness, project_dir):

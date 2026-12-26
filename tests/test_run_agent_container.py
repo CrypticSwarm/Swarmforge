@@ -550,8 +550,8 @@ class GeneratedNamesIdentifyOneDirectory(MakeRecipeCase):
     def derived_names(self, name):
         """The docker names the launcher builds out of a container name."""
         return [
-            tongs.session_network_name(name),
-            tongs.session_container_name(name, "github"),
+            tongs.session_network_name(name, "0a1b2c3d"),
+            tongs.session_container_name(name, "github", "0a1b2c3d"),
         ]
 
     def test_same_basename_under_different_parents_gets_distinct_names(self):
@@ -693,7 +693,7 @@ class OtherTargets(RecordingDockerCase):
 
     def test_clean_removes_the_swarmforge_networks_after_the_anvils(self):
         ours = [tongs.shared_network_name(), tongs.shared_network_name("acme-1a2b3c4d"),
-                tongs.session_network_name("claude-proj-1a2b3c4d")]
+                tongs.session_network_name("claude-proj-1a2b3c4d", "0a1b2c3d")]
         theirs = ["bridge", "ollama-net", tongs.shared_network_name() + "x"]
         self.make("clean", "NETWORK=ollama-net", DOCKER_NETWORKS=" ".join(theirs + ours))
         calls = self.docker_calls()
