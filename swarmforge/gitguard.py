@@ -2,7 +2,8 @@
 """Docker mounts that keep the anvil out of a repo's git configuration.
 
 Usage: git-guard --workspace DIR [--target CONTAINER_PATH]...
-                 [--worktree-at CONTAINER_PATH] [--view-mode]
+                 [--worktree-at CONTAINER_PATH] [--plan-at CONTAINER_PATH]
+                 [--view-mode]
 
 Prints one docker `-v` value per line (the caller supplies the `-v` itself), for
 the workspace mounted at each `--target`. No mounts are printed when the
@@ -86,6 +87,15 @@ read-only along with their `.git` pointer files, and `plan/`, when that is a
 repository of its own, read-write at `<target>/plan` with the guard any
 checkout gets.
 
+`--plan-at` mounts the plan repository `layout_plan` finds read-write at that
+container path, with the same guard. At the root that is a second place the
+plan is reachable, and both are guarded. The path is refused when it overlaps
+a target or another mount printed here, is not absolute, or cannot be
+expressed as a docker mount, and so is the plan when a worktree of the layout
+is checked out at or under it, since the plan's guard would leave that
+worktree's `.git` pointer writable. Whatever stops the mount is reported, and
+the launch goes on.
+
 Outside a clone root, everything else in a git dir stays writable -- objects,
 refs, index, logs -- so commits, branches and fetches work as usual. Writes that do land in config
 report `could not write config file ...: Device or resource busy`, which is the
@@ -135,6 +145,7 @@ import os
 import subprocess
 import sys
 
+from swarmforge.mountpath import targets_overlap
 from swarmforge.privatefile import PrivateFileError, user_temp_dir, write_private_file
 
 # Made read-only in every git dir that holds a repository's config and hooks.
@@ -164,10 +175,11 @@ class UsageError(Exception):
 
 
 def parse_args(argv):
-    """Return (workspace, targets, worktree_at, view_mode) from the command line."""
+    """Return (workspace, targets, worktree_at, view_mode, plan_at) from argv."""
     workspace = None
     targets = []
     worktree_at = None
+    plan_at = None
     view_mode = False
     index = 0
     while index < len(argv):
@@ -190,6 +202,12 @@ def parse_args(argv):
             worktree_at = argv[index + 1].rstrip("/") or "/"
             index += 2
             continue
+        if token == "--plan-at":
+            if index + 1 >= len(argv):
+                raise UsageError("--plan-at requires a path argument")
+            plan_at = argv[index + 1].rstrip("/") or "/"
+            index += 2
+            continue
         if token == "--view-mode":
             view_mode = True
             index += 1
@@ -199,7 +217,7 @@ def parse_args(argv):
         raise UsageError("--workspace is required")
     if not targets:
         raise UsageError("at least one --target is required")
-    return workspace, targets, worktree_at, view_mode
+    return workspace, targets, worktree_at, view_mode, plan_at
 
 
 # --- Reading the repo ---------------------------------------------------------
@@ -470,8 +488,7 @@ def plan_repository(workspace, common, warn):
     if default == PLAN or default.startswith(PLAN + "/"):
         reason += " (a default branch named %s is checked out at %s)" % (
             default, os.path.join(workspace, default))
-    warn("%s %s; it is not mounted as the session's repository"
-         % (plan, reason))
+    warn("%s %s; it is not mounted" % (plan, reason))
     return None
 
 
@@ -496,6 +513,28 @@ def workspace_layout(workspace, warn=None):
     report = warn or (lambda message: None)
     workspace = os.path.realpath(workspace)
     return layout_of(workspace, common_git_dir(workspace, report), report)
+
+
+def layout_plan(layout, common, warn):
+    """The plan repository of the clone layout a workspace is part of, or None.
+
+    `layout` is `layout_of` the workspace and `common`, its common git dir. The
+    layout root is the directory holding `common`, so a linked worktree and the
+    root itself find the same `plan/`; at the root, `layout` already answers.
+    Outside a clone layout, or when `plan/` is missing or not a repository of
+    its own, the reason goes to `warn`.
+    """
+    workspace = layout.view
+    if common and not layout.view_read_only:
+        layout = layout_of(os.path.dirname(common), common, warn)
+    if not layout.view_read_only:
+        warn("%s is not part of a clone layout; there is no plan repository "
+             "to mount" % workspace)
+        return None
+    plan = os.path.join(layout.view, PLAN)
+    if layout.repository is None and not os.path.lexists(plan):
+        warn("%s does not exist; there is no plan repository to mount" % plan)
+    return layout.repository
 
 
 def worktree_checkout_pointer(worktree_git_dir):
@@ -691,7 +730,63 @@ def gitdir_records(workspace, common, targets, worktree_at, container_paths,
     return [(container, source) for container in destinations]
 
 
-def build_mounts(workspace, targets, warn=None, worktree_at=None):
+def worktree_in_plan(common, plan, warn):
+    """True if a worktree of `common` is checked out at or under `plan`, reported.
+
+    Read from each worktree's `gitdir` record, counting only a checkout whose
+    pointer file is still there, as the pointer guard does. `swarmforge.worktrees`
+    refuses such a name, but plain `git worktree add` does not.
+    """
+    for worktree in worktree_git_dirs(common):
+        pointer = worktree_checkout_pointer(worktree)
+        if not pointer or not os.path.isfile(pointer):
+            continue
+        checkout = os.path.dirname(pointer)
+        if checkout == plan or is_inside(checkout, plan):
+            warn("%s is a worktree checked out in %s, where the plan's guard "
+                 "would leave its .git pointer writable; the plan repository "
+                 "is not mounted" % (checkout, plan))
+            return True
+    return False
+
+
+def plan_at_free(plan_at, taken, warn):
+    """True if `plan_at` can hold the plan beside the container paths `taken`.
+
+    A refusal is reported.
+    """
+    if not os.path.isabs(plan_at):
+        reason = "is not an absolute path"
+    elif not spellable(plan_at):
+        reason = UNSPELLABLE
+    else:
+        clash = next((path for path in taken if targets_overlap(plan_at, path)),
+                     None)
+        if clash is None:
+            return True
+        reason = "overlaps %s, which the container already mounts" % clash
+    warn("%s %s; the plan repository is not mounted there" % (plan_at, reason))
+    return False
+
+
+def add_plan_mounts(specs, plan, containers, warn):
+    """Add `plan` read-write at each of `containers`, with the checkout guard.
+
+    Of the guard's mounts only plan's own paths are kept, which catches a
+    `plan/.git` swapped after `plan_repository` checked it. A destination
+    already in `specs` keeps the spec it has.
+    """
+    for container in containers:
+        if mountable(container, warn):
+            specs.setdefault(container, "%s:%s" % (plan, container))
+    for spec in build_mounts(plan, containers, warn=warn):
+        source = spec.split(":")[0]
+        if source == plan or is_inside(source, plan):
+            specs.setdefault(spec.split(":")[1], spec)
+
+
+def build_mounts(workspace, targets, warn=None, worktree_at=None,
+                 plan_at=None):
     """Every mount that guards `workspace`'s git configuration.
 
     Each host path is placed at every container path it is reachable from:
@@ -702,6 +797,9 @@ def build_mounts(workspace, targets, warn=None, worktree_at=None):
 
     `worktree_at`, one of `targets`, is where the session starts; a linked
     worktree then also gets its registration restated for that path.
+
+    `plan_at` is a container path for `layout_plan`'s repository, mounted
+    after everything else unless `worktree_in_plan` or `plan_at_free` refuses.
     """
     report = warn or (lambda message: None)
     reported = set()
@@ -715,6 +813,8 @@ def build_mounts(workspace, targets, warn=None, worktree_at=None):
     workspace = os.path.realpath(workspace)
     common = common_git_dir(workspace, warn)
     if common is None:
+        if plan_at:
+            layout_plan(layout_of(workspace, common, warn), common, warn)
         return []
 
     # A git dir outside the workspace is mounted at its own path.
@@ -811,23 +911,19 @@ def build_mounts(workspace, targets, warn=None, worktree_at=None):
             workspace, common, targets, worktree_at, container_paths, warn):
         specs.setdefault(container, "%s:%s:ro" % (source, container))
     if sealed and layout.repository:
-        inner = [os.path.join(target, PLAN) for target in targets]
-        for container in inner:
-            if mountable(container, warn):
-                specs.setdefault(
-                    container, "%s:%s" % (layout.repository, container))
-        for spec in build_mounts(layout.repository, inner, warn=warn):
-            source = spec.split(":")[0]
-            # Catches a `plan/.git` swapped after the check: only plan's own paths.
-            if source == layout.repository \
-                    or is_inside(source, layout.repository):
-                specs.setdefault(spec.split(":")[1], spec)
+        add_plan_mounts(specs, layout.repository,
+                        [os.path.join(target, PLAN) for target in targets], warn)
+    if plan_at:
+        plan_repo = layout_plan(layout, common, warn)
+        if plan_repo and not worktree_in_plan(common, plan_repo, warn) \
+                and plan_at_free(plan_at, list(targets) + list(specs), warn):
+            add_plan_mounts(specs, plan_repo, [plan_at], warn)
     return list(specs.values())
 
 
 def main(argv, out=sys.stdout, err=sys.stderr):
     try:
-        workspace, targets, worktree_at, view_mode = parse_args(argv)
+        workspace, targets, worktree_at, view_mode, plan_at = parse_args(argv)
     except UsageError as exc:
         err.write("git-guard: %s\n" % exc)
         return 2
@@ -841,7 +937,7 @@ def main(argv, out=sys.stdout, err=sys.stderr):
         out.write("%s\n" % ("ro" if read_only else "rw"))
 
     for spec in build_mounts(workspace, targets, warn=warn,
-                             worktree_at=worktree_at):
+                             worktree_at=worktree_at, plan_at=plan_at):
         out.write("%s\n" % spec)
     return 0
 

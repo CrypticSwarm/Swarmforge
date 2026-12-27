@@ -922,7 +922,8 @@ class CommandLine(GuardCase):
     def test_missing_arguments_are_a_usage_error(self):
         for argv in ([], ["--workspace", "/x"], ["--target", "/workspace"],
                      ["--workspace"], ["--bogus"],
-                     ["--workspace", "/x", "--target", "/w", "--worktree-at"]):
+                     ["--workspace", "/x", "--target", "/w", "--worktree-at"],
+                     ["--workspace", "/x", "--target", "/w", "--plan-at"]):
             code, out, err = self._main(argv)
             self.assertEqual(code, 2, argv)
             self.assertEqual(out, "")
