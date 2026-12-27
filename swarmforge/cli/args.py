@@ -1,9 +1,25 @@
-"""Argument types, option groups and notes the subcommand modules share."""
+"""Argument types, option groups and notes the subcommand modules share.
+
+Shell completion answers with a kind: WORDS for the candidate words it
+gives, FILES or DIRECTORIES for the shell's own file or directory completion.
+An argument's `completer` attribute, FILES or DIRECTORIES, picks that kind
+for its value.
+"""
 
 import argparse
+import os
 import sys
 
 from swarmforge import harness
+
+WORDS = "words"
+FILES = "files"
+DIRECTORIES = "dirs"
+
+
+def entry_point(checkout):
+    """The `bin/swarmforge` of `checkout`."""
+    return os.path.join(checkout, "bin", "swarmforge")
 
 
 def note(message):
@@ -42,7 +58,7 @@ def configure_opening_message(parser):
     message.add_argument("-m", "--message", metavar="TEXT", type=nonempty,
                          help="Start the harness with TEXT as its opening prompt")
     message.add_argument("--message-file", metavar="FILE", type=nonempty,
-                         help="Start the harness with FILE's text as its opening prompt")
+                         help="Start the harness with FILE's text as its opening prompt").completer = FILES
     return message
 
 
@@ -50,10 +66,10 @@ def configure_readiness(parser, harness_help):
     """Register checkout, project, org, and harness options for setup checks."""
     parser.add_argument(
         "--checkout", type=nonempty,
-        help="Swarmforge checkout (default: entry point's checkout)")
+        help="Swarmforge checkout (default: entry point's checkout)").completer = DIRECTORIES
     parser.add_argument(
         "--project", type=nonempty, default=".",
-        help="Project directory (default: current directory)")
+        help="Project directory (default: current directory)").completer = DIRECTORIES
     parser.add_argument("--harness", action="append", choices=harness.names(),
                         help=harness_help)
     configure_org(parser, "Org a launch would use")

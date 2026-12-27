@@ -15,7 +15,7 @@ import os
 
 from swarmforge import orgs, worktrees
 
-from .args import nonempty, note
+from .args import DIRECTORIES, nonempty, note
 
 
 def configure(parser):
@@ -24,7 +24,7 @@ def configure(parser):
     parser.add_argument(
         "path", metavar="PATH", nargs="?", type=nonempty,
         help="directory to create; defaults to the name git would pick "
-             "for URL")
+             "for URL").completer = DIRECTORIES
     parser.add_argument(
         "--branch", metavar="NAME", type=nonempty,
         help="branch to check out, instead of the remote's default")

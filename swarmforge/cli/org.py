@@ -5,7 +5,7 @@ import os
 
 from swarmforge import orgs
 
-from .args import nonempty
+from .args import DIRECTORIES, nonempty
 
 ADD_DESCRIPTION = """\
 List the repository holding PATH in org ORG, and print `NAME: ROOT`.
@@ -78,7 +78,7 @@ def configure(parser):
     creator.set_defaults(org_action=None)
     creator.add_argument("--name", required=True, type=nonempty, help="org name")
     creator.add_argument("--path", metavar="ORG_ROOT", type=nonempty,
-                         help="the org config checkout, stored as root")
+                         help="the org config checkout, stored as root").completer = DIRECTORIES
     creator.add_argument("--data-dir", metavar="HARNESS[=DIR]", type=_data_dir,
                          action="append", default=[],
                          help="give HARNESS the org's own data dir (repeatable)")
@@ -92,7 +92,7 @@ def configure(parser):
     whicher = _add_parser(subjects, "which", WHICH_DESCRIPTION)
     whicher.set_defaults(org_action=None)
     whicher.add_argument("path", metavar="PATH", nargs="?", default=".",
-                         type=nonempty, help="directory to resolve (default: .)")
+                         type=nonempty, help="directory to resolve (default: .)").completer = DIRECTORIES
     repo = subjects.add_parser("repo", help="Add or remove the repos an org lists.")
     actions = repo.add_subparsers(dest="org_action", metavar="ACTION",
                                   required=True)
@@ -101,7 +101,7 @@ def configure(parser):
                        help="org to edit")
     adder.add_argument("path", metavar="PATH", nargs="?", default=".",
                        type=nonempty,
-                       help="any directory inside the repository (default: .)")
+                       help="any directory inside the repository (default: .)").completer = DIRECTORIES
     adder.add_argument(
         "--name", metavar="NAME", type=nonempty,
         help="repo name, instead of the root's directory name")

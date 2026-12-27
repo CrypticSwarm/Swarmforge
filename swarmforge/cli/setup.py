@@ -15,7 +15,7 @@ from pathlib import Path
 
 from swarmforge import doctor, harness
 
-from .args import configure_readiness
+from .args import configure_readiness, entry_point
 
 
 def configure(parser):
@@ -116,5 +116,5 @@ def run(options):
     org = ["--org", options.org] if options.org else []
     for name in selected:
         print(shlex.join(["cd", str(project)]) + " && "
-              + shlex.join([str(checkout / "bin/swarmforge"), "launch", name, *org]))
+              + shlex.join([entry_point(checkout), "launch", name, *org]))
     return report.exit_code
