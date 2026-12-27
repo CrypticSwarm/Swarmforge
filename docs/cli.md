@@ -190,7 +190,18 @@ eval "$(swarmforge completion bash)"     # in ~/.bashrc
 TAB then completes subcommands at every level, such as `worktree new` and `org repo add`, the options of the subcommand being typed, and the values an argument takes: harness names for `launch` and `--harness`, and paths for path arguments, such as `init PATH` or `--message-file`, with bash's own quoting and `~`.
 An option already given is not offered again unless it repeats, such as `--harness`, and `--opt=value` completes the value after the `=`.
 Once make's or a tong's own arguments begin, past `launch HARNESS --` or `run TONG`, it completes file names.
-The script runs the checkout's own `bin/swarmforge` by its absolute path, so it works without that being on `PATH`; an argument such as a URL or a new worktree's NAME completes nothing.
+The script runs the checkout's own `bin/swarmforge` by its absolute path, so it works without that being on `PATH`; an argument such as a URL or `-m TEXT` completes nothing.
+
+Some values complete from what is on disk, read at each TAB:
+
+- `worktree close NAME`: the layout's linked worktrees that `close` takes, less the default branch's.
+- `worktree new NAME`: the layout's local branches that no worktree has checked out and `new` can place; `--from REF`: its local branches, remote-tracking branches and tags, less symbolic refs such as `origin/HEAD`.
+- `--org` and `org show NAME`: the org names, from the org files' names, so an org whose file does not load is still offered.
+- `tmux open --org ORG REPO...`: the repos ORG lists; without `--org`, directories.
+- `org repo remove --org ORG NAME`: the repos ORG lists; without `--org`, which NAME needs, nothing.
+- `run TONG`: the runnable tongs `swarmforge run` lists, from the same layers and `--org`.
+
+These only read files and run read-only git; where they cannot answer, such as outside a layout or for an unknown org, nothing is offered.
 Path completion needs bash 4 or later; under bash 3.2, the macOS default, path arguments complete nothing.
 
 ## Running a harness from a worktree
