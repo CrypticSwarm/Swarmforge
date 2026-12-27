@@ -17,6 +17,7 @@ Computed with `:=`, which ignores an exported value. A command-line assignment s
 | `SWARMFORGE_DIR` | the directory holding the `Makefile`, which every checkout-relative default derives from |
 | `PROJECT_NAME` | the repository, the worktree and a digest of `PROJECT_DIR` resolved, which [names the container](make-targets.md#container-names) |
 | `UID` `GID` | `id -u` and `id -g`, so session files come out owned by you |
+| `PLAN_MOUNT` | `/plan`, where `MOUNT_PLAN` mounts the plan repository |
 | `WORKSPACE_MOUNT` | `/workspace`, named by the entrypoint, the layer env, and the [git-dir guard](../git-guard.md) alike |
 | `ANVIL_HOME` | `/home/anvil`, hardcoded again in `anvil/entrypoint.sh` |
 
@@ -32,6 +33,7 @@ Read by every `run_<harness>` target.
 | `TIMEZONE` | the host's zone | Arrives as `TZ`. The default is read from the host: `TZ`, the `/etc/localtime` link or `/etc/timezone`, else `Etc/UTC`. A name with no file under `/usr/share/zoneinfo` keeps the image default and warns on stderr. |
 | `NETWORK` | empty | An extra pre-existing docker network the anvil joins, such as one a host service like Ollama is reachable on. The anvil always runs on a network of its own, which no other anvil joins. You create and remove this one; `make clean` leaves it alone. `test-skills` runs on it when set, and on docker's default bridge otherwise. |
 | `NO_PROMPT` | empty | Non-empty passes `--no-prompt` to the launcher, so a workspace tong that needs [approval](../tongs/approval.md) refuses the launch instead of asking. |
+| `MOUNT_PLAN` | empty | Non-empty passes `--plan-at $(PLAN_MOUNT)` to the [git-dir guard](../git-guard.md), which mounts the clone layout's `plan/` repository read-write at `/plan` with its guard, or says why it cannot and lets the launch go ahead. [`swarmforge launch --plan`](../cli.md#launching-a-harness) sets it. |
 | `OPENING_MESSAGE_FILE` | empty | A file whose text the harness starts with as its opening prompt. Passed to the launcher as `--opening-message`, which mounts it read-only into the anvil; only the path is on any command line. The launcher refuses a file over 64 KiB, not UTF-8, or holding a NUL byte before anything starts. [`swarmforge launch -m` or `--message-file`](../cli.md#launching-a-harness) sets it to a new private copy of the message, and `--message-copy` to the private copy it names. Afterwards the launcher removes the file only when it sits in your own `swarmforge-opening-message-<uid>` directory under the system temp dir, where those copies go. |
 | `SWARMFORGE_REPO_SLUG` | empty | The path under `/repos` the workspace mounts at; empty derives it from the remote URL, then the basename. Slug-mounting harnesses only, not `run_opencode`. |
 | `SWARMFORGE_REMOTE_NAME` | `origin` | Which remote's URL the slug comes from. |
