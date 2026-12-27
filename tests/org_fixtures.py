@@ -8,6 +8,9 @@ from git_fixtures import LayoutCase
 
 from swarmforge import orgs
 
+# The tong layer directories an environment can set instead of their defaults.
+LAYER_ENV = {orgs.ORG_ASSETS_ENV, orgs.REPO_TONGS_ENV}
+
 
 class OrgCase(LayoutCase):
     """A user layer in the scratch directory, with orgs written into it.

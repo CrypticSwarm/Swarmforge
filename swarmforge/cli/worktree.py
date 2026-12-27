@@ -102,7 +102,8 @@ def configure(parser):
         formatter_class=argparse.RawDescriptionHelpFormatter)
     new.add_argument(
         "name", metavar="NAME", type=nonempty,
-        help="the branch, and the worktree's directory under the layout root")
+        help="the branch, and the worktree's directory under the layout root"
+    ).completer = _unchecked_out_branches
     new.add_argument(
         "--harness", choices=harness.names(),
         help="run `swarmforge launch HARNESS` in the window")
@@ -112,7 +113,8 @@ def configure(parser):
         help="Start the harness with tmux buffer BUFFER's text, deleting the buffer")
     new.add_argument(
         "--from", dest="start", metavar="REF", type=start_point,
-        help="where a new branch starts (default: the default branch)")
+        help="where a new branch starts (default: the default branch)"
+    ).completer = _start_points
     placement = new.add_mutually_exclusive_group()
     placement.add_argument(
         "-d", "--detach", action="store_true",
@@ -126,7 +128,8 @@ def configure(parser):
         formatter_class=argparse.RawDescriptionHelpFormatter)
     close.add_argument(
         "name", metavar="NAME", type=nonempty,
-        help="the worktree's directory under the layout root")
+        help="the worktree's directory under the layout root"
+    ).completer = _closable_worktrees
     close.add_argument(
         "--force", action="store_true",
         help="remove the worktree even with changes or untracked files")
@@ -151,6 +154,39 @@ def clone_layout(path):
         "%s is not a layout built by `swarmforge clone` or `init`, so it "
         "has no place for worktrees beside it; clone it with "
         "`swarmforge clone`" % repository.root)
+
+
+def _unchecked_out_branches(parsed):
+    """A completer of the layout's local branches that no worktree has and `new` can place."""
+    repository = clone_layout(os.getcwd())
+    taken = {entry.branch for entry in repository.worktrees}
+    return [branch for branch in worktrees.ref_names(
+                repository.git_dir, "refname:lstrip=2", "refs/heads")
+            if branch not in taken and worktrees.usable_worktree_name(branch)
+            and not worktrees.in_plan_slot(branch)]
+
+
+def _start_points(parsed):
+    """A completer of the layout's local branches, remote-tracking branches and tags."""
+    return worktrees.ref_names(clone_layout(os.getcwd()).git_dir, "refname:short",
+                               "refs/heads", "refs/remotes", "refs/tags")
+
+
+def _is_default_worktree(default, name, registered):
+    """Whether worktree `name`, registered as `registered`, is default branch `default`'s."""
+    return default in (registered.branch, name)
+
+
+def _closable_worktrees(parsed):
+    """A completer of the NAMEs `close` takes: usably named linked worktrees, but the default branch's."""
+    repository = clone_layout(os.getcwd())
+    default = worktrees.local_default_branch(repository.git_dir)
+    root = os.path.realpath(repository.root)
+    named = [(os.path.relpath(os.path.realpath(entry.path), root), entry)
+             for entry in repository.worktrees[1:]]
+    return [name for name, entry in named
+            if worktrees.usable_worktree_name(name)
+            and not _is_default_worktree(default, name, entry)]
 
 
 def check_out(git_dir, name, path, start):
@@ -389,7 +425,7 @@ def close_action(options):
         raise worktrees.LayoutError("%s is not a worktree of %s"
                                     % (path, place.repository.root))
     default = worktrees.local_default_branch(place.repository.git_dir)
-    if default in (registered.branch, options.name):
+    if _is_default_worktree(default, options.name, registered):
         raise worktrees.LayoutError(
             "%s is the default branch %s's worktree, which stays checked out"
             % (path, default))

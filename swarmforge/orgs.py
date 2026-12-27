@@ -298,11 +298,16 @@ def get(env, name):
     return _require_org(env, load_all(orgs_dir(env)), name)
 
 
-def load_all(directory):
-    """Every org in `directory` by name; {} when it does not exist.
+def load_one(env, name):
+    """The org `name` as `get` finds it, reading no other org's file."""
+    return load(name, _require_org(env, org_files(orgs_dir(env)), name))
 
-    Files are found as `yamlite.definition_files` finds tongs; one invalid
-    file, or one name in two files, fails the whole load.
+
+def org_files(directory):
+    """Each org file in `directory` by org name, unread; {} when it does not exist.
+
+    Files are found as `yamlite.definition_files` finds tongs; one name in
+    two files is an OrgError.
     """
     try:
         files = yamlite.definition_files(directory)
@@ -310,13 +315,18 @@ def load_all(directory):
         return {}
     except OSError as exc:
         raise OrgError("%s: %s" % (directory, exc.strerror or exc))
-    orgs = {}
+    found = {}
     for name, path in files:
-        if name in orgs:
+        if name in found:
             raise OrgError("%s: org %s is also defined by %s"
-                           % (path, name, orgs[name].file))
-        orgs[name] = load(name, path)
-    return orgs
+                           % (path, name, found[name]))
+        found[name] = path
+    return found
+
+
+def load_all(directory):
+    """Every org `org_files` finds in `directory`, by name; one invalid file fails the whole load."""
+    return {name: load(name, path) for name, path in org_files(directory).items()}
 
 
 def _repository_checkouts(path):

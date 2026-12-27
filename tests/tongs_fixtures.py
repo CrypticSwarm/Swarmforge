@@ -10,7 +10,16 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
+from harness_fixtures import write_file
+
 from swarmforge import tongs
+
+
+RUN_TONG = "lifecycle: run\nimage: x\n"
+
+
+SHARED_TONG = ("lifecycle: shared\nimage: x\ninterface:\n  kind: none\n"
+               "readiness:\n  mode: none\n")
 
 
 GITHUB_TONG = """\
@@ -68,3 +77,8 @@ readiness:
 
 def def_of(text):
     return tongs.load_yaml(text)
+
+
+def write_tong(directory, name, text):
+    """Write tong `name`'s definition `text` into the layer `directory`."""
+    write_file(os.path.join(directory, name + ".yaml"), text)

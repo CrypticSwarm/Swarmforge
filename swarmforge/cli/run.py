@@ -42,7 +42,8 @@ def configure(parser):
     configure_org(parser, "Org whose tongs to use")
     configure_no_prompt(parser)
     parser.add_argument("tong", nargs="?", metavar="TONG",
-                        help="Tong to run; omit it to list the runnable ones")
+                        help="Tong to run; omit it to list the runnable ones"
+                        ).completer = _runnable_names
     parser.add_argument("args", nargs=argparse.REMAINDER, metavar="ARGS",
                         help="Arguments for the tong")
 
@@ -66,6 +67,12 @@ def layer_dirs(cwd, env, checkout, org=None):
     return workspace, orgs.tong_layer_dirs(env, root, checkout, workspace)
 
 
+def _runnable_names(parsed):
+    """A completer of the tongs `run` with no TONG lists."""
+    _, layers = layer_dirs(os.getcwd(), os.environ, parsed.checkout, parsed.org)
+    return sorted(tongs.discover_split(layers)[1])
+
+
 def exit_status(rc):
     """`rc` as a shell reports it: a client killed by signal n gives 128 + n."""
     return 128 - rc if rc < 0 else rc
@@ -76,7 +83,7 @@ def run(options):
     env = os.environ
     cwd = os.getcwd()
     workspace, layers = layer_dirs(cwd, env, options.checkout, options.org)
-    _, runnable = tongs.split_run_tongs(tongs.merge_tongs(tongs.discover(layers)))
+    _, runnable = tongs.discover_split(layers)
     if options.tong is None:
         for name in sorted(runnable):
             print("%s\t%s" % (tongs.printable(name), runnable[name]["source"]))

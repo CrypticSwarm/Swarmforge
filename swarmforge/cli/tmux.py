@@ -6,7 +6,7 @@ import sys
 
 from swarmforge import orgs, tmux, worktrees
 
-from .args import DIRECTORIES, nonempty
+from .args import DIRECTORIES, nonempty, org_names, org_repos
 
 OPEN_DESCRIPTION = """\
 Open the repository holding PATH as a tmux session, one window per worktree.
@@ -35,7 +35,7 @@ def configure(parser):
     opener.add_argument(
         "targets", metavar="PATH | REPO", nargs="*", type=nonempty,
         help="any directory inside the repository, defaulting to the current "
-             "one; with --org, repo names").completer = DIRECTORIES
+             "one; with --org, repo names").completer = _targets
     naming = opener.add_mutually_exclusive_group()
     naming.add_argument(
         "--name", metavar="NAME", type=nonempty,
@@ -43,10 +43,15 @@ def configure(parser):
              "directory name")
     naming.add_argument(
         "--org", metavar="NAME", type=nonempty,
-        help="open the repos org NAME lists instead of PATH")
+        help="open the repos org NAME lists instead of PATH").completer = org_names
     opener.add_argument(
         "-d", "--detach", action="store_true",
         help="set the sessions up without switching, and print their names")
+
+
+def _targets(parsed):
+    """A completer of the org's repo names with --org, else of directories."""
+    return org_repos(parsed.org) if parsed.org else DIRECTORIES
 
 
 def session_naming(resolution):

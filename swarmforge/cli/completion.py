@@ -13,7 +13,7 @@ import contextlib
 import io
 import shlex
 
-from .args import FILES, WORDS, entry_point
+from .args import DIRECTORIES, FILES, WORDS, entry_point
 
 HIDDEN = "__complete"
 BREAKS = frozenset("=:")
@@ -48,19 +48,22 @@ def run(options):
     return 0
 
 
-def _values(action, prefix):
-    """`(kind, words)` for `action`'s value."""
+def _values(action, prefix, parsed):
+    """`(kind, words)` for `action`'s value, the words starting with `prefix`."""
     completer = getattr(action, "completer", None)
-    if completer:
+    if callable(completer):
+        completer = completer(parsed)
+    if completer in (FILES, DIRECTORIES):
         return completer, []
-    return WORDS, [word for word in map(str, action.choices or ()) if word.startswith(prefix)]
+    words = (action.choices or ()) if completer is None else completer
+    return WORDS, [word for word in map(str, words) if word.startswith(prefix)]
 
 
 class _Walk:
     """How far the words before the one being completed got through the parsers.
 
     An option reads one value word, whatever its nargs. After `--` every word
-    is a positional.
+    is a positional. `parsed` is the Namespace a completer is handed.
     """
 
     def __init__(self, parser):
@@ -68,6 +71,7 @@ class _Walk:
         self.pending = None
         self.dashed = False
         self.rest = False
+        self.parsed = argparse.Namespace()
         self.enter(parser)
 
     def enter(self, parser):
@@ -75,11 +79,16 @@ class _Walk:
         self.positionals = [action for action in parser._actions
                             if not action.option_strings]
         self.filled = 0
+        for action in parser._actions:
+            if action.default is not argparse.SUPPRESS:
+                setattr(self.parsed, action.dest, action.default)
+        vars(self.parsed).update(parser._defaults)
 
     def take(self, word):
         if self.rest:
             return
         if self.pending is not None:
+            setattr(self.parsed, self.pending.dest, word)
             self.pending = None
         elif self.dashed or word == "-" or not word.startswith("-"):
             self.argument(word)
@@ -98,8 +107,12 @@ class _Walk:
         if action is None:
             return
         self.seen.add(action)
-        if action.nargs != 0 and value is None:
+        if action.nargs == 0:
+            return
+        if value is None:
             self.pending = action
+        else:
+            setattr(self.parsed, action.dest, value)
 
     def argument(self, word):
         if not self.positionals:
@@ -134,21 +147,22 @@ class _Walk:
         if self.rest:
             return FILES, []
         if self.pending is not None:
-            return _values(self.pending, word)
+            return _values(self.pending, word, self.parsed)
         if word.startswith("-") and not self.dashed:
             action, value = self.split_option(word)
             if value is None:
                 return WORDS, self.options(word)
             if action is None or action.nargs == 0:
                 return WORDS, []
-            kind, found = _values(action, value)
+            kind, found = _values(action, value, self.parsed)
             return kind, [word[:len(word) - len(value)] + each for each in found]
         action = self.positionals[0] if self.positionals else None
-        if self.dashed and (action is None or action.nargs == argparse.ZERO_OR_MORE):
-            return getattr(action, "completer", FILES), []
+        if self.dashed and (action is None or action.nargs == argparse.ZERO_OR_MORE) \
+                and getattr(action, "completer", None) is None:
+            return FILES, []
         if action is None:
             return WORDS, []
-        return _values(action, word)
+        return _values(action, word, self.parsed)
 
 
 def _rejoined(words):
