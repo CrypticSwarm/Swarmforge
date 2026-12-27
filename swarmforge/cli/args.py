@@ -3,14 +3,18 @@
 Shell completion answers with a kind: WORDS for the candidate words it
 gives, FILES or DIRECTORIES for the shell's own file or directory completion.
 An argument's `completer` attribute, FILES or DIRECTORIES, picks that kind
-for its value.
+for its value. It may instead be a callable taking an argparse Namespace of
+what the command line holds so far, each entered parser's defaults overlaid
+with the option values given, unconverted; it returns FILES, DIRECTORIES or
+the candidate words, which completion then narrows to the typed prefix. A
+completer only reads, running nothing but read-only git.
 """
 
 import argparse
 import os
 import sys
 
-from swarmforge import harness
+from swarmforge import harness, orgs
 
 WORDS = "words"
 FILES = "files"
@@ -38,11 +42,22 @@ def nonempty(value):
     return value
 
 
+def org_names(parsed):
+    """A completer of org names, from file names alone, so a broken file hides no other org."""
+    return sorted(filter(orgs.valid_name, orgs.org_files(orgs.orgs_dir())))
+
+
+def org_repos(name):
+    """The repos org `name` lists, reading only its own file."""
+    return list(orgs.load_one(os.environ, name).repos)
+
+
 def configure_org(parser, help_prefix):
     """Register `--org NAME`, which picks the org instead of resolving it."""
     parser.add_argument(
         "--org", type=nonempty,
-        help=help_prefix + " (default: SWARMFORGE_ORG, else the org listing this repo)")
+        help=help_prefix + " (default: SWARMFORGE_ORG, else the org listing this repo)"
+    ).completer = org_names
 
 
 def configure_no_prompt(parser):

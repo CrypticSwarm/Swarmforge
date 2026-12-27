@@ -16,18 +16,59 @@ REPO_ROOT = os.path.dirname(HERE)
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
+from git_fixtures import git
+from harness_fixtures import ORG_VARIABLES
+from org_fixtures import LAYER_ENV, OrgCase
+from tongs_fixtures import RUN_TONG, SHARED_TONG, write_tong
+
 from swarmforge import cli, harness
 from swarmforge.cli import completion
 from swarmforge.cli.args import DIRECTORIES, FILES, WORDS
 
 
-class CompleteTests(unittest.TestCase):
-    """`complete` over the real parser; each case is (words, (kind, candidates))."""
+class DiskCase(OrgCase):
+    """Completion run from an empty directory, with an empty user layer and no org picked."""
+
+    def setUp(self):
+        super().setUp()
+        for key in ORG_VARIABLES | LAYER_ENV:
+            os.environ.pop(key, None)
+        os.environ["GIT_CEILING_DIRECTORIES"] = self.tmp
+        self.checkout = self.path("sf")
+        self.chdir(self.tmp)
+        self.out = io.StringIO()
+        self.err = io.StringIO()
+
+    def main(self, argv, checkout=None):
+        """`cli.main(argv)`'s exit code, its output in `self.out`; asserts no stderr."""
+        process_err = io.StringIO()
+        with mock.patch.object(sys, "stderr", process_err):
+            code = cli.main(argv, out=self.out, err=self.err,
+                            checkout=checkout or self.checkout)
+        self.assertEqual(process_err.getvalue() + self.err.getvalue(), "")
+        return code
+
+    def complete(self, *words):
+        return completion.complete(cli.build_parser(self.checkout), words)
 
     def check(self, cases):
         for words, expected in cases:
             with self.subTest(words=words):
-                self.assertEqual(completion.complete(cli.build_parser(), words), expected)
+                self.assertEqual(self.complete(*words), expected)
+
+    def words(self, cases):
+        """Check each (words, candidates) of cases, all of kind WORDS."""
+        self.check([(words, (WORDS, found)) for words, found in cases])
+
+    def silent(self, *words):
+        """Assert completing `words` writes nothing, to the shell or to stderr."""
+        self.out = io.StringIO()
+        self.assertEqual(self.main([completion.HIDDEN, *words]), 0)
+        self.assertEqual(self.out.getvalue(), "")
+
+
+class CompleteTests(DiskCase):
+    """`complete` over the real parser; each case is (words, (kind, candidates))."""
 
     def test_subcommands_complete_at_every_level(self):
         self.check([
@@ -52,7 +93,7 @@ class CompleteTests(unittest.TestCase):
     def test_an_option_value_is_consumed_rather_than_taken_as_positional(self):
         self.check([
             (["launch", "--org", "opencode", "op"], (WORDS, ["opencode"])),
-            (["worktree", "new", "--from", "main", ""], (WORDS, [])),
+            (["clone", "--branch", "main", ""], (WORDS, [])),
         ])
 
     def test_choices_complete_a_positional_and_an_options_value(self):
@@ -79,7 +120,7 @@ class CompleteTests(unittest.TestCase):
 
     def test_an_argument_with_neither_choices_nor_completer_completes_nothing(self):
         self.check([(words, (WORDS, [])) for words in [
-            ["clone", ""], ["worktree", "new", ""], ["launch", "-m", ""]]])
+            ["clone", ""], ["clone", "--branch", ""], ["launch", "-m", ""]]])
 
     def test_bash_splits_at_equals_and_colons_are_put_back(self):
         self.check([
@@ -95,7 +136,7 @@ class CompleteTests(unittest.TestCase):
         self.check([
             (["launch", "--", "op"], (WORDS, ["opencode"])),
             (["launch", "--", "-"], (WORDS, [])),
-            (["worktree", "new", "--", ""], (WORDS, [])),
+            (["clone", "--", ""], (WORDS, [])),
             (["run", "--", ""], (WORDS, [])),
             (["run", "--", "npm", "-"], (FILES, [])),
             (["tmux", "open", "--", ""], (DIRECTORIES, [])),
@@ -112,18 +153,123 @@ class CompleteTests(unittest.TestCase):
         ])
 
 
-class EntryTests(unittest.TestCase):
+class WorktreeValueTests(DiskCase):
+    """A clone of main, topic and release with tag v1, completed from main.
+
+    Worktrees main, feature/x, and away and dots at `<root>/../away` and
+    `<root>/..x`; branches spare, plan/notes and odd+name unchecked-out.
+    """
+
     def setUp(self):
-        self.out = io.StringIO()
-        self.err = io.StringIO()
+        super().setUp()
+        root = self.path("repo")
+        main = self.clone(self.origin(), root)
+        self.git_dir = os.path.join(root, ".git")
+        for branch, path in (("feature/x", "feature/x"), ("away", "../away"),
+                             ("dots", "..x")):
+            git(self.git_dir, "worktree", "add", "-q", "-b", branch,
+                os.path.join(root, path))
+        for branch in ("spare", "plan/notes", "odd+name"):
+            git(self.git_dir, "branch", branch)
+        git(self.git_dir, "tag", "v1")
+        self.chdir(main)
 
-    def main(self, argv, checkout=None):
-        process_err = io.StringIO()
-        with mock.patch.object(sys, "stderr", process_err):
-            code = cli.main(argv, out=self.out, err=self.err, checkout=checkout)
-        self.assertEqual(process_err.getvalue() + self.err.getvalue(), "")
-        return code
+    def test_close_offers_linked_worktrees_it_takes_but_the_default_branchs(self):
+        self.words([
+            (["worktree", "close", ""], ["feature/x"]),
+            (["worktree", "close", "--force", "f"], ["feature/x"]),
+            (["worktree", "close", "m"], []),
+        ])
 
+    def test_new_offers_the_branches_no_worktree_has_that_it_can_place(self):
+        self.words([(["worktree", "new", ""], ["spare"])])
+
+    def test_from_offers_branches_remote_branches_and_tags_but_origin_head(self):
+        self.words([
+            (["worktree", "new", "x", "--from", ""],
+             ["away", "dots", "feature/x", "main", "odd+name", "plan/notes",
+              "spare", "origin/main", "origin/release", "origin/topic", "v1"]),
+            (["worktree", "new", "--from=origin/"],
+             ["--from=origin/main", "--from=origin/release", "--from=origin/topic"]),
+        ])
+
+    def test_outside_a_layout_nothing_is_offered(self):
+        plain = self.path("plain")
+        os.makedirs(plain)
+        git(plain, "init", "-q")
+        for path in (plain, self.tmp):
+            self.chdir(path)
+            for words in (["worktree", "close", ""], ["worktree", "new", ""],
+                          ["worktree", "new", "--from", ""]):
+                with self.subTest(path=path, words=words):
+                    self.silent(*words)
+
+
+class OrgValueTests(DiskCase):
+    """Orgs acme (repos api, web) and corp (repo lib, with an org tong
+    layer), and a user and a repo layer of tongs."""
+
+    def setUp(self):
+        super().setUp()
+        self.api = self.path("api")
+        os.makedirs(self.api)
+        self.write("acme.yaml", "repos:\n  api: %s\n  web: %s\n"
+                   % (self.api, self.path("web")))
+        self.write("corp.yml", "root: %s\nrepos:\n  lib: %s\n"
+                   % (self.path("corp"), self.path("lib")))
+        write_tong(self.path("assets", "tongs"), "pulumi", RUN_TONG)
+        write_tong(self.path("assets", "tongs"), "npm", SHARED_TONG)
+        write_tong(os.path.join(self.checkout, "tongs"), "terraform", RUN_TONG)
+        write_tong(self.path("corp", ".swarmforge", "tongs"), "deploy", RUN_TONG)
+
+    def test_org_options_and_org_show_offer_the_org_files_names(self):
+        self.words([(words, ["acme", "corp"]) for words in (
+            ["org", "show", ""], ["launch", "--org", ""], ["doctor", "--org", ""],
+            ["clone", "--org", ""],
+            ["run", "--org", ""], ["org", "repo", "add", "--org", ""],
+            ["org", "repo", "remove", "--org", ""], ["tmux", "open", "--org", ""])]
+            + [(["org", "show", "c"], ["corp"]), (["run", "--org=a"], ["--org=acme"])])
+
+    def test_a_broken_org_file_still_names_its_org_but_an_invalid_name_none(self):
+        self.write("broken.yaml", "bogus: 1\n")
+        self.write("not_an_org.yaml", "")
+        self.words([(["org", "show", ""], ["acme", "broken", "corp"]),
+                    (["tmux", "open", "--org", "acme", ""], ["api", "web"])])
+
+    def test_tmux_open_offers_the_repos_of_org_or_else_directories(self):
+        self.check([
+            (["tmux", "open", "--org", "acme", ""], (WORDS, ["api", "web"])),
+            (["tmux", "open", "--org=acme", "api", "w"], (WORDS, ["web"])),
+            (["tmux", "open", "--org", "corp", "--", ""], (WORDS, ["lib"])),
+            (["tmux", "open", ""], (DIRECTORIES, [])),
+        ])
+
+    def test_repo_remove_offers_the_repos_of_org_and_without_it_none(self):
+        self.chdir(self.api)
+        self.words([
+            (["org", "repo", "remove", "--org", "corp", ""], ["lib"]),
+            (["org", "repo", "remove", "--org=acme", "w"], ["web"]),
+            (["org", "repo", "remove", ""], []),
+        ])
+
+    def test_run_offers_the_runnable_tongs_of_the_layers_run_lists(self):
+        self.words([
+            (["run", ""], ["pulumi", "terraform"]),
+            (["run", "--org", "corp", ""], ["deploy", "pulumi", "terraform"]),
+            (["run", "--no-prompt", "--org=corp", "d"], ["deploy"]),
+        ])
+
+    def test_an_unknown_or_broken_org_offers_nothing(self):
+        self.write("broken.yaml", "bogus: 1\n")
+        for words in (["tmux", "open", "--org", "nope", ""],
+                      ["tmux", "open", "--org", "broken", ""],
+                      ["org", "repo", "remove", "--org", "nope", ""],
+                      ["run", "--org", "nope", ""]):
+            with self.subTest(words=words):
+                self.silent(*words)
+
+
+class EntryTests(DiskCase):
     def test_hidden_entry_prints_the_kind_then_a_candidate_per_line(self):
         self.assertEqual(self.main(["__complete", "doctor", "--harness", "c"]), 0)
         self.assertEqual(self.out.getvalue(), "words\nclaude\ncodex\n")

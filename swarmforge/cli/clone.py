@@ -15,7 +15,7 @@ import os
 
 from swarmforge import orgs, worktrees
 
-from .args import DIRECTORIES, nonempty, note
+from .args import DIRECTORIES, nonempty, note, org_names
 
 
 def configure(parser):
@@ -30,7 +30,7 @@ def configure(parser):
         help="branch to check out, instead of the remote's default")
     parser.add_argument(
         "--org", metavar="NAME", type=nonempty,
-        help="org to list the new repository in, named for PATH")
+        help="org to list the new repository in, named for PATH").completer = org_names
 
 
 def run(options):

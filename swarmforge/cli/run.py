@@ -42,7 +42,8 @@ def configure(parser):
     configure_org(parser, "Org whose tongs to use")
     configure_no_prompt(parser)
     parser.add_argument("tong", nargs="?", metavar="TONG",
-                        help="Tong to run; omit it to list the runnable ones")
+                        help="Tong to run; omit it to list the runnable ones"
+                        ).completer = _runnable_names
     parser.add_argument("args", nargs=argparse.REMAINDER, metavar="ARGS",
                         help="Arguments for the tong")
 
@@ -64,6 +65,12 @@ def layer_dirs(cwd, env, checkout, org=None):
     workspace = top_level(cwd)
     root = orgs.org_root(orgs.resolve(cwd, env, name=org), env)
     return workspace, orgs.tong_layer_dirs(env, root, checkout, workspace)
+
+
+def _runnable_names(parsed):
+    """A completer of the tongs `run` with no TONG lists."""
+    _, layers = layer_dirs(os.getcwd(), os.environ, parsed.checkout, parsed.org)
+    return sorted(tongs.discover_split(layers)[1])
 
 
 def exit_status(rc):

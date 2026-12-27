@@ -5,7 +5,7 @@ import os
 
 from swarmforge import orgs
 
-from .args import DIRECTORIES, nonempty
+from .args import DIRECTORIES, nonempty, org_names, org_repos
 
 ADD_DESCRIPTION = """\
 List the repository holding PATH in org ORG, and print `NAME: ROOT`.
@@ -88,7 +88,8 @@ def configure(parser):
     _add_parser(subjects, "list", LIST_DESCRIPTION).set_defaults(org_action=None)
     shower = _add_parser(subjects, "show", SHOW_DESCRIPTION)
     shower.set_defaults(org_action=None)
-    shower.add_argument("name", metavar="NAME", type=nonempty, help="org to show")
+    shower.add_argument("name", metavar="NAME", type=nonempty,
+                        help="org to show").completer = org_names
     whicher = _add_parser(subjects, "which", WHICH_DESCRIPTION)
     whicher.set_defaults(org_action=None)
     whicher.add_argument("path", metavar="PATH", nargs="?", default=".",
@@ -98,7 +99,7 @@ def configure(parser):
                                   required=True)
     adder = _add_parser(actions, "add", ADD_DESCRIPTION)
     adder.add_argument("--org", metavar="ORG", required=True, type=nonempty,
-                       help="org to edit")
+                       help="org to edit").completer = org_names
     adder.add_argument("path", metavar="PATH", nargs="?", default=".",
                        type=nonempty,
                        help="any directory inside the repository (default: .)").completer = DIRECTORIES
@@ -107,9 +108,10 @@ def configure(parser):
         help="repo name, instead of the root's directory name")
     remover = _add_parser(actions, "remove", REMOVE_DESCRIPTION)
     remover.add_argument("--org", metavar="ORG", type=nonempty,
-                         help="org to edit (required with NAME)")
+                         help="org to edit (required with NAME)").completer = org_names
     remover.add_argument("name", metavar="NAME", nargs="?", type=nonempty,
-                         help="repo to drop (default: the one holding .)")
+                         help="repo to drop (default: the one holding .)"
+                         ).completer = _removable_repos
 
 
 def repo_add(options):
@@ -129,6 +131,11 @@ def _unheld(org_name, path):
     """Why no repo applies to `path`, in org `org_name` or else in any org."""
     return "no repo %s lists has a checkout holding %s" % (
         org_name or "any org", path)
+
+
+def _removable_repos(parsed):
+    """A completer of the repos --org lists; none without --org, which NAME needs."""
+    return org_repos(parsed.org) if parsed.org else []
 
 
 def repo_remove(options):

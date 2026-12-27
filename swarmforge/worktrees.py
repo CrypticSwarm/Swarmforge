@@ -281,15 +281,23 @@ WORKTREE_NAME_LIMIT = 100
 _WORKTREE_NAME = re.compile(r"[A-Za-z0-9._/-]+")
 
 
+def usable_worktree_name(name):
+    """Whether `name` suits a worktree directory, as far as can be told without git.
+
+    It uses only `[A-Za-z0-9._/-]`, holds at most WORKTREE_NAME_LIMIT
+    characters, and has no empty segment and none starting with `-` or `.`.
+    """
+    return (len(name) <= WORKTREE_NAME_LIMIT and bool(_WORKTREE_NAME.fullmatch(name))
+            and not any(segment[:1] in ("", "-", ".") for segment in name.split("/")))
+
+
 def check_worktree_name(git_dir, name):
     """Refuse `name` unless it can be both a branch of `git_dir` and a directory under its root.
 
-    A LayoutError unless `name` uses only `[A-Za-z0-9._/-]`, holds at most
-    WORKTREE_NAME_LIMIT characters, has no empty segment and none starting
-    with `-` or `.`, and passes `git check-ref-format --branch`.
+    A LayoutError unless `usable_worktree_name` and `git check-ref-format
+    --branch` both accept it.
     """
-    if (len(name) > WORKTREE_NAME_LIMIT or not _WORKTREE_NAME.fullmatch(name)
-            or any(segment[:1] in ("", "-", ".") for segment in name.split("/"))):
+    if not usable_worktree_name(name):
         raise LayoutError(
             "%r is not a usable worktree name: use at most %d characters, "
             "only letters, digits, `.`, `_`, `-` and `/`, with no empty "
@@ -305,18 +313,23 @@ def _unresolved(path):
                         os.path.basename(path))
 
 
+def in_plan_slot(name):
+    """Whether worktree `name` starts in the `plan` slot the layout keeps for its own repository."""
+    return name.split("/")[0] == gitguard.PLAN
+
+
 def worktree_place(repository, name):
     """The path `<root>/<name>` for a checked name, and the Worktree registered there or None.
 
-    A LayoutError if `name` starts in the `plan` slot the layout keeps for
-    its own repository, if anything else is at that path, or if anything on
-    the way down from the root is a symlink, not a directory, or holds a
-    `.git`, which would put the worktree inside another checkout.
+    A LayoutError if `name` is `in_plan_slot`, if anything else is at that
+    path, or if anything on the way down from the root is a symlink, not a
+    directory, or holds a `.git`, which would put the worktree inside
+    another checkout.
     """
     root = repository.root
     path = os.path.join(root, name)
     segments = name.split("/")
-    if segments[0] == gitguard.PLAN:
+    if in_plan_slot(name):
         raise LayoutError("%s is kept for the layout's own repository"
                           % os.path.join(root, gitguard.PLAN))
     for depth in range(1, len(segments)):
@@ -336,6 +349,17 @@ def has_branch(git_dir, branch):
     """True if `git_dir` holds the local branch `branch`."""
     return _succeeds(git_dir, "show-ref", "--verify", "--quiet",
                      "refs/heads/" + branch)
+
+
+def ref_names(git_dir, field, *patterns):
+    """`git_dir`'s refs under `patterns`, each as for-each-ref's `field` gives it.
+
+    Symbolic refs, such as `origin/HEAD`, are left out.
+    """
+    listing = git(git_dir, "for-each-ref", "--format=%(" + field + ") %(symref)",
+                  *patterns, capture=True, quiet=True)
+    lines = (line.partition(" ") for line in listing.splitlines())
+    return [name for name, _, symref in lines if not symref]
 
 
 def _succeeds(cwd, *args):
