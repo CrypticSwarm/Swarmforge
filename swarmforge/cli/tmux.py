@@ -6,7 +6,7 @@ import sys
 
 from swarmforge import orgs, tmux, worktrees
 
-from .args import nonempty
+from .args import DIRECTORIES, nonempty
 
 OPEN_DESCRIPTION = """\
 Open the repository holding PATH as a tmux session, one window per worktree.
@@ -35,7 +35,7 @@ def configure(parser):
     opener.add_argument(
         "targets", metavar="PATH | REPO", nargs="*", type=nonempty,
         help="any directory inside the repository, defaulting to the current "
-             "one; with --org, repo names")
+             "one; with --org, repo names").completer = DIRECTORIES
     naming = opener.add_mutually_exclusive_group()
     naming.add_argument(
         "--name", metavar="NAME", type=nonempty,

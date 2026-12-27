@@ -9,12 +9,12 @@ skipped with a note on stderr.
 
 from swarmforge import worktrees
 
-from .args import nonempty, note
+from .args import DIRECTORIES, nonempty, note
 
 
 def configure(parser):
     parser.add_argument("path", metavar="PATH", type=nonempty,
-                        help="directory to create")
+                        help="directory to create").completer = DIRECTORIES
     parser.add_argument(
         "--branch", metavar="NAME", type=nonempty,
         help="name for the default branch, instead of git's "

@@ -11,7 +11,7 @@ from swarmforge import command, gitguard, harness, names, orgs, tmux, worktrees
 from swarmforge.anvil import DockerCLI, discard_opening_message_copy
 from swarmforge.privatefile import user_temp_dir_env
 
-from .args import configure_no_prompt, configure_opening_message, nonempty, note
+from .args import configure_no_prompt, configure_opening_message, entry_point, nonempty, note
 from .launch import new_opening_message_copy
 from .tmux import session_naming
 
@@ -194,8 +194,7 @@ def launch_command(options, message):
     environment, so the environment points it at this process's temp dir,
     where that copy is.
     """
-    argv = [os.path.join(options.checkout, "bin", "swarmforge"),
-            "launch", options.harness]
+    argv = [entry_point(options.checkout), "launch", options.harness]
     env = None
     if options.no_prompt:
         argv.append("--no-prompt")

@@ -18,10 +18,11 @@ import sys
 from swarmforge import __version__, command, orgs, worktrees
 from swarmforge.anvil import DockerError
 
-from . import clone, doctor, init, launch, org, run, setup, tmux, worktree
+from . import clone, completion, doctor, init, launch, org, run, setup, tmux, worktree
 
 COMMANDS = {
     "clone": clone,
+    "completion": completion,
     "init": init,
     "launch": launch,
     "org": org,
@@ -105,8 +106,11 @@ def main(argv, out=sys.stdout, err=sys.stderr, checkout=None):
 
     argparse writes help and usage to the process streams and exits, so both
     are redirected onto `out`/`err` for the whole run; that carries a
-    subcommand's plain `print` too.
+    subcommand's plain `print` too. A first word of `completion.HIDDEN` goes
+    to `completion.respond` before argparse, so it never shows in help.
     """
+    if argv[:1] == [completion.HIDDEN]:
+        return completion.respond(lambda: build_parser(checkout), argv[1:], out)
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         try:
             options = build_parser(checkout).parse_args(argv)
