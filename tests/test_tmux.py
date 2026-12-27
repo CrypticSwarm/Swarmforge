@@ -213,6 +213,25 @@ class FindingByTag(SessionCase):
                     tmux.open_session("/r")
         self.assertEqual(self.server.calls, [])
 
+    def test_a_root_or_worktree_path_tmux_would_split_at_is_refused_before_tmux_runs(self):
+        for plan, word in (([("Repo", "/r;"), ("Alpha", "/r;/alpha")], "/r;"),
+                           ([("Repo", "/r"), ("Alpha", "/r/a;")], "/r/a;")):
+            with self.subTest(word=word), self.plans(plan), \
+                    self.assertRaisesRegex(tmux.TmuxError,
+                                           "may not end in ';': %r" % word):
+                tmux.open_session("/r")
+        self.assertEqual(self.server.calls, [])
+
+    def test_a_name_or_org_tmux_would_split_at_is_refused_before_anything_is_made(self):
+        root = self.layout(others=())
+        for options, word in (({"name": "x;"}, "x;"), ({"org": "a;"}, "a;")):
+            with self.subTest(options=options), \
+                    self.assertRaisesRegex(tmux.TmuxError,
+                                           "may not end in ';': %r" % word):
+                tmux.open_session(root, **options)
+        self.assertEqual([call[1] for call in self.server.calls],
+                         ["list-sessions"] * 2)
+
 
 class OpeningACheckout(SessionCase):
     def test_the_checkout_is_repo_and_outside_worktrees_use_basenames(self):
