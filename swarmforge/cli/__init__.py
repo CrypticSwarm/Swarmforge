@@ -12,7 +12,7 @@ the same layout, one from a remote and one empty, and a third opens it:
     swarmforge worktree close NAME [--force]
     swarmforge doctor [--project PATH] [--harness NAME] [--json]
     swarmforge setup [--project PATH] [--harness NAME]
-    swarmforge launch HARNESS [--org NAME] [--no-prompt]
+    swarmforge launch HARNESS [--org NAME] [--no-prompt] [--plan]
                       [-m TEXT | --message-file FILE | --message-copy PATH]
                       [-- MAKE_ARGS...]
     swarmforge org add --name NAME [--path ORG_ROOT] [--data-dir HARNESS[=DIR]]...

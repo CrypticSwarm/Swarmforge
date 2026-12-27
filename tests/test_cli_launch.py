@@ -127,6 +127,11 @@ class ArgvTests(LaunchCase):
         argv = self.launch("opencode", "--no-prompt", "--", "NO_PROMPT=")[1]
         self.assertEqual(argv[-2:], ["NO_PROMPT=1", "NO_PROMPT="])
 
+    def test_plan_sets_its_variable_only_when_given(self):
+        self.assertEqual(self.launch("opencode", "--plan")[1][-1], "MOUNT_PLAN=1")
+        self.assertFalse([word for word in self.launch("opencode")[1]
+                          if word.startswith("MOUNT_PLAN=")])
+
     def test_make_arguments_after_the_separator_come_last(self):
         argv = self.launch("opencode", "--", "-n", "OPENCODE_ARGS=--profile mine")[1]
         self.assertEqual(argv[-3:], ["OPENCODE_ARGS=--profile work", "-n",
