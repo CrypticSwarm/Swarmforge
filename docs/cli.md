@@ -180,6 +180,19 @@ It is removed on every way out except those that [skip teardown](tongs/README.md
 `swarmforge org repo add --org ORG [PATH] [--name NAME]` and `swarmforge org repo remove [--org ORG] [NAME]` change the repos an [org](orgs.md#repos) lists; both default to the repo holding the current directory.
 `swarmforge org list`, `swarmforge org show NAME`, and `swarmforge org which [PATH]` print what the org files hold and which org a directory gets; see [Checking it](orgs.md#checking-it).
 
+## Shell completion
+
+```bash
+eval "$(swarmforge completion bash)"     # in ~/.bashrc
+```
+
+`swarmforge completion bash` prints a bash completion script; `source <(swarmforge completion bash)` loads it too, and it needs no bash-completion package.
+TAB then completes subcommands at every level, such as `worktree new` and `org repo add`, the options of the subcommand being typed, and the values an argument takes: harness names for `launch` and `--harness`, and paths for path arguments, such as `init PATH` or `--message-file`, with bash's own quoting and `~`.
+An option already given is not offered again unless it repeats, such as `--harness`, and `--opt=value` completes the value after the `=`.
+Once make's or a tong's own arguments begin, past `launch HARNESS --` or `run TONG`, it completes file names.
+The script runs the checkout's own `bin/swarmforge` by its absolute path, so it works without that being on `PATH`; an argument such as a URL or a new worktree's NAME completes nothing.
+Path completion needs bash 4 or later; under bash 3.2, the macOS default, path arguments complete nothing.
+
 ## Running a harness from a worktree
 
 The `run_*` harness targets auto-detect the git root from `PROJECT_DIR` and mount it at `/workspace`.

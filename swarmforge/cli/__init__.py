@@ -22,6 +22,7 @@ the same layout, one from a remote and one empty, and a third opens it:
     swarmforge org list
     swarmforge org show NAME
     swarmforge org which [PATH]
+    swarmforge completion bash
     swarmforge --version
 
 `clone` and `init` produce a bare repository in `PATH/.git` with the default
@@ -40,6 +41,7 @@ One module per concern:
     org     the `org` subcommand: creating, inspecting and editing org files
     tmux    the `tmux` subcommand and its actions
     worktree  the `worktree` subcommand: worktrees in their own windows, added and removed
+    completion  the `completion` subcommand's shell script, and the candidates it asks for
 
 A subcommand module exposes `configure(parser)` and `run(options)`; the layout
 work itself lives in `swarmforge.worktrees` and the tmux work in
