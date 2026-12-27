@@ -13,7 +13,8 @@ the same layout, one from a remote and one empty, and a third opens it:
     swarmforge doctor [--project PATH] [--harness NAME] [--json]
     swarmforge setup [--project PATH] [--harness NAME]
     swarmforge launch HARNESS [--org NAME] [--no-prompt]
-                      [-m TEXT | --message-file FILE] [-- MAKE_ARGS...]
+                      [-m TEXT | --message-file FILE | --message-copy PATH]
+                      [-- MAKE_ARGS...]
     swarmforge org add --name NAME [--path ORG_ROOT] [--data-dir HARNESS[=DIR]]...
                        [--repo [NAME=]PATH]...
     swarmforge org repo add --org ORG [PATH] [--name NAME]

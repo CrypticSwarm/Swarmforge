@@ -110,6 +110,25 @@ def private_opening_message_copy(path):
     return None
 
 
+def take_opening_message_copy(path):
+    """The private copy at `path`, as `private_opening_message_copy` resolves it; None if nothing is there.
+
+    Anything else at `path` is refused as OpeningMessageError and left alone.
+    """
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        pass
+    own = private_opening_message_copy(path)
+    if not own:
+        raise OpeningMessageError(
+            "the opening message %s is not a private copy, so it was left alone"
+            % path)
+    return own
+
+
 def discard_opening_message_copy(path):
     """Remove `path` if it is a private copy; anything else is left alone."""
     resolved = private_opening_message_copy(path) if path else None
