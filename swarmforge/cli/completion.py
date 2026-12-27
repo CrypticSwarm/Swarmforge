@@ -1,6 +1,6 @@
 """Print a shell completion script for the swarmforge command.
 
-    eval "$(swarmforge completion bash)"
+    eval "$(swarmforge completion bash)"    # or zsh
 
 The script completes subcommands, options, and the values an argument takes,
 such as harness names and paths. On each TAB it asks this checkout's
@@ -34,7 +34,24 @@ BASH = r"""_swarmforge_complete() {
 complete -F _swarmforge_complete swarmforge
 """
 
-SCRIPTS = {"bash": BASH}
+# zsh hands `--opt=value` over as one word, so word candidates keep the `--opt=`.
+ZSH = r"""_swarmforge() {
+    local -a lines
+    lines=("${(@f)$(%(swarmforge)s %(hidden)s "${(@)words[2,CURRENT]}" 2>/dev/null)}")
+    [[ $lines[1] != words && $PREFIX == -* ]] && compset -P 1 '*='
+    case $lines[1] in
+        words) compadd -- "${(@)lines[2,-1]}" ;;
+        files) _files ;;
+        dirs) _files -/ ;;
+    esac
+}
+if (( ! ${+functions[compdef]} )); then
+    autoload -Uz compinit && compinit
+fi
+(( ${+functions[compdef]} )) && compdef _swarmforge swarmforge
+"""
+
+SCRIPTS = {"bash": BASH, "zsh": ZSH}
 
 
 def configure(parser):

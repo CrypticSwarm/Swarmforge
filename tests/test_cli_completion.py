@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -100,7 +101,7 @@ class CompleteTests(DiskCase):
         self.check([
             (["launch", ""], (WORDS, harness.names())),
             (["doctor", "--harness", "c"], (WORDS, ["claude", "codex"])),
-            (["completion", ""], (WORDS, ["bash"])),
+            (["completion", ""], (WORDS, ["bash", "zsh"])),
         ])
 
     def test_path_arguments_hand_completion_to_the_shell(self):
@@ -130,6 +131,14 @@ class CompleteTests(DiskCase):
             (["launch", "--message-file", "=", "no"], (FILES, [])),
             (["launch", "--no-prompt", "=", ""], (WORDS, [])),
             (["clone", "git@host", ":", "o/r.git", ""], (DIRECTORIES, [])),
+        ])
+
+    def test_an_unsplit_option_value_completes_with_its_option(self):
+        self.check([
+            (["doctor", "--harness=c"], (WORDS, ["--harness=claude", "--harness=codex"])),
+            (["launch", "--message-file=no"], (FILES, [])),
+            (["launch", "--no-prompt=x"], (WORDS, [])),
+            (["clone", "git@host:o/r.git", ""], (DIRECTORIES, [])),
         ])
 
     def test_past_a_double_dash_positionals_still_complete_then_files(self):
@@ -298,21 +307,33 @@ class EntryTests(DiskCase):
         self.assertIn("'/opt/s f/bin/swarmforge' __complete ", script)
         self.assertTrue(script.endswith("complete -F _swarmforge_complete swarmforge\n"))
 
+    def test_the_zsh_script_registers_with_compdef_and_sends_the_current_word_last(self):
+        self.assertEqual(self.main(["completion", "zsh"], checkout="/opt/s f"), 0)
+        script = self.out.getvalue()
+        self.assertIn("'/opt/s f/bin/swarmforge' __complete \"${(@)words[2,CURRENT]}\"",
+                      script)
+        self.assertTrue(script.endswith("compdef _swarmforge swarmforge\n"))
 
-@unittest.skipIf(shutil.which("bash") is None, "needs bash")
-class BashTests(unittest.TestCase):
-    """The generated script, sourced in a real bash and called as completion would."""
 
-    # The real compopt works only inside readline completion, so a stand-in records it.
-    DRIVER = ('eval "$1"; shift; compopt() { recorded="$*"; }; '
-              'COMP_WORDS=("$@"); COMP_CWORD=$(($# - 1)); _swarmforge_complete; '
-              'printf "%s\\n" "${COMPREPLY[@]}" "compopt: $recorded"')
+class ScriptCase(unittest.TestCase):
+    """The completion script SHELL prints for this checkout, in `self.script`."""
 
     @classmethod
     def setUpClass(cls):
         out = io.StringIO()
-        cli.main(["completion", "bash"], out=out, checkout=REPO_ROOT)
+        cli.main(["completion", cls.SHELL], out=out, checkout=REPO_ROOT)
         cls.script = out.getvalue()
+
+
+@unittest.skipIf(shutil.which("bash") is None, "needs bash")
+class BashTests(ScriptCase):
+    """The generated script, sourced in a real bash and called as completion would."""
+
+    SHELL = "bash"
+    # The real compopt works only inside readline completion, so a stand-in records it.
+    DRIVER = ('eval "$1"; shift; compopt() { recorded="$*"; }; '
+              'COMP_WORDS=("$@"); COMP_CWORD=$(($# - 1)); _swarmforge_complete; '
+              'printf "%s\\n" "${COMPREPLY[@]}" "compopt: $recorded"')
 
     def reply(self, *words):
         """The sorted COMPREPLY, and the compopt arguments given."""
@@ -331,6 +352,51 @@ class BashTests(unittest.TestCase):
         self.assertEqual(self.reply("init", "my\\ d"), ([], "compopt: -o dirnames"))
         self.assertEqual(self.reply("launch", "--message-file", "=", '"my f'),
                          ([], "compopt: -o default"))
+
+
+@unittest.skipIf(shutil.which("zsh") is None, "needs zsh")
+class ZshTests(ScriptCase):
+    """The generated script, sourced in a real zsh and called as completion would."""
+
+    SHELL = "zsh"
+    # Outside a completion widget the completion builtins refuse to run, so stand-ins record them.
+    DRIVER = ('compdef() { print -r -- "compdef $*"; }; '
+              'compadd() { print -r -- "compadd $*"; }; '
+              'compset() { print -r -- "compset $*"; }; '
+              '_files() { print -r -- "_files $*"; }; '
+              'eval "$1"; shift; words=("$@"); CURRENT=$#; PREFIX=$words[CURRENT]; '
+              '_swarmforge')
+
+    def zsh(self, driver, *args):
+        """The output lines of `driver` in `zsh -f`, with the script as `$1`, from an empty home."""
+        home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home)
+        env = dict(os.environ, HOME=home, ZDOTDIR=home)
+        return subprocess.run(
+            ["zsh", "-f", "-c", driver, "zsh", self.script, *args], env=env,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+            check=True).stdout.splitlines()
+
+    def calls(self, *words):
+        """The stand-ins' calls completing `words`, after the script's compdef."""
+        lines = self.zsh(self.DRIVER, "swarmforge", *words)
+        self.assertEqual(lines[0], "compdef _swarmforge swarmforge")
+        return lines[1:]
+
+    def test_words_go_to_compadd_whole_even_after_an_equals(self):
+        self.assertEqual(self.calls("launch", "op"), ["compadd -- opencode"])
+        self.assertEqual(self.calls(""), ["compadd -- " + " ".join(sorted(cli.COMMANDS))])
+        self.assertEqual(self.calls("doctor", "--harness=cl"), ["compadd -- --harness=claude"])
+
+    def test_paths_go_to_files_after_an_options_equals(self):
+        self.assertEqual(self.calls("init", ""), ["_files -/"])
+        self.assertEqual(self.calls("launch", "--message-file=fo"),
+                         ["compset -P 1 *=", "_files "])
+        self.assertEqual(self.calls("doctor", "--project="), ["compset -P 1 *=", "_files -/"])
+
+    def test_without_compdef_sourcing_loads_compinit_and_registers(self):
+        self.assertEqual(self.zsh('eval "$1"; print -r -- $_comps[swarmforge]'),
+                         ["_swarmforge"])
 
 
 if __name__ == "__main__":

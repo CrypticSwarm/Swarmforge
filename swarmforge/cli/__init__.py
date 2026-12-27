@@ -22,7 +22,7 @@ the same layout, one from a remote and one empty, and a third opens it:
     swarmforge org list
     swarmforge org show NAME
     swarmforge org which [PATH]
-    swarmforge completion bash
+    swarmforge completion {bash,zsh}
     swarmforge --version
 
 `clone` and `init` produce a bare repository in `PATH/.git` with the default
