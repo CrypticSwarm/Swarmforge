@@ -38,6 +38,7 @@ from .args import (
     configure_no_prompt,
     configure_opening_message,
     configure_org,
+    configure_plan,
     nonempty,
     note,
 )
@@ -48,9 +49,7 @@ def configure(parser):
     parser.add_argument("harness", choices=harness.names(), help="Harness to run")
     configure_org(parser, "Org to launch with")
     configure_no_prompt(parser)
-    parser.add_argument(
-        "--plan", action="store_true",
-        help="Mount the clone layout's plan repository at /plan, if it has one")
+    configure_plan(parser)
     configure_opening_message(parser).add_argument(
         "--message-copy", metavar="PATH", type=nonempty,
         help="Start the harness with the private copy PATH's text, removing it; "
