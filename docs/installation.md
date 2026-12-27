@@ -18,7 +18,7 @@ python3 bin/swarmforge setup
 
 1. Select one or more harnesses, or `all`.
 2. Review the readiness report. Fix failed host prerequisites before continuing.
-3. Optionally run the existing shell installer. It links the CLI and appends the `oc` alias.
+3. Optionally run the existing shell installer. It links the CLI and appends the `oc` alias and shell completion.
 4. Optionally build each missing image through its existing Make target.
 5. Optionally start a temporary container to check the image, harness executable, and read-only project mount.
 6. Review the final report and the `swarmforge launch` command. Complete the harness's login in that session.
@@ -108,6 +108,9 @@ source files behind these checks and the deferred checks.
 
 Run it with `bash` (it uses Bash arrays) even if your login shell is Zsh.
 On macOS it prefers `~/.zshrc` and falls back to `~/.bash_profile`, so you don't need to create `~/.bashrc` manually.
+After the `oc` alias it appends a line that loads [shell completion](cli.md#shell-completion): the bash script for `~/.bashrc` or `~/.bash_profile`, the zsh one for `~/.zshrc` or `~/.zprofile`.
+Any other rc file, such as `~/.profile`, gets no completion line, and the installer says so.
+Rerunning it adds only the lines its rc file is missing.
 
 ## Building the images
 

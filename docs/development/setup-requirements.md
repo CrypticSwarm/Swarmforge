@@ -14,7 +14,7 @@ paths, even when several harnesses use those paths.
 | `Makefile` | GNU Make and Bash; Linux Docker images, host bind mounts, host UID/GID, project-root resolution, optional Git config and environment-file mounts |
 | `swarmforge/harness/__init__.py` | Registered harness names drive CLI choices; no independent list in the wizard |
 | `swarmforge/harness/*/harness.mk` | Per-harness image, persistent data/home, and config-layer defaults; `doctor-config_<harness>` exports their resolved values |
-| `install.sh` | Installs `~/.local/bin/swarmforge` and the OpenCode `oc` alias; the wizard delegates to this installer after confirmation |
+| `install.sh` | Installs `~/.local/bin/swarmforge`, the OpenCode `oc` alias, and shell completion; the wizard delegates to this installer after confirmation |
 | `anvil/Dockerfile` | Host Node/Ruby/harness installs are unnecessary; build the selected image through `build_<harness>` |
 | `swarmforge/harness/spec.py`, `swarmforge/harness/init.py` | Container startup merges config, copies assets, translates agents, and fixes ownership; the smoke test deliberately bypasses this lifecycle |
 | `swarmforge/tongs/discovery.py`, `validate.py` | Four asset layers merge by name; trusted definitions cannot be redefined by the workspace; doctor uses those same discovery and schema functions |

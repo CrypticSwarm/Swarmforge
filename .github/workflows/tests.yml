@@ -13,6 +13,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The runner ships no zsh, and the zsh completion tests skip without it.
+      - name: Install zsh
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zsh
       - name: Run unit tests
         run: make test
       # These run only inside `docker build`, so nothing else here would catch a syntax error.

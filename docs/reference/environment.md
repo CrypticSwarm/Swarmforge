@@ -140,7 +140,7 @@ What each target runs is in [Testing](../development/testing.md).
 
 | Variable | What it does |
 | --- | --- |
-| `OC_RC_FILE` | The rc file to append the `oc` alias to, skipping the per-platform search. |
+| `OC_RC_FILE` | The rc file to append the `oc` alias and the completion line to, skipping the per-platform search. |
 | `HOME` | Both halves of the install write under it, and the rc candidates derive from it. Unset, the script exits. |
 | `SHELL` | Its basename picks which rc candidates are tried first. |
 | `PATH` | Only to warn when `~/.local/bin` is not on it. |
