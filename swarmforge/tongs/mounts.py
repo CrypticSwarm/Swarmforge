@@ -323,10 +323,10 @@ def volume_scope(layer, org_tongs_dir=None, workspace=None):
     """The `(class, path)` scope that names the volumes of a tong from `layer`.
 
     Org: its tongs directory, canonical as `org_scope_token` reads it.
-    Workspace: the checkout's `workspace_key`, like its approvals. User and
-    repo: `(LOCAL_VOLUME_SCOPE, None)`. None when the org or workspace directory
-    is unknown, which `tong_mount_specs` refuses rather than falling back to the
-    local scope. Raises `ValueError` for an unknown layer.
+    Workspace: the checkout's `workspace_key`, so each worktree has its own.
+    User and repo: `(LOCAL_VOLUME_SCOPE, None)`. None when the org or workspace
+    directory is unknown, which `tong_mount_specs` refuses rather than falling
+    back to the local scope. Raises `ValueError` for an unknown layer.
     """
     if layer == ORG:
         return (ORG_VOLUME_SCOPE, canonical_path(org_tongs_dir)) if org_tongs_dir else None

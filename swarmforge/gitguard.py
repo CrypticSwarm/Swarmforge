@@ -424,11 +424,23 @@ def is_clone_root(workspace, common, warn):
     """
     if common != os.path.join(workspace, ".git"):
         return False
-    if not worktree_config_enabled(read_config(common)):
-        return False
-    if not is_true(read_config(common, "config.worktree"), "core.bare"):
+    if bare_config_file(common) != "config.worktree":
         return False
     return linked_worktree_git_dir(workspace, common, warn) is None
+
+
+def bare_config_file(git_dir):
+    """The config file of `git_dir` setting `core.bare` true, or None.
+
+    `config.worktree` is asked first, and only where `extensions.worktreeConfig`
+    has git read it; then `config`, which git ignores in a git dir holding a
+    `commondir`.
+    """
+    config = read_config(git_dir)
+    if worktree_config_enabled(config) and \
+            is_true(read_config(git_dir, "config.worktree"), "core.bare"):
+        return "config.worktree"
+    return "config" if is_true(config, "core.bare") else None
 
 
 def plan_repository(workspace, common, warn):

@@ -2,12 +2,14 @@
 
 The gate itself is described in `swarmforge.anvil` ("First-run approval").
 Deciding what a definition asks for and remembering the answer are the pure core's
-job; rendering the question and reading the reply are this module's.
+job; asking git for the approval key, rendering the question and reading the
+reply are this module's.
 """
 
+import os
 import sys
 
-from swarmforge import tongs
+from swarmforge import gitguard, tongs, worktrees
 
 
 class ApprovalDenied(Exception):
@@ -72,6 +74,33 @@ def _prompt_yes_no(question, out, inp):
     return answer.strip().lower() in ("y", "yes")
 
 
+def approval_key(workspace):
+    """The key `workspace`'s approvals are recorded under.
+
+    The top of a work tree gets the realpath of its repository's common git
+    dir, which the main checkout and every linked worktree share. Anything
+    else keeps `tongs.workspace_key`: a directory outside git, in no work tree
+    or below the top of one, and a bare repository's root, a clone root among
+    them, whose `.swarmforge/tongs` belongs to no branch. A root counts as
+    bare when its `.git` resolves to the common git dir with `core.bare` in
+    either config file, though git reads it as a checkout once the guard
+    plants a `commondir`. A git that fails falls back to the path too.
+    """
+    path = tongs.workspace_key(workspace)
+    try:
+        toplevel = os.path.realpath(worktrees.git(
+            path, "rev-parse", "--show-toplevel", capture=True, quiet=True))
+        common = os.path.realpath(worktrees.common_dir(path))
+    except (worktrees.GitError, ValueError):
+        return path
+    if toplevel != path:
+        return path
+    if os.path.realpath(os.path.join(toplevel, ".git")) == common \
+            and gitguard.bare_config_file(common):
+        return path
+    return common
+
+
 def gate_workspace_tongs(merged, workspace, approvals_path, prompt=True, out=None, inp=None):
     """Gate the workspace-sourced tongs in `merged`, the tongs about to start.
 
@@ -81,11 +110,11 @@ def gate_workspace_tongs(merged, workspace, approvals_path, prompt=True, out=Non
     The user/org/repo layers are trusted and skip the gate; only the workspace
     layer (any repo you happened to clone) is gated. For each workspace tong that
     is not already approved, the privilege summary is printed and the user is
-    asked to approve it. Approval is keyed by workspace path + tong name + a hash
-    of the merged definition, so any change to the definition re-prompts; newly
-    granted approvals are persisted to `approvals_path` (the user layer). The
-    `workspace` key is the checkout root, so a git worktree (which has its own
-    root) re-approves rather than inheriting another checkout's approval.
+    asked to approve it. Approval is keyed by `approval_key`, worked out once
+    per call, + tong name + a hash of the merged definition, so any change to
+    the definition re-prompts; newly granted approvals are persisted to
+    `approvals_path` (the user layer). Where that key is shared by every
+    worktree of a repository, the summary says so.
 
     With no workspace-sourced tongs the gate is a no-op, so a launch with zero
     (or only trusted) tongs never prompts.
@@ -111,21 +140,24 @@ def gate_workspace_tongs(merged, workspace, approvals_path, prompt=True, out=Non
             "refusing to evaluate workspace tong approval without a workspace path"
         )
 
+    key = approval_key(workspace)
+    covers = ("" if key == tongs.workspace_key(workspace) else
+              "  covers:   every worktree of the repository at %s\n" % tongs.printable(key))
     approvals = tongs.load_approvals(approvals_path)
     recorded = False
     for name, defn in pending:
-        if tongs.is_approved(approvals, workspace, name, defn):
+        if tongs.is_approved(approvals, workspace, name, defn, key):
             continue
         summary = tongs.privilege_summary(
             defn, name, tongs.volume_scope(tongs.WORKSPACE, workspace=workspace))
-        out.write(render_privilege_summary(name, summary) + "\n")
+        out.write(render_privilege_summary(name, summary) + "\n" + covers)
         if not prompt:
             raise ApprovalDenied(
                 "workspace tong %r is unapproved and --no-prompt fails closed" % name
             )
         if not _prompt_yes_no("Approve workspace tong %r?" % name, out, inp):
             raise ApprovalDenied("workspace tong %r was not approved" % name)
-        tongs.record_approval(approvals, workspace, name, defn)
+        tongs.record_approval(approvals, workspace, name, defn, key)
         recorded = True
 
     if recorded:

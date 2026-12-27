@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
@@ -20,9 +21,11 @@ if HERE not in sys.path:
 
 # `anvil` is already these tests' word for the container the launcher wraps.
 from swarmforge import anvil as launcher
-from swarmforge import tongs
+from swarmforge import gitguard, tongs
+from swarmforge.anvil import approval as approval_module
 
 from anvil_fixtures import _merged
+from git_fixtures import LayoutCase, git
 
 
 WORKSPACE_TONG = {
@@ -286,6 +289,135 @@ class GateTests(unittest.TestCase):
         merged = _merged("gh", WORKSPACE_TONG)
         with self.assertRaises(launcher.ApprovalDenied):
             self._gate(merged, answer="y\n", workspace="")
+
+
+class RepositoryCase(LayoutCase):
+    def guard(self, workspace):
+        """Plant what the git guard plants on the host, as every launch does."""
+        gitguard.build_mounts(workspace, ["/workspace"], warn=lambda message: None)
+
+    def layout_with_sibling(self):
+        """`(root, main, topic)`: a guarded `init` layout and two of its worktrees."""
+        root = self.path("repo")
+        main = self.init(root, branch="main")
+        topic = os.path.join(root, "topic")
+        git(os.path.join(root, ".git"), "worktree", "add", "-q", "-b", "topic", topic)
+        self.guard(root)
+        return root, main, topic
+
+
+class ApprovalKeyTests(RepositoryCase):
+    def test_the_worktrees_of_a_layout_share_its_common_dir(self):
+        root, main, topic = self.layout_with_sibling()
+        self.assertEqual(launcher.approval_key(main), os.path.join(root, ".git"))
+        self.assertEqual(launcher.approval_key(topic), os.path.join(root, ".git"))
+
+    def test_a_guarded_clone_root_keeps_its_path(self):
+        root, _, _ = self.layout_with_sibling()
+        self.assertTrue(os.path.isfile(os.path.join(root, ".git", "commondir")))
+        self.assertTrue(gitguard.is_clone_root(root, os.path.join(root, ".git"), self.fail))
+        self.assertEqual(launcher.approval_key(root), root)
+
+    def test_a_directory_beside_the_worktrees_keeps_its_path(self):
+        root, _, _ = self.layout_with_sibling()
+        notes = os.path.join(root, "notes")
+        os.mkdir(notes)
+        self.assertEqual(launcher.approval_key(notes), notes)
+
+    def test_a_root_bare_by_its_shared_config_keeps_its_path(self):
+        root = self.path("bare")
+        git(self.tmp, "clone", "-q", "--bare", self.origin(), os.path.join(root, ".git"))
+        topic = os.path.join(root, "topic")
+        git(os.path.join(root, ".git"), "worktree", "add", "-q", topic, "topic")
+        self.guard(root)
+        # The planted commondir makes git ignore the shared core.bare.
+        self.assertEqual(git(root, "rev-parse", "--is-inside-work-tree"), "true")
+        self.assertEqual(launcher.approval_key(root), root)
+        self.assertEqual(launcher.approval_key(topic), os.path.join(root, ".git"))
+
+    def test_a_root_whose_git_links_to_a_bare_repository_keeps_its_path(self):
+        real = self.path("real.git")
+        git(self.tmp, "clone", "-q", "--bare", self.origin(), real)
+        root = self.path("linked-root")
+        os.mkdir(root)
+        os.symlink(os.path.join(os.pardir, "real.git"), os.path.join(root, ".git"))
+        topic = os.path.join(root, "topic")
+        git(real, "worktree", "add", "-q", topic, "topic")
+        self.guard(root)
+        self.assertEqual(git(root, "rev-parse", "--is-inside-work-tree"), "true")
+        self.assertEqual(launcher.approval_key(root), root)
+        self.assertEqual(launcher.approval_key(topic), real)
+
+    def test_a_directory_inside_a_checkout_keeps_its_path(self):
+        main = self.origin()
+        vendor, build = os.path.join(main, "vendor"), os.path.join(main, "build")
+        os.mkdir(vendor)
+        os.mkdir(build)
+        self.assertEqual(launcher.approval_key(main), os.path.join(main, ".git"))
+        self.assertEqual(launcher.approval_key(vendor), vendor)
+        self.assertEqual(launcher.approval_key(build), build)
+
+    def test_a_main_checkout_and_its_linked_worktree_share_its_git_dir(self):
+        main = self.origin()
+        linked = self.path("linked")
+        git(main, "worktree", "add", "-q", linked, "topic")
+        self.guard(main)
+        self.assertEqual(launcher.approval_key(main), os.path.join(main, ".git"))
+        self.assertEqual(launcher.approval_key(linked), os.path.join(main, ".git"))
+
+    def test_another_repository_gets_another_key(self):
+        _, main, _ = self.layout_with_sibling()
+        other = self.origin(name="other")
+        self.assertNotEqual(launcher.approval_key(main), launcher.approval_key(other))
+
+    def test_a_directory_outside_git_keeps_its_path(self):
+        plain = self.path("plain")
+        os.mkdir(plain)
+        self.assertEqual(launcher.approval_key(plain), plain)
+
+    def test_a_git_that_cannot_run_falls_back_to_the_path(self):
+        _, main, _ = self.layout_with_sibling()
+        with mock.patch.dict(os.environ, {"PATH": self.path("no-bin")}):
+            self.assertEqual(launcher.approval_key(main), main)
+
+
+class RepositoryGateTests(RepositoryCase):
+    def setUp(self):
+        super().setUp()
+        self.approvals = self.path("approvals.json")
+
+    def _gate(self, workspace, merged=None, answer="", prompt=True):
+        out = io.StringIO()
+        launcher.gate_workspace_tongs(
+            merged or _merged("gh", WORKSPACE_TONG), workspace, self.approvals,
+            prompt=prompt, out=out, inp=io.StringIO(answer))
+        return out.getvalue()
+
+    def test_an_approval_in_one_worktree_says_it_covers_its_sibling(self):
+        root, main, topic = self.layout_with_sibling()
+        out = self._gate(main, answer="y\n")
+        self.assertIn("  covers:   every worktree of the repository at %s\n"
+                      "Approve workspace tong 'gh'? [y/N]: "
+                      % os.path.join(root, ".git"), out)
+        self.assertEqual(self._gate(topic, prompt=False), "")
+
+    def test_a_tong_approved_at_the_clone_root_is_refused_in_a_worktree(self):
+        root, main, _ = self.layout_with_sibling()
+        spawner = _merged("gh", dict(WORKSPACE_TONG, mounts=["tmux-socket"]))
+        out = self._gate(root, spawner, answer="y\n")
+        self.assertNotIn("covers:", out)
+        with self.assertRaises(launcher.ApprovalDenied):
+            self._gate(main, spawner, prompt=False)
+
+    def test_the_key_is_worked_out_once_per_gate(self):
+        root, main, _ = self.layout_with_sibling()
+        merged = dict(_merged("gh", WORKSPACE_TONG), **_merged("other", WORKSPACE_TONG))
+        with mock.patch.object(approval_module, "approval_key",
+                               wraps=approval_module.approval_key) as key:
+            self._gate(main, merged, answer="y\ny\n")
+        key.assert_called_once_with(main)
+        self.assertEqual(list(tongs.load_approvals(self.approvals)),
+                         [os.path.join(root, ".git")])
 
 
 if __name__ == "__main__":
