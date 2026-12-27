@@ -3,6 +3,7 @@
 
 import io
 import os
+import re
 import sys
 import unittest
 from unittest import mock
@@ -14,9 +15,11 @@ REPO_ROOT = os.path.dirname(HERE)
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
+import swarmforge
 from swarmforge import cli
 from swarmforge import worktrees
 from swarmforge.cli import clone as clone_command
+from git_fixtures import LayoutCase, git
 
 
 class CliCase(unittest.TestCase):
@@ -118,6 +121,86 @@ class FailureTests(CliCase):
         with self.fake_clone(RuntimeError("bug")):
             with self.assertRaises(RuntimeError):
                 self.main(["clone", "https://h/o/r"])
+
+
+class VersionTests(LayoutCase):
+    def version(self, checkout):
+        out, err = io.StringIO(), io.StringIO()
+        self.assertEqual(cli.main(["--version"], out=out, err=err,
+                                  checkout=checkout), 0)
+        self.assertEqual(err.getvalue(), "")
+        return out.getvalue()
+
+    def checkout(self):
+        path = self.path("checkout")
+        os.makedirs(path)
+        git(path, "init", "-q")
+        with open(os.path.join(path, "file"), "w") as handle:
+            handle.write("one\n")
+        git(path, "add", "file")
+        git(path, "commit", "-q", "-m", "root")
+        return path
+
+    def test_a_checkout_prints_the_version_and_its_short_commit(self):
+        path = self.checkout()
+        commit = git(path, "rev-parse", "--short", "HEAD")
+        self.assertEqual(self.version(path), "swarmforge %s (%s)\n"
+                         % (swarmforge.__version__, commit))
+
+    def test_a_tag_does_not_replace_the_commit(self):
+        path = self.checkout()
+        git(path, "tag", "-a", "v1", "-m", "v1")
+        commit = git(path, "rev-parse", "--short", "HEAD")
+        self.assertIn("(%s)" % commit, self.version(path))
+
+    def test_changes_to_tracked_files_mark_it_dirty(self):
+        path = self.checkout()
+        with open(os.path.join(path, "untracked"), "w") as handle:
+            handle.write("new\n")
+        self.assertNotIn("-dirty", self.version(path))
+        with open(os.path.join(path, "file"), "w") as handle:
+            handle.write("two\n")
+        self.assertRegex(self.version(path), r"\([0-9a-f]+-dirty\)\n$")
+
+    def test_a_directory_outside_git_prints_the_version_alone(self):
+        # The ceiling keeps a temp dir under some other checkout outside it.
+        with mock.patch.dict(os.environ,
+                             GIT_CEILING_DIRECTORIES=os.path.dirname(self.tmp)):
+            self.assertEqual(self.version(self.tmp),
+                             "swarmforge %s\n" % swarmforge.__version__)
+
+    def test_a_directory_inside_another_repo_prints_the_version_alone(self):
+        outer = self.checkout()
+        nested = os.path.join(outer, "vendor", "swarmforge")
+        os.makedirs(nested)
+        with open(os.path.join(outer, "file"), "w") as handle:
+            handle.write("two\n")
+        self.assertEqual(self.version(nested),
+                         "swarmforge %s\n" % swarmforge.__version__)
+
+    def test_no_git_prints_the_version_alone(self):
+        path = self.checkout()
+        with mock.patch.dict(os.environ, PATH=self.path("empty")):
+            self.assertEqual(self.version(path),
+                             "swarmforge %s\n" % swarmforge.__version__)
+
+    def test_no_checkout_prints_the_version_alone(self):
+        self.assertEqual(self.version(None),
+                         "swarmforge %s\n" % swarmforge.__version__)
+
+    def test_other_commands_never_run_git_for_it(self):
+        with mock.patch.object(worktrees, "git") as fake_git, \
+                mock.patch.object(clone_command, "run", lambda options: 0):
+            cli.main(["clone", "url"], out=io.StringIO(), err=io.StringIO(),
+                     checkout=self.tmp)
+        fake_git.assert_not_called()
+
+    def test_the_version_matches_pyproject(self):
+        with open(os.path.join(REPO_ROOT, "pyproject.toml")) as handle:
+            declared = re.search(r'^version = "([^"]+)"$', handle.read(),
+                                 re.MULTILINE)
+        self.assertIsNotNone(declared)
+        self.assertEqual(declared.group(1), swarmforge.__version__)
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ import contextlib
 import os
 import sys
 
-from swarmforge import command, orgs, worktrees
+from swarmforge import __version__, command, orgs, worktrees
 from swarmforge.anvil import DockerError
 
 from . import clone, doctor, init, launch, org, run, setup, tmux, worktree
@@ -33,12 +33,50 @@ COMMANDS = {
 }
 
 
+def version_line(checkout):
+    """`swarmforge VERSION (COMMIT)`, COMMIT being `checkout`'s short HEAD.
+
+    COMMIT ends in `-dirty` when tracked files have uncommitted changes, and
+    is left out, parentheses and all, when `checkout` is None, is not the top
+    of a git checkout with a commit, or git cannot run. A checkout inside some
+    other repository reports none, rather than that repository's. Tags are
+    ignored, so COMMIT is always a bare hash.
+    """
+    line = "swarmforge " + __version__
+    if checkout is None:
+        return line
+    try:
+        top = worktrees.git(checkout, "rev-parse", "--show-toplevel",
+                            capture=True, quiet=True)
+        if os.path.realpath(top) != os.path.realpath(checkout):
+            return line
+        commit = worktrees.git(checkout, "describe", "--always", "--dirty",
+                               "--exclude=*", capture=True, quiet=True)
+    except command.CommandError:
+        return line
+    return "%s (%s)" % (line, commit)
+
+
+class _VersionAction(argparse.Action):
+    """`--version`: print `version_line` to stdout and exit 0, running git only then."""
+
+    def __init__(self, option_strings, dest, checkout=None, help=None):
+        super().__init__(option_strings, dest=argparse.SUPPRESS,
+                         default=argparse.SUPPRESS, nargs=0, help=help)
+        self.checkout = checkout
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        sys.stdout.write(version_line(self.checkout) + "\n")
+        parser.exit()
+
+
 def build_parser(checkout=None):
     """The `swarmforge` parser, with one subparser per entry in `COMMANDS`.
 
     A subcommand's module docstring is its help text, so the two cannot drift;
     it is already wrapped into paragraphs, which the raw formatter prints as
-    written.
+    written. `--version` reports `checkout`'s commit, and none without one:
+    the working directory is the user's project, not Swarmforge's checkout.
     """
     parser = argparse.ArgumentParser(
         prog="swarmforge",
@@ -46,6 +84,9 @@ def build_parser(checkout=None):
                     "repositories, open them in tmux, launch harnesses, "
                     "and run tongs.",
     )
+    parser.add_argument("--version", action=_VersionAction, checkout=checkout,
+                        help="print the version and the checkout's commit, "
+                             "then exit")
     subparsers = parser.add_subparsers(dest="command", metavar="COMMAND",
                                        required=True)
     for name in sorted(COMMANDS):
