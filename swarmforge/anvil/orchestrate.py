@@ -29,6 +29,7 @@ from swarmforge import gitguard
 from swarmforge import harness as harnesses
 from swarmforge.harness.spec import provided
 
+from .docker import DockerError
 from .errors import OrchestrationError
 from .opening import opening_message_args
 from .readiness import explain_unready, wait_ready
@@ -447,6 +448,37 @@ def _mcp_injection(mcp_config, harness, mcp_dir):
     return mount + ["-e", "%s=%s" % (name, MCP_CONFIG_CONTAINER_PATH)], []
 
 
+def _sweep_other_launches(docker, session_id, launch_id):
+    """Remove the session tongs and networks of `session_id`'s launches but `launch_id`.
+
+    Run once this launch's anvil is created: docker's name uniqueness then
+    proves no other anvil of the handle exists, so whatever another launch
+    left is garbage, a concurrent launch's included, since only one anvil of
+    the handle can exist. Containers still attached to a swept network, such
+    as `shared` tongs, are disconnected first. Nothing here fails the launch:
+    a query docker fails is reported in one line and skips what it would have
+    found, and removals are attempted without checking that they took, so
+    whatever survives waits for a later launch.
+    """
+    for container, launch in _swept(docker.session_tongs, session_id) or []:
+        if launch != launch_id:
+            _swept(docker.rm_force, container)
+    for network, launch in _swept(docker.session_networks, session_id) or []:
+        if launch != launch_id:
+            for container in _swept(docker.network_containers, network) or []:
+                _swept(docker.network_disconnect, network, container)
+            _swept(docker.network_rm, network)
+
+
+def _swept(step, *args):
+    """`step(*args)`, or None with a one-line note if docker fails it."""
+    try:
+        return step(*args)
+    except (DockerError, OSError) as exc:
+        tongs.warn("could not sweep what another launch left: %s" % exc)
+        return None
+
+
 def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
                    make_channel=SecretChannel, teardown_guard=contextlib.nullcontext,
                    check_tmux_dir=check_tmux_socket_dir,
@@ -476,7 +508,10 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
     networks, and started in the foreground. An `opts.opening_message` file is
     mounted into it read-only. The per-session network and the `session` tongs
     are named for the anvil's `--name` and `opts.launch_id`, and they and the
-    anvil are labelled with both (`tongs.session_label_flags`).
+    anvil are labelled with both (`tongs.session_label_flags`). Once the anvil
+    is created, `_sweep_other_launches` collects what other launches of its
+    handle left, outside `teardown_guard()`, so a signal during it ends the
+    launch through teardown.
 
     On exit -- including SIGINT, and SIGHUP/SIGTERM once `cli.main` makes them
     raise -- the anvil, the `session` tongs and the per-session network are
@@ -641,10 +676,14 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
             # `NETWORK=` may name an org's network; docker refuses a second connect.
             if network != plan["network"] and network not in extra_networks:
                 extra_networks.append(network)
+
+        def on_created():
+            created_anvil.append(session_id)
+            _sweep_other_launches(docker, session_id, opts.launch_id)
+
         # Created, not run: a killed client would leave a `--rm` anvil holding the network.
         return docker.run_foreground_multi(
-            injected, extra_networks, session_id,
-            on_created=lambda: created_anvil.append(session_id))
+            injected, extra_networks, session_id, on_created=on_created)
     finally:
         with teardown_guard():
             # Order matters: docker refuses to remove a network while endpoints remain.

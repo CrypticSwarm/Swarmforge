@@ -43,7 +43,9 @@ Everything the launcher derives afterwards carries that name, and the launch id:
 
 The anvil, its `session` tongs and its network are labelled `swarmforge.session.handle=<container>` and `swarmforge.session.launch=<launch>`. `docker ps -a --filter label=swarmforge.session.handle=<container>` lists a directory's session containers, and `docker network ls --filter` takes the same labels.
 
-Each launch runs its anvil on a docker bridge network of its own. Docker's default address pools allow roughly 30 bridge networks, so many concurrent launches, or networks left behind by killed ones (`make clean` removes them), can exhaust them; raise the limit with `default-address-pools` in the docker daemon config.
+Once a launch's anvil is created, docker's name uniqueness proves no other anvil of that directory exists, so the launcher sweeps what other launches of it left: it removes their `session` tongs, disconnects whatever is still attached to their networks, `shared` tongs included, and removes those networks. A launch of that directory that started alongside it and is still coming up loses them too; only one of the two can create its anvil, though racing launches can disturb each other while both are starting. The sweep is best-effort and never fails the launch: a docker query that fails is reported in one line and skips what it would have found, and removals are attempted without checking that they took, so whatever survives waits for a later launch. A signal during the sweep ends the launch as it would at any other point, leaving the rest for the next launch. It never touches another directory's leftovers.
+
+Each launch runs its anvil on a docker bridge network of its own. Docker's default address pools allow roughly 30 bridge networks, so many concurrent launches, or networks left behind by killed ones (the next launch in that directory sweeps them, and `make clean` removes them all), can exhaust them; raise the limit with `default-address-pools` in the docker daemon config.
 
 Rather than reconstructing it, ask for it with the same `PROJECT_DIR` the session was started with:
 

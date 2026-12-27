@@ -22,6 +22,7 @@ if REPO_ROOT not in sys.path:
 
 # `anvil` is already these tests' word for the container the launcher wraps.
 from swarmforge import anvil as launcher
+from swarmforge import tongs
 
 
 class _RecordingRun:
@@ -337,6 +338,40 @@ class DockerCLITests(unittest.TestCase):
             with self.subTest(reason=reason), \
                     self.assertRaisesRegex(launcher.DockerError, reason):
                 launcher.DockerCLI(run=run).container_exists("c")
+
+    def test_session_tongs_and_networks_are_found_by_handle_with_their_launch(self):
+        handle = "--filter=label=%s=sess" % tongs.LABEL_SESSION_HANDLE
+        tong_only = "--filter=label=%s" % tongs.LABEL_TONG_NAME
+        launch = '{{.Label "%s"}}' % tongs.LABEL_SESSION_LAUNCH
+        for query, command, filters, name in (
+                ("session_tongs", ["ps", "-a"], [tong_only, handle], "{{.Names}}"),
+                ("session_networks", ["network", "ls"], [handle], "{{.Name}}")):
+            seen = []
+
+            def run(argv, **kwargs):
+                seen.append(argv)
+                return subprocess.CompletedProcess(argv, 0, stdout=b"a|0a1b\n\nb|4e5f\n")
+
+            with self.subTest(query=query):
+                found = getattr(launcher.DockerCLI(run=run), query)("sess")
+                self.assertEqual(found, [("a", "0a1b"), ("b", "4e5f")])
+                argv = seen[0]
+                self.assertEqual(argv[1:1 + len(command)], command)
+                self.assertEqual(
+                    ["=".join(argv[i:i + 2]) for i, part in enumerate(argv)
+                     if part == "--filter"], filters)
+                self.assertEqual(argv[argv.index("--format") + 1], "%s|%s" % (name, launch))
+
+    def test_network_containers_lists_each_attached_container(self):
+        cli = launcher.DockerCLI(run=self._canned_run(0, stdout=b"ollama\nanvil\n"))
+        self.assertEqual(cli.network_containers("net"), ["ollama", "anvil"])
+
+    def test_session_queries_raise_when_docker_fails(self):
+        cli = launcher.DockerCLI(run=self._canned_run(1))
+        for query in (cli.session_tongs, cli.session_networks, cli.network_containers):
+            with self.subTest(query=query.__name__), \
+                    self.assertRaises(launcher.DockerError):
+                query("x")
 
     def test_security_options_are_the_daemon_option_names(self):
         info = b'["name=seccomp,profile=builtin","name=rootless","name=cgroupns"]\n'
