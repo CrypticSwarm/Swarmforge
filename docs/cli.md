@@ -124,11 +124,17 @@ Once the worktree is there, that window is moved into the repo's session, rename
 A window already tagged for a worktree of any repository is refused untouched; any other is kept open once its command exits, before anything can be made, so a refusal stays readable.
 `--message-buffer` reads the message from tmux buffer `swarmforge-message-TOKEN` and deletes it as soon as it is read, so it is gone even if `new` then refuses.
 
-A tong with the [`tmux-socket` mount](tongs/definitions.md#mounts) can start a worktree session with one fixed command, where ROOT is the layout root and SWARMFORGE the host path of the checkout's `bin/swarmforge`:
+A tong with the [`tmux-socket` mount](tongs/definitions.md#mounts) can start a worktree session with one fixed command.
+Its program is `SWARMFORGE_BIN_HOST_PATH`, the host path of the launching checkout's `bin/swarmforge`, and its `-c` directory is `SWARMFORGE_REPOSITORY_HOST_PATH`, the layout's root.
+The launcher sets both on that tong, the second only for a session [at the clone root](cli.md#launching-at-a-clone-root); see the [environment reference](reference/environment.md#inside-the-container).
 
 ```bash
-tmux new-window -d -c ROOT -- SWARMFORGE worktree new NAME --here --no-prompt --harness HARNESS --message-buffer swarmforge-message-TOKEN
+tmux new-window -d -c "$SWARMFORGE_REPOSITORY_HOST_PATH" -- "$SWARMFORGE_BIN_HOST_PATH" worktree new NAME --here --no-prompt --harness HARNESS --message-buffer swarmforge-message-TOKEN
 ```
+
+A window opened this way keeps `worktree new NAME --here ...` as its command once the launch replaces `new`, whereas a window `new` opens records a `launch` that starts a session again.
+Respawning it after its launch ended runs `new` again, which refuses, since the window is now that worktree's own.
+To start a session there again, close the window with tmux's `kill-window` and run `worktree new NAME --harness HARNESS` from another; the worktree, now without a window, gets a new one.
 
 `worktree close NAME` closes the worktree's window, waits up to 60 seconds for its session's anvil container to go, then runs `git worktree remove`; the branch is kept.
 Before closing the window it refuses a NAME that is not a linked worktree of the layout, the default branch's worktree, a run from the worktree's own window, a worktree with changes or untracked files unless `--force`, a locked worktree until `git worktree unlock`, and an anvil running for a worktree with no window to close.
