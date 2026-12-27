@@ -89,10 +89,10 @@ def run(options):
     if blockers:
         print("\nFix the failed requirements above, then run setup again.")
         return 1
-    if confirm("Install the CLI link and oc alias? This runs install.sh and can update your shell rc file."):
+    if confirm("Install the CLI link, oc alias and shell completion? This runs install.sh and can update your shell rc file."):
         if not execute(["bash", str(checkout / "install.sh")]):
             return 1
-        print("Open a new shell to load the alias. Add ~/.local/bin to PATH if the installer requests it.")
+        print("Open a new shell to load the alias and completion. Add ~/.local/bin to PATH if the installer requests it.")
     for name in selected:
         settings = report.settings.get(name)
         if not settings:

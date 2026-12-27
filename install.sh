@@ -93,6 +93,48 @@ link_command() {
     esac
 }
 
+# Appends LINE under the installer's marker unless TARGET already holds it; WHAT names it.
+append_marked() {
+    local target="$1"
+    local line="$2"
+    local what="$3"
+
+    if grep -Fxq "$line" "$target" 2>/dev/null; then
+        echo "$what already configured in $target"
+        return 0
+    fi
+
+    {
+        echo ""
+        echo "# Added by Swarmforge installer"
+        echo "$line"
+    } >> "$target" || return 1
+    echo "$what added to $target"
+}
+
+# Every path returns 0: completion is optional, so it must not fail the install.
+add_completion() {
+    local script_dir="$1"
+    local target="$2"
+    local shell_name
+    case "$(basename "$target")" in
+        .bashrc|.bash_profile) shell_name=bash ;;
+        .zshrc|.zprofile) shell_name=zsh ;;
+        *)
+            echo "Not enabling shell completion: $target is not a bash or zsh rc file" >&2
+            return 0
+            ;;
+    esac
+
+    local completion_line
+    printf -v completion_line 'eval "$(%q completion %s)"' "$script_dir/bin/swarmforge" "$shell_name"
+
+    if ! append_marked "$target" "$completion_line" Completion; then
+        echo "Could not write $target; skipping shell completion" >&2
+    fi
+    return 0
+}
+
 main() {
     if [[ -z "${HOME:-}" ]]; then
         echo "HOME is unset; nothing to install" >&2
@@ -119,20 +161,9 @@ main() {
 
     local alias_line
     printf -v alias_line "alias oc='%q launch opencode'" "$script_dir/bin/swarmforge"
-    local marker="# Added by Swarmforge installer"
+    append_marked "$target" "$alias_line" Alias
 
-    if grep -Fxq "$alias_line" "$target" 2>/dev/null; then
-        echo "Alias already configured in $target"
-        return 0
-    fi
-
-    {
-        echo ""
-        echo "$marker"
-        echo "$alias_line"
-    } >> "$target"
-
-    echo "Alias added to $target"
+    add_completion "$script_dir" "$target"
 }
 
 main "$@"
