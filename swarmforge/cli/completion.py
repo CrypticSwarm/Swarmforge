@@ -46,7 +46,7 @@ ZSH = r"""_swarmforge() {
     esac
 }
 if (( ! ${+functions[compdef]} )); then
-    autoload -Uz compinit && compinit
+    autoload -Uz compinit && compinit -i
 fi
 (( ${+functions[compdef]} )) && compdef _swarmforge swarmforge
 """

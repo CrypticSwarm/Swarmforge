@@ -189,7 +189,7 @@ eval "$(swarmforge completion zsh)"      # in ~/.zshrc
 
 [`install.sh`](installation.md#the-install-script) adds one of these for you.
 `swarmforge completion bash` prints a bash completion script; `source <(swarmforge completion bash)` loads it too, and it needs no bash-completion package.
-`swarmforge completion zsh` prints a zsh one that registers with `compdef`, running `compinit` first if nothing has yet.
+`swarmforge completion zsh` prints a zsh one that registers with `compdef`, running `compinit -i`, which skips insecure directories without asking, first if nothing has yet.
 TAB then completes subcommands at every level, such as `worktree new` and `org repo add`, the options of the subcommand being typed, and the values an argument takes: harness names for `launch` and `--harness`, and paths for path arguments, such as `init PATH` or `--message-file`, with the shell's own quoting and `~`.
 An option already given is not offered again unless it repeats, such as `--harness`, and `--opt=value` completes the value after the `=`.
 Once make's or a tong's own arguments begin, past `launch HARNESS --` or `run TONG`, it completes file names.

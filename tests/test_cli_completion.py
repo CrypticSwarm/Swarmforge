@@ -368,18 +368,19 @@ class ZshTests(ScriptCase):
               '_swarmforge')
 
     def zsh(self, driver, *args):
-        """The output lines of `driver` in `zsh -f`, with the script as `$1`, from an empty home."""
+        """`driver` run in `zsh -f` with the script as `$1`, from an empty home; asserts exit 0."""
         home = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, home)
         env = dict(os.environ, HOME=home, ZDOTDIR=home)
-        return subprocess.run(
+        result = subprocess.run(
             ["zsh", "-f", "-c", driver, "zsh", self.script, *args], env=env,
-            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
-            check=True).stdout.splitlines()
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result
 
     def calls(self, *words):
         """The stand-ins' calls completing `words`, after the script's compdef."""
-        lines = self.zsh(self.DRIVER, "swarmforge", *words)
+        lines = self.zsh(self.DRIVER, "swarmforge", *words).stdout.splitlines()
         self.assertEqual(lines[0], "compdef _swarmforge swarmforge")
         return lines[1:]
 
@@ -395,8 +396,8 @@ class ZshTests(ScriptCase):
         self.assertEqual(self.calls("doctor", "--project="), ["compset -P 1 *=", "_files -/"])
 
     def test_without_compdef_sourcing_loads_compinit_and_registers(self):
-        self.assertEqual(self.zsh('eval "$1"; print -r -- $_comps[swarmforge]'),
-                         ["_swarmforge"])
+        result = self.zsh('eval "$1"; print -r -- $_comps[swarmforge]')
+        self.assertEqual(result.stdout.splitlines(), ["_swarmforge"], result.stderr)
 
 
 if __name__ == "__main__":
