@@ -70,6 +70,7 @@ from .argv import (
 from .cli import main
 from .discovery import (
     discover,
+    discover_split,
     load_tong_dir,
     load_tong_file,
     load_yaml,
@@ -214,6 +215,7 @@ __all__ = [
     "tong_run_argv",
     "main",
     "discover",
+    "discover_split",
     "load_tong_dir",
     "load_tong_file",
     "load_yaml",

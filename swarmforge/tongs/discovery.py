@@ -111,3 +111,8 @@ def split_run_tongs(merged):
     for name, entry in merged.items():
         (runnable if is_run_tong(entry["definition"]) else started)[name] = entry
     return started, runnable
+
+
+def discover_split(layer_dirs):
+    """`split_run_tongs` of the tongs `layer_dirs` define, discovered and merged."""
+    return split_run_tongs(merge_tongs(discover(layer_dirs)))

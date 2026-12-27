@@ -76,7 +76,7 @@ def run(options):
     env = os.environ
     cwd = os.getcwd()
     workspace, layers = layer_dirs(cwd, env, options.checkout, options.org)
-    _, runnable = tongs.split_run_tongs(tongs.merge_tongs(tongs.discover(layers)))
+    _, runnable = tongs.discover_split(layers)
     if options.tong is None:
         for name in sorted(runnable):
             print("%s\t%s" % (tongs.printable(name), runnable[name]["source"]))
