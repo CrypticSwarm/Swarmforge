@@ -76,7 +76,13 @@ def _handling(handlers):
             signal.signal(signum, signal.SIG_DFL if handler is None else handler)
 
 
-def run_foreground(argv):
+def _end_by(signum):
+    """End this process by `signum`'s default action; returns only if that action does not end it."""
+    signal.signal(signum, signal.SIG_DFL)
+    os.kill(os.getpid(), signum)
+
+
+def run_foreground(argv, on_hangup=None):
     """Run `argv` on this terminal as this process's child; its `Popen.returncode`.
 
     This process waits as `argv`'s parent rather than exec'ing it, for a
@@ -84,9 +90,10 @@ def run_foreground(argv):
     window runs, a hangup reaches it alone; its exit then hangs up the
     terminal's foreground group, `argv` and everything under it included.
     make neither passes a SIGHUP on nor exits before its children, so as
-    the leader it would leave them running. SIGHUP keeps its default action
-    here for that. SIGTERM is passed on to `argv`; SIGINT and SIGQUIT, which
-    the terminal sends the whole group, only leave this waiting for it.
+    the leader it would leave them running. A SIGHUP therefore ends this
+    process by its default action, once `on_hangup`, if given, has run.
+    SIGTERM is passed on to `argv`; SIGINT and SIGQUIT, which the terminal
+    sends the whole group, only leave this waiting for it.
     """
     children = []
 
@@ -97,8 +104,17 @@ def run_foreground(argv):
         for child in children:
             child.send_signal(signum)
 
-    with _handling({signal.SIGINT: wait_on, signal.SIGQUIT: wait_on,
-                    signal.SIGTERM: pass_on}):
+    def hang_up(signum, frame):
+        try:
+            on_hangup()
+        finally:
+            _end_by(signum)
+
+    handlers = {signal.SIGINT: wait_on, signal.SIGQUIT: wait_on,
+                signal.SIGTERM: pass_on}
+    if on_hangup is not None:
+        handlers[signal.SIGHUP] = hang_up
+    with _handling(handlers):
         try:
             children.append(subprocess.Popen(argv))
         except OSError as exc:
@@ -116,6 +132,5 @@ def exit_status(returncode):
     if returncode >= 0:
         return returncode
     signum = -returncode
-    signal.signal(signum, signal.SIG_DFL)
-    os.kill(os.getpid(), signum)
+    _end_by(signum)
     return 128 + signum

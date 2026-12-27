@@ -3,16 +3,22 @@
 
 import io
 import os
+import signal
+import sys
 import unittest
 from unittest import mock
 
 from anvil_fixtures import OPENING_TEXT, private_tempdir, write_message
 from git_fixtures import LayoutCase
 from harness_fixtures import ORG_VARIABLES
+from process_fixtures import end_group, wait_status, wait_until
 
 from swarmforge import anvil, cli, command
 
 REAL_RUN = command.run_foreground
+
+# Stands in for a make whose run-anvil has not yet trapped a hangup.
+WAITER = "import sys, time\nopen(sys.argv[1], 'w').close()\ntime.sleep(60)\n"
 
 
 class LaunchCase(LayoutCase):
@@ -46,13 +52,15 @@ class LaunchCase(LayoutCase):
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.repo)
         self.makes = []
+        self.hangup_cleanups = []
         patch = mock.patch.object(command, "run_foreground", self.run_make)
         patch.start()
         self.addCleanup(patch.stop)
         self.err = io.StringIO()
 
-    def run_make(self, argv):
+    def run_make(self, argv, on_hangup):
         self.makes.append(argv)
+        self.hangup_cleanups.append(on_hangup)
         return 0
 
     def write_org(self, name, text):
@@ -150,12 +158,12 @@ class OpeningMessageTests(LaunchCase):
         self.private = anvil.opening_message_dir()
         self.copies = []
 
-    def run_make(self, argv):
+    def run_make(self, argv, on_hangup):
         name, _, path = argv[-1].partition("=")
         if name == "OPENING_MESSAGE_FILE":
             with open(path, "rb") as handle:
                 self.copies.append((path, handle.read()))
-        return super().run_make(argv)
+        return super().run_make(argv, on_hangup)
 
     def message_file(self, data=OPENING_TEXT.encode()):
         return write_message(self.path("message"), data)
@@ -198,6 +206,36 @@ class OpeningMessageTests(LaunchCase):
                                        side_effect=command.CommandError("no make")):
                     self.assertEqual(self.launch("claude", *argv), (1, None))
                 self.assertEqual(os.listdir(self.private), [])
+
+    def test_only_a_launch_with_a_copy_has_a_hangup_cleanup(self):
+        self.launch("claude")
+        self.launch("claude", "-m", "hi")
+        self.assertIsNone(self.hangup_cleanups[0])
+        self.assertIsNotNone(self.hangup_cleanups[1])
+
+    def test_a_hangup_removes_the_private_copy_and_still_ends_the_launch(self):
+        ready = self.path("ready")
+
+        def run_waiter(argv, on_hangup):
+            return REAL_RUN([sys.executable, "-c", WAITER, ready], on_hangup)
+
+        pid = os.fork()
+        if pid == 0:
+            try:
+                os.setpgid(0, 0)
+                # The runner may have been started with SIGHUP ignored.
+                signal.signal(signal.SIGHUP, signal.SIG_DFL)
+                with mock.patch.object(command, "run_foreground", run_waiter):
+                    self.launch("claude", "-m", "hi")
+            finally:
+                os._exit(70)
+        self.addCleanup(end_group, pid)
+        wait_until(self, lambda: os.path.exists(ready), "started make")
+        self.assertEqual(len(os.listdir(self.private)), 1)
+        os.kill(pid, signal.SIGHUP)
+        status = wait_status(self, pid)
+        self.assertEqual(os.waitstatus_to_exitcode(status), -signal.SIGHUP)
+        self.assertEqual(os.listdir(self.private), [])
 
     def test_a_refused_message_writes_nothing_and_never_quotes_it(self):
         fifo = self.path("fifo")
