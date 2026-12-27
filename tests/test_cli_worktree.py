@@ -844,6 +844,7 @@ class CloseTests(WorktreeCommandCase):
         self.docker.polls[container] = 100
         self.assertEqual(self.close("alpha"), 1)
         self.assertIn("container %s is there for %s, which has no tagged window to close; "
+                      "if it is still stopping, run this again once it is gone; otherwise "
                       "stop that session first" % (container, alpha), self.err.getvalue())
         self.assertTrue(os.path.isdir(alpha))
         self.assert_untouched()
@@ -860,7 +861,8 @@ class CloseTests(WorktreeCommandCase):
             self.assertEqual(self.close("feature/x"), 1)
         self.assertIn("the anvil container %s is still there" % self.container,
                       self.err.getvalue())
-        self.assertIn("%s was not removed; if it is not running, remove it with `docker rm %s`"
+        self.assertIn("%s was not removed; run close again once it is gone, or if it is "
+                      "not running, remove it with `docker rm %s`"
                       % (self.feature, self.container), self.err.getvalue())
         self.assertTrue(os.path.isdir(self.feature))
 
