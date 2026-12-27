@@ -499,7 +499,11 @@ def workspace_layout(workspace, warn=None):
 
 
 def worktree_checkout_pointer(worktree_git_dir):
-    """The `.git` pointer file of a linked worktree, from its `gitdir` file."""
+    """The `.git` pointer file of a linked worktree, from its `gitdir` file.
+
+    A relative record, as `worktree.useRelativePaths` writes, is relative to
+    the worktree's git dir, not to wherever the guard runs.
+    """
     record = os.path.join(worktree_git_dir, "gitdir")
     if not os.path.isfile(record):
         return None
@@ -508,7 +512,9 @@ def worktree_checkout_pointer(worktree_git_dir):
             named = handle.read().strip()
     except OSError:
         return None
-    return os.path.realpath(named) if named else None
+    if not named:
+        return None
+    return os.path.realpath(os.path.join(worktree_git_dir, named))
 
 
 # --- Placing the mounts -------------------------------------------------------

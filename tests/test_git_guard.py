@@ -401,6 +401,19 @@ class LinkedWorktree(GuardCase):
         self.assertIn(
             "%s/inside:/workspace/inside" % self.repo_path, mounts)
 
+    def test_a_relative_gitdir_record_is_read_from_its_git_dir(self):
+        # What `worktree.useRelativePaths` writes; the guard runs from anywhere.
+        nested = os.path.join(self.repo_path, "inside")
+        git(self.repo_path, "worktree", "add", "-q", "-b", "other", nested)
+        record = os.path.join(self.common, "worktrees", "inside", "gitdir")
+        with open(record, "w") as handle:
+            handle.write(os.path.relpath(os.path.join(nested, ".git"),
+                                         os.path.dirname(record)) + "\n")
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.tmp)
+        mounts = self.mounts(self.repo_path)
+        self.assertIn("%s/.git:/workspace/inside/.git:ro" % nested, mounts)
+
     def test_per_worktree_commondir_is_never_rewritten(self):
         # Unlike a repository's, its contents are a real relative path.
         pointer = os.path.join(self.common, "worktrees", "wt", "commondir")
