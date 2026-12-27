@@ -790,6 +790,20 @@ class CloseTests(WorktreeCommandCase):
             self.assertEqual(self.close("feature/x"), 0, self.err.getvalue())
         self.assertFalse(os.path.exists(self.feature))
 
+    def test_a_locked_worktree_is_refused_before_the_window_is_closed(self):
+        git(self.main_tree, "worktree", "lock", self.feature)
+        for args in ((), ("--force",)):
+            with self.subTest(args=args):
+                self.err = io.StringIO()
+                self.assertEqual(self.close("feature/x", *args), 1)
+                self.assertIn("%s is locked; unlock it with `git worktree unlock %s` first"
+                              % (self.feature, self.feature), self.err.getvalue())
+                self.assert_untouched()
+        self.assertEqual(self.docker.asked, [])
+        git(self.main_tree, "worktree", "unlock", self.feature)
+        self.assertEqual(self.close("feature/x"), 0, self.err.getvalue())
+        self.assertFalse(os.path.exists(self.feature))
+
     def test_a_docker_that_cannot_answer_refuses_before_the_window_is_closed(self):
         self.docker.error = DockerError("could not run docker: No such file")
         self.assertEqual(self.close("feature/x"), 1)
@@ -830,6 +844,7 @@ class CloseTests(WorktreeCommandCase):
         self.docker.polls[container] = 100
         self.assertEqual(self.close("alpha"), 1)
         self.assertIn("container %s is there for %s, which has no tagged window to close; "
+                      "if it is still stopping, run this again once it is gone; otherwise "
                       "stop that session first" % (container, alpha), self.err.getvalue())
         self.assertTrue(os.path.isdir(alpha))
         self.assert_untouched()
@@ -846,7 +861,8 @@ class CloseTests(WorktreeCommandCase):
             self.assertEqual(self.close("feature/x"), 1)
         self.assertIn("the anvil container %s is still there" % self.container,
                       self.err.getvalue())
-        self.assertIn("%s was not removed; if it is not running, remove it with `docker rm %s`"
+        self.assertIn("%s was not removed; run close again once it is gone, or if it is "
+                      "not running, remove it with `docker rm %s`"
                       % (self.feature, self.container), self.err.getvalue())
         self.assertTrue(os.path.isdir(self.feature))
 
