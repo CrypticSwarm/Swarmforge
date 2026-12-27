@@ -75,11 +75,6 @@ class WorktreeCommandCase(SessionCase, OrgCase):
         git(self.main_tree, "commit", "-q", "--allow-empty", "-m", "root")
         self.chdir(self.main_tree)
 
-    def chdir(self, path):
-        previous = os.getcwd()
-        os.chdir(path)
-        self.addCleanup(os.chdir, previous)
-
     def new(self, *args):
         with quiet():
             return cli.main(["worktree", "new", *args], out=self.out,

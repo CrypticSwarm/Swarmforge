@@ -73,6 +73,12 @@ class LayoutCase(unittest.TestCase):
     def path(self, *parts):
         return os.path.join(self.tmp, *parts)
 
+    def chdir(self, path):
+        """Work from `path` for the rest of the test."""
+        previous = os.getcwd()
+        os.chdir(path)
+        self.addCleanup(os.chdir, previous)
+
     def origin(self, default="main", others=("topic", "release"),
                name="origin"):
         """A repository to clone: one commit on `default`, plus `others`."""

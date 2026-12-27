@@ -9,16 +9,14 @@ from unittest import mock
 
 from git_fixtures import LayoutCase, git
 from harness_fixtures import ORG_VARIABLES, write_file
+from org_fixtures import LAYER_ENV
+from tongs_fixtures import RUN_TONG, SHARED_TONG, write_tong
 
 from swarmforge import anvil, cli, orgs, tongs
 from swarmforge.cli import run as run_command
 
-RUN_TONG = "lifecycle: run\nimage: x\n"
 WORKSPACE_RUN_TONG = "lifecycle: run\nimage: x\nmounts:\n  - workspace\n"
-SHARED_TONG = ("lifecycle: shared\nimage: x\ninterface:\n  kind: none\n"
-               "readiness:\n  mode: none\n")
 BROKEN_TONG = "lifecycle: run\ninterface:\n  kind: mcp\n"
-LAYER_ENV = {orgs.ORG_ASSETS_ENV, orgs.REPO_TONGS_ENV}
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -56,17 +54,14 @@ class RunCase(LayoutCase):
         self.calls.append((args, kwargs))
         return self.result(*args, **kwargs)
 
-    def tong(self, root, name, text):
-        write_file(os.path.join(root, name + ".yaml"), text)
-
     def user(self, name, text):
-        self.tong(self.path("assets", "tongs"), name, text)
+        write_tong(self.path("assets", "tongs"), name, text)
 
     def repo_layer(self, name, text):
-        self.tong(os.path.join(self.checkout, "tongs"), name, text)
+        write_tong(os.path.join(self.checkout, "tongs"), name, text)
 
     def workspace(self, name, text):
-        self.tong(os.path.join(self.repo, ".swarmforge", "tongs"), name, text)
+        write_tong(os.path.join(self.repo, ".swarmforge", "tongs"), name, text)
 
     def swarmforge(self, *argv):
         return cli.main(["run", *argv], out=self.out, err=self.err,
@@ -209,8 +204,8 @@ class CloneRootTests(RunCase):
         self.root = self.path("layout")
         self.init(self.root, branch="main", plan=False)
         os.chdir(self.root)
-        self.tong(os.path.join(self.root, ".swarmforge", "tongs"), "pulumi",
-                  WORKSPACE_RUN_TONG)
+        write_tong(os.path.join(self.root, ".swarmforge", "tongs"), "pulumi",
+                   WORKSPACE_RUN_TONG)
 
     def test_a_worktree_at_plan_is_named_with_the_guards_reason(self):
         git(os.path.join(self.root, ".git"), "worktree", "add", "-q", "-b", "topic",
@@ -236,8 +231,8 @@ class OrgTests(RunCase):
     def setUp(self):
         super().setUp()
         for root in ("acme", "elsewhere"):
-            self.tong(os.path.join(self.path(root), ".swarmforge", "tongs"),
-                      root, RUN_TONG)
+            write_tong(os.path.join(self.path(root), ".swarmforge", "tongs"),
+                       root, RUN_TONG)
         write_file(self.path("assets", "orgs", "acme.yaml"),
                    "root: %s\nrepos:\n  repo: %s\n" % (self.path("acme"), self.repo))
         write_file(self.path("assets", "orgs", "solo.yaml"), "gitconfig: /g\n")
