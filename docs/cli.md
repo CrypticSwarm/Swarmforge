@@ -2,6 +2,7 @@
 
 `swarmforge`, the command [`install.sh`](../README.md) puts on your `PATH`, checks
 setup, creates git repos laid out for worktrees, opens them in tmux, adds and closes worktrees, launches harnesses, and runs tool tongs.
+`swarmforge --version` prints the version and the short commit of the checkout it runs from, such as `swarmforge 0.1.0 (abc1234)`, with `-dirty` after the commit when tracked files have uncommitted changes.
 
 - `swarmforge doctor` reports readiness without changing the host; add `--json` for structured output.
 - `swarmforge setup` guides installation with confirmation before each action.

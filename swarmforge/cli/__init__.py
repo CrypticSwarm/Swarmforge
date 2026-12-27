@@ -21,6 +21,7 @@ the same layout, one from a remote and one empty, and a third opens it:
     swarmforge org list
     swarmforge org show NAME
     swarmforge org which [PATH]
+    swarmforge --version
 
 `clone` and `init` produce a bare repository in `PATH/.git` with the default
 branch checked out as the linked worktree `PATH/<branch>` and an empty
