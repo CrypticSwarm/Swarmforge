@@ -21,12 +21,17 @@ A read-only mount over the record spells the checkout the way the session reache
 The host's record is neither written nor moved: `git worktree list` and `git worktree prune` read it on the host, where a container path reads as a worktree that has gone away.
 Only the workspace's own record is restated, so the repository's other linked worktrees read `prunable` inside the container.
 
-Every linked worktree's git dir under the repository's `.git/worktrees/` is mounted read-only, except the session's own; in a session at the main checkout, that is all of them.
-Committing, checking out and the rest of a session's work in its own worktree never write another worktree's `HEAD` or `index`.
-Writable, they would let a session corrupt a sibling's checkout, and let `git worktree prune`, which an automatic `gc` runs, unlink a sibling's registration on the host.
+Every linked worktree's git dir under the repository's `.git/worktrees/` is mounted read-only, except the session's own and those of worktrees checked out inside the workspace, whose files the session can reach anyway.
+In a session at the main checkout, that is every worktree checked out elsewhere.
+Writable, those git dirs would let a session corrupt a sibling's `HEAD` or `index`, and let `git worktree prune`, which an automatic `gc` runs, unlink a sibling's registration on the host.
 `.git/worktrees/` itself stays writable, so `git worktree add` works in the container.
 Nothing below a read-only git dir is mounted again, including a submodule initialized inside a sibling worktree, since a writable mount there would reopen it.
+Commands that write a sibling's git dir fail in the container.
 `git worktree prune` reports failing to delete a sibling, and `git gc` stops at expiring a sibling's reflog, before it reaches the prune.
+`git worktree lock`, `unlock`, `move` and `remove` fail on a sibling, as does `repair` when a sibling's record needs fixing.
+`git branch -m` on a branch checked out in a sibling renames the ref and then fails to update that sibling's `HEAD`, which is left naming the old branch on the host until the branch is renamed back.
+The guard covers the worktrees registered at launch: one the host adds mid-session, with `swarmforge worktree new` or by spawning a session, stays writable and prunable.
+In a linked-worktree session, the main checkout's own `HEAD` and `index` sit in the writable common dir and stay writable; a `clone` or `init` layout has a bare common dir, so there is no main checkout to expose.
 A submodule's own linked worktrees are not covered by this and stay writable.
 
 A session launched at the root of a `swarmforge clone` or `init` layout, `repo/` itself rather than a worktree under it, gets a read-only view of the layout and one repository of its own.

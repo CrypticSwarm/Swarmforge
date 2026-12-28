@@ -41,12 +41,13 @@ checkout, `--separate-git-dir` -- is mounted read-only too, so the container
 cannot repoint itself at a git dir none of these mounts cover.
 
 The common dir's linked worktree git dirs are read-only whole, except the
-workspace's own: nothing run in one worktree writes another's `HEAD` or
-`index`, and a `git worktree prune` -- which an automatic `gc` runs, and to
-which every sibling reads `prunable` -- would otherwise unlink their
-registration on the host. `worktrees/` itself stays writable for `git worktree
-add`. Nothing under a read-only directory is bound again, since a writable bind
-there would reopen it.
+workspace's own and those whose checkout lies inside the workspace, which the
+session can reach anyway. Writable, they would let a session corrupt a
+sibling's `HEAD` or `index`, and let a `git worktree prune` -- which an
+automatic `gc` runs, and to which every sibling reads `prunable` -- unlink
+their registration on the host. `worktrees/` itself stays writable for `git
+worktree add`. Nothing under a read-only directory is bound again, since a
+writable bind there would reopen it.
 
 Three things make read-only actually hold:
 
@@ -134,7 +135,15 @@ Where this stops:
   * Only the workspace's own worktree registration is restated. Sibling
     worktrees still read `prunable` in the container, so `git worktree prune`
     there reports failing to delete them, and `git gc` stops at expiring their
-    reflogs. A submodule's own linked worktrees stay writable.
+    reflogs. `git worktree lock`, `unlock`, `move`, `remove` and `repair` aimed
+    at a sibling fail, and `git branch -m` on a branch a sibling has checked
+    out renames the ref, then fails to update that sibling's `HEAD`, leaving it
+    dangling on the host until the branch is renamed back.
+  * Only worktrees registered at launch are read-only: one the host adds
+    mid-session stays writable and prunable. In a linked worktree, the main
+    checkout's `HEAD` and `index` sit in the writable common dir; a clone
+    layout's common dir is bare, with no main checkout to expose. A
+    submodule's own linked worktrees stay writable.
   * Hooks and commands that config already points *outside* the git dir
     (`core.hooksPath = .githooks`, husky's `.husky/`, an `include.path` into the
     worktree) live in the workspace, as do attribute-driven filter and diff
@@ -565,6 +574,14 @@ def worktree_checkout_pointer(worktree_git_dir):
     return os.path.realpath(os.path.join(worktree_git_dir, named))
 
 
+def worktree_checkout(worktree_git_dir):
+    """A linked worktree's checkout, or None when its `.git` pointer is gone."""
+    pointer = worktree_checkout_pointer(worktree_git_dir)
+    if not pointer or not os.path.isfile(pointer):
+        return None
+    return os.path.dirname(pointer)
+
+
 # --- Placing the mounts -------------------------------------------------------
 
 
@@ -747,11 +764,8 @@ def worktree_in_plan(common, plan, warn):
     refuses such a name, but plain `git worktree add` does not.
     """
     for worktree in worktree_git_dirs(common):
-        pointer = worktree_checkout_pointer(worktree)
-        if not pointer or not os.path.isfile(pointer):
-            continue
-        checkout = os.path.dirname(pointer)
-        if checkout == plan or is_inside(checkout, plan):
+        checkout = worktree_checkout(worktree)
+        if checkout and (checkout == plan or is_inside(checkout, plan)):
             warn("%s is a worktree checked out in %s, where the plan's guard "
                  "would leave its .git pointer writable; the plan repository "
                  "is not mounted" % (checkout, plan))
@@ -848,7 +862,7 @@ def build_mounts(workspace, targets, warn=None, worktree_at=None,
 
     layout = layout_of(workspace, common, warn)
     sealed = common if layout.view_read_only else None
-    # Quiet: a refused registration is reported where it is restated.
+    # Quiet: a refused registration is reported only when one is restated.
     own = linked_worktree_git_dir(workspace, common, lambda message: None)
 
     # A directory precedes what hangs off it; the first spec per container wins.
@@ -893,7 +907,10 @@ def build_mounts(workspace, targets, warn=None, worktree_at=None,
         for worktree in worktree_git_dirs(repository):
             if not mountable(worktree, warn):
                 continue
-            guard(worktree, repository == common and worktree != own)
+            checked_out = worktree_checkout(worktree)
+            # A checkout in the workspace is within the session's reach anyway.
+            guard(worktree, repository == common and worktree != own
+                  and not (checked_out and is_inside(checked_out, workspace)))
             # The extension is the repository's, not the worktree's.
             for path in guarded_paths(worktree, WORKTREE_FILES, (),
                                       worktree_config, warn):

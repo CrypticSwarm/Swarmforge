@@ -327,16 +327,6 @@ class SubmoduleInsideAWorktree(GuardCase):
         self.module_dir = os.path.join(
             self.super_repo, ".git", "worktrees", "superwt", "modules", "sub")
 
-    def test_from_the_main_checkout_it_sits_under_a_read_only_sibling(self):
-        # A writable bind of it would reopen the sibling's admin dir.
-        self.assertTrue(os.path.isdir(self.module_dir))
-        admin = os.path.join(self.super_repo, ".git", "worktrees", "superwt")
-        mounts = self.mounts(self.super_repo)
-        self.assertIn("%s:/workspace/.git/worktrees/superwt:ro" % admin, mounts)
-        self.assertEqual(
-            [spec for spec in mounts
-             if gitguard.is_inside(spec.split(":")[0], admin)], [])
-
     def test_its_git_dir_is_guarded_from_the_worktree(self):
         # From this side the common git dir is bound at its own host path.
         mounts = self.mounts(self.worktree)
@@ -424,7 +414,7 @@ class LinkedWorktree(GuardCase):
 
 
 class SiblingWorktrees(GuardCase):
-    """Every admin dir under `<common>/worktrees/` but the session's own is read-only."""
+    """Admin dirs under `<common>/worktrees/` outside the session's reach are read-only."""
 
     def setUp(self):
         super().setUp()
@@ -435,13 +425,17 @@ class SiblingWorktrees(GuardCase):
                                  ("other", os.path.join(self.tmp, "other"))):
             git(self.repo_path, "worktree", "add", "-q", "-b", branch, checkout)
 
-    def sessions(self):
-        """The worktree's mounts as the anvil and as a tong get them."""
+    def sessions(self, workspace=None):
+        """The workspace's mounts as the anvil and as a tong get them."""
+        workspace = workspace or self.worktree
         return [
-            gitguard.build_mounts(self.worktree, ["/workspace"],
+            gitguard.build_mounts(workspace, ["/workspace"],
                                   worktree_at="/workspace"),
-            self.mounts(self.worktree),
+            self.mounts(workspace),
         ]
+
+    def from_source(self, mounts, host):
+        return [spec for spec in mounts if spec.split(":")[0] == host]
 
     def test_a_siblings_admin_dir_is_read_only_and_its_own_is_not(self):
         sibling = os.path.join(self.worktrees, "other")
@@ -454,8 +448,7 @@ class SiblingWorktrees(GuardCase):
     def test_the_worktrees_dir_itself_stays_writable(self):
         # `git worktree add` writes a new admin dir there.
         for mounts in self.sessions() + [self.mounts(self.repo_path)]:
-            binds = [spec for spec in mounts
-                     if spec.split(":")[0] == self.worktrees]
+            binds = self.from_source(mounts, self.worktrees)
             self.assertTrue(binds, mounts)
             self.assertFalse([spec for spec in binds if spec.endswith(":ro")])
 
@@ -479,11 +472,29 @@ class SiblingWorktrees(GuardCase):
         self.assertTrue(os.path.isdir(os.path.join(sibling, "modules", "sub")))
         for mounts in self.sessions() + [self.mounts(self.repo_path)]:
             self.assertTrue(
-                [spec for spec in mounts if spec.split(":")[0] == sibling
-                 and spec.endswith(":ro")], mounts)
+                [spec for spec in self.from_source(mounts, sibling)
+                 if spec.endswith(":ro")], mounts)
             self.assertEqual(
                 [spec for spec in mounts
                  if gitguard.is_inside(spec.split(":")[0], sibling)], [])
+
+    def test_a_worktree_checked_out_in_the_workspace_keeps_its_admin_dir(self):
+        # Its files are within the session's reach already.
+        nested = ((self.repo_path, os.path.join(self.repo_path, ".claude", "feat")),
+                  (self.worktree, os.path.join(self.worktree, "nested")))
+        for workspace, checkout in nested:
+            git(workspace, "worktree", "add", "-q", "-b",
+                os.path.basename(checkout), checkout)
+        for workspace, checkout in nested:
+            admin = os.path.join(self.worktrees, os.path.basename(checkout))
+            for mounts in self.sessions(workspace):
+                binds = self.from_source(mounts, admin)
+                self.assertTrue(binds, mounts)
+                self.assertFalse([spec for spec in binds if spec.endswith(":ro")])
+                commondir = self.from_source(
+                    mounts, os.path.join(admin, "commondir"))
+                self.assertTrue(commondir, mounts)
+                self.assertTrue(all(spec.endswith(":ro") for spec in commondir))
 
 
 class WorktreeRegistration(GuardCase):
