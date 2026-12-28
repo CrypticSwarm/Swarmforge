@@ -151,14 +151,14 @@ swarmforge launch opencode OPENCODE_ARGS='--profile review'  # replaces the org'
 Three read-only commands print plain text to stdout:
 
 ```bash
-swarmforge org list          # acme  /home/me/code/acme/org-config/main  claude,opencode  2 repos
-swarmforge org show acme     # the file, each setting, and each repo as NAME  PATH
-swarmforge org which [PATH]  # the org PATH (default .) gets, and the repo checkout that matched
+swarmforge org list          # acme  /home/me/code/acme/org-config/main  claude,opencode  2 repos  1 project
+swarmforge org show acme     # the file, each setting, each repo as NAME  PATH, and each project as NAME  ROOT  REPOS
+swarmforge org which [PATH]  # the org PATH (default .) gets, and the repo checkout or project that matched
 ```
 
-- `list` prints one line per org, sorted by name: the name, `root`, the harnesses with settings of their own, and the repo count; `-` marks none.
-- `show` marks a repo `(missing)` when its path does not exist and `(not a repository)` when it is no repository's root or worktree; neither is an error.
-- `which` honours `SWARMFORGE_ORG` as a launch does; when no org or no repo applies, it says why and still exits 0.
+- `list` prints one line per org, sorted by name: the name, `root`, the harnesses with settings of their own, and the repo and project counts; `-` marks none.
+- `show` marks a repo `(missing)` when its path does not exist and `(not a repository)` when it is no repository's root or worktree, and a project `(missing)` when its root does not exist; none is an error.
+- `which` honours `SWARMFORGE_ORG` as a launch does, and under a project root prints `project: NAME` and `root: ROOT` in place of the repo lines; when no org, repo or project applies, it says why and still exits 0.
 
 [`swarmforge doctor`](installation.md#guided-setup-and-doctor) shows the org a launch from the project would use.
 

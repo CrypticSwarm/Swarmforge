@@ -27,7 +27,7 @@ LIST_DESCRIPTION = """\
 List every org, one line each, sorted by name.
 
 The columns are the name, the root, the harnesses with settings of their own,
-and the repo count; - marks none.
+and the repo and project counts; - marks none.
 """
 
 REMOVE_DESCRIPTION = """\
@@ -39,17 +39,21 @@ to that org, and printed as `NAME: PATH`; SWARMFORGE_ORG is ignored.
 """
 
 SHOW_DESCRIPTION = """\
-Print an org's file, settings and repos.
+Print an org's file, settings, repos and projects.
 
 Each repo is printed as NAME  PATH, marked (missing) when PATH does not exist
-and (not a repository) when it is no repository's root or worktree.
+and (not a repository) when it is no repository's root or worktree. Each
+project is printed as NAME  ROOT  REPOS, its members comma-joined, marked
+(missing) when ROOT does not exist.
 """
 
 WHICH_DESCRIPTION = """\
-Print the org PATH resolves to, and the repo checkout that matched.
+Print the org PATH resolves to, and the repo checkout or project that matched.
 
 PATH defaults to the current directory, and SWARMFORGE_ORG picks the org as it
-does for a launch. When no org or no repo applies, the output says why.
+does for a launch; a root of one of that org's projects holding PATH is printed
+however the org was picked. When no org, repo or project applies, the output
+says why.
 """
 
 
@@ -127,10 +131,13 @@ def create(options):
     return 0
 
 
-def _unheld(org_name, path):
-    """Why no repo applies to `path`, in org `org_name` or else in any org."""
-    return "no repo %s lists has a checkout holding %s" % (
-        org_name or "any org", path)
+def _unheld(org_name, path, projects=False):
+    """Why nothing applies to `path`, in org `org_name` or else in any org.
+
+    That is no repo checkout, nor with `projects` any project root, holding it.
+    """
+    held = "repo checkout or project root" if projects else "repo checkout"
+    return "no %s of %s holds %s" % (held, org_name or "any org", path)
 
 
 def _removable_repos(parsed):
@@ -166,24 +173,27 @@ def _columns(rows, indent=""):
                                   for cell, width in zip(row, widths))).rstrip())
 
 
-def _repo_count(count):
-    return "%d repo%s" % (count, "" if count == 1 else "s")
+def _count(items, noun):
+    """`N noun`, plural unless N is 1."""
+    return "%d %s%s" % (len(items), noun, "" if len(items) == 1 else "s")
 
 
 def list_orgs(options):
     _columns([(org.name, org.root or "-",
                ",".join(name for name, settings in org.harnesses.items()
                         if settings) or "-",
-               _repo_count(len(org.repos)))
+               _count(org.repos, "repo"), _count(org.projects, "project"))
               for _, org in sorted(orgs.load_all(orgs.orgs_dir()).items())])
     return 0
 
 
+def _missing(path):
+    return "" if os.path.exists(path) else "(missing)"
+
+
 def _presence(path):
     """No mark for a repository at `path`, else why it is not one."""
-    if not os.path.exists(path):
-        return "(missing)"
-    return "" if orgs.is_checkout(path) else "(not a repository)"
+    return _missing(path) or ("" if orgs.is_checkout(path) else "(not a repository)")
 
 
 def show(options):
@@ -197,6 +207,9 @@ def show(options):
     print("repos:" if org.repos else "repos: -")
     _columns([(name, path, _presence(path)) for name, path in org.repos.items()],
              indent="  ")
+    print("projects:" if org.projects else "projects: -")
+    _columns([(name, project.root, ",".join(project.repos), _missing(project.root))
+              for name, project in org.projects.items()], indent="  ")
     return 0
 
 
@@ -204,7 +217,7 @@ def which(options):
     path = os.path.abspath(options.path)
     resolution = orgs.resolve(path, os.environ)
     if resolution is None:
-        reason = (_unheld(None, path) if orgs.load_all(orgs.orgs_dir())
+        reason = (_unheld(None, path, projects=True) if orgs.load_all(orgs.orgs_dir())
                   else "no orgs are defined in " + orgs.orgs_dir())
         print("org: - (%s)" % reason)
         return 0
@@ -212,8 +225,12 @@ def which(options):
     picked = orgs.picked_by(None, os.environ)
     print("org: " + org.name + (" (%s)" % picked if picked else ""))
     print("file: " + org.file)
+    if resolution.project is not None:
+        print("project: " + resolution.project)
+        print("root: " + org.projects[resolution.project].root)
+        return 0
     if resolution.repo is None:
-        print("repo: - (%s)" % _unheld(org.name, path))
+        print("repo: - (%s)" % _unheld(org.name, path, projects=True))
         return 0
     print("repo: " + resolution.repo)
     print("path: " + org.repos[resolution.repo])
