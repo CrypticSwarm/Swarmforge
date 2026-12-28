@@ -64,7 +64,7 @@ def probe(argv, timeout=15, **kwargs):
 
 def make_command(checkout, project, target, variables=None):
     """Use this checkout's rules even when the project has its own Makefile."""
-    return command.make_argv(checkout, target, {"PROJECT_DIR": project, **(variables or {})},
+    return command.make_argv(checkout, target, {"WORKSPACE_DIR": project, **(variables or {})},
                              "--no-print-directory", "-s")
 
 

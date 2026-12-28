@@ -253,7 +253,7 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(org.status, "PASS")
         self.assertEqual(org.detail, "acme (repo api): %s" % (self.root / "assets/orgs/acme.yaml"))
         self.assertEqual(self.config_argv("opencode")[-4:], [
-            "PROJECT_DIR=" + str(self.root), "SWARMFORGE_ORG_CONFIG_ROOT=/org/root",
+            "WORKSPACE_DIR=" + str(self.root), "SWARMFORGE_ORG_CONFIG_ROOT=/org/root",
             "DATA_DIR=/org/opencode", "OPENCODE_ARGS=--profile work"])
         self.assertNotIn("OPENCODE_ARGS=--profile work", self.config_argv("codex"))
 
@@ -262,14 +262,14 @@ class DoctorTests(unittest.TestCase):
         os.environ.update(DATA_DIR="/mine", SWARMFORGE_ORG_CONFIG_ROOT="")
         self.inspect(["opencode"])
         self.assertEqual(self.config_argv("opencode")[-2:], [
-            "PROJECT_DIR=" + str(self.root), "OPENCODE_ARGS=--profile work"])
+            "WORKSPACE_DIR=" + str(self.root), "OPENCODE_ARGS=--profile work"])
 
     def test_no_org_passes_and_adds_no_variables(self):
         self.write_acme(self.root / "elsewhere")
         report = self.inspect(["opencode"])
         self.assertEqual(self.check(report, "org").status, "PASS")
         self.assertIn("No org applies", self.check(report, "org").detail)
-        self.assertEqual(self.config_argv("opencode")[-1], "PROJECT_DIR=" + str(self.root))
+        self.assertEqual(self.config_argv("opencode")[-1], "WORKSPACE_DIR=" + str(self.root))
 
     def test_an_org_picked_by_name_says_how_it_was_picked(self):
         self.write_acme(self.root / "elsewhere")
