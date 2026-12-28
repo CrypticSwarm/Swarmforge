@@ -494,6 +494,46 @@ class DataDir(MakeRecipeCase):
                     self.assertIn(self.data_mount(project, name, default), mounts)
 
 
+class WorkspaceDir(MakeRecipeCase):
+    """A command-line WORKSPACE_DIR, else PROJECT_DIR, replaces make's directory."""
+
+    def setUp(self):
+        super().setUp()
+        self.cwd = self.make_repo("cwd")
+        self.chosen = self.make_repo("chosen")
+        self.other = self.make_repo("other")
+
+    def workspace_mount(self, target, make_args=(), **environ):
+        mounts = self.mounts(self.docker_argv(target, self.cwd, make_args, **environ))
+        return [m for m in mounts if m.endswith(":/workspace")]
+
+    def test_workspace_dir_is_mounted(self):
+        self.assertEqual(
+            self.workspace_mount("run_opencode", ["WORKSPACE_DIR=" + self.chosen]),
+            [self.chosen + ":/workspace"])
+
+    def test_project_dir_is_mounted_for_every_harness(self):
+        for name in harness_names():
+            with self.subTest(harness=name):
+                self.assertEqual(
+                    self.workspace_mount("run_" + name, ["PROJECT_DIR=" + self.chosen]),
+                    [self.chosen + ":/workspace"])
+
+    def test_workspace_dir_wins_over_project_dir(self):
+        for make_args in (["WORKSPACE_DIR=" + self.chosen, "PROJECT_DIR=" + self.other],
+                          ["PROJECT_DIR=" + self.other, "WORKSPACE_DIR=" + self.chosen]):
+            with self.subTest(make_args=make_args):
+                self.assertEqual(self.workspace_mount("run_opencode", make_args),
+                                 [self.chosen + ":/workspace"])
+
+    def test_an_exported_value_is_ignored(self):
+        for variable in ("WORKSPACE_DIR", "PROJECT_DIR"):
+            with self.subTest(variable=variable):
+                self.assertEqual(
+                    self.workspace_mount("run_opencode", **{variable: self.chosen}),
+                    [self.cwd + ":/workspace"])
+
+
 class RemovedVariables(MakeRecipeCase):
     """A removed variable fails wherever a user could have set it, unless it
     names something else outside Swarmforge."""
@@ -593,7 +633,7 @@ class GeneratedNamesIdentifyOneDirectory(MakeRecipeCase):
     basename, and the run recipe removes a container of the name it is about to
     use, so a shared name means the second session kills the first. The
     per-session network and each session tong are built from this name, so they
-    are checked here too, and the same `PROJECT_DIR` has to reproduce it.
+    are checked here too, and the same `WORKSPACE_DIR` has to reproduce it.
     """
 
     def container_name(self, target, project_dir):
@@ -627,7 +667,7 @@ class GeneratedNamesIdentifyOneDirectory(MakeRecipeCase):
             "%s does not name the harness and the directory" % name)
 
     def test_a_subdirectory_of_a_repo_is_named_for_that_subdirectory(self):
-        # PROJECT_DIR is what the name identifies, not the workspace root the recipe resolves.
+        # WORKSPACE_DIR is what the name identifies, not the workspace root the recipe resolves.
         nested = os.path.join(self.make_repo("repo1/master"), "src")
         os.makedirs(nested)
         self.assertTrue(

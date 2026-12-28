@@ -1,6 +1,6 @@
 # Codex CLI's make interface for the targets harness_rules generates.
 CODEX_IMG   ?= codex-cli:local
-CODEX_CTR   ?= codex-$(PROJECT_NAME)
+CODEX_CTR   ?= codex-$(WORKSPACE_NAME)
 $(call refuse_removed_dirs,CODEX)
 # The home dir doctor-config reports, mounted below.
 CODEX_HOME_PATH = $(DATA_DIR)/home

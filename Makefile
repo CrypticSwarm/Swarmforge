@@ -20,7 +20,7 @@ OPENING_MESSAGE_FILE ?=
 SWARMFORGE_REPO_SLUG ?=
 SWARMFORGE_REMOTE_NAME ?= origin
 GITCONFIG_FILE ?= $(HOME)/.gitconfig
-ENV_FILE ?= $(PROJECT_DIR)/.swarmforge/env
+ENV_FILE ?= $(WORKSPACE_DIR)/.swarmforge/env
 
 # Change the value to bust the install layer of the image being built.
 SWARMFORGE_HARNESS_INSTALL_BUST ?= 0
@@ -46,13 +46,14 @@ GID          := $(shell id -g)
 PYTHON ?= python3
 
 SWARMFORGE_DIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
-PROJECT_DIR  := $(CURDIR)
+# Command line only: WORKSPACE_DIR, else PROJECT_DIR, else the current directory.
+WORKSPACE_DIR := $(if $(filter command line,$(origin PROJECT_DIR)),$(PROJECT_DIR),$(CURDIR))
 # Single-quoted: a `$` or a backtick in the path is shell syntax on a $(shell)
 # command line, and not every make propagates an export there instead.
-PROJECT_DIR_SQ := $(subst ','\'',$(PROJECT_DIR))
-PROJECT_NAME := $(shell $(PYTHON) "$(SWARMFORGE_DIR)/bin/project-name" '$(PROJECT_DIR_SQ)')
-ifeq ($(strip $(PROJECT_NAME)),)
-$(error Could not name a container for $(PROJECT_DIR); see the error above from $(SWARMFORGE_DIR)/bin/project-name)
+WORKSPACE_DIR_SQ := $(subst ','\'',$(WORKSPACE_DIR))
+WORKSPACE_NAME := $(shell $(PYTHON) "$(SWARMFORGE_DIR)/bin/project-name" '$(WORKSPACE_DIR_SQ)')
+ifeq ($(strip $(WORKSPACE_NAME)),)
+$(error Could not name a container for $(WORKSPACE_DIR); see the error above from $(SWARMFORGE_DIR)/bin/project-name)
 endif
 # Not for overriding -- the entrypoint and docs name it; a variable only so the git-dir guard tracks it.
 WORKSPACE_MOUNT := /workspace
@@ -115,7 +116,7 @@ TONGS_LAYER_ARGS = \
 define run_agent_container
 	@docker rm -f "$(1)" >/dev/null 2>&1 || true
 	@set -euo pipefail; \
-	workspace_dir="$$(git -C "$(PROJECT_DIR)" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$(PROJECT_DIR)")"; \
+	workspace_root="$$(git -C "$(WORKSPACE_DIR)" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$(WORKSPACE_DIR)")"; \
 	if [ -f "$(GITCONFIG_FILE)" ]; then \
 		gitconfig_mount=(-v "$(GITCONFIG_FILE)":$(ANVIL_HOME)/.gitconfig:ro); \
 	else \
@@ -129,7 +130,7 @@ define run_agent_container
 	if [ "$(6)" = "repo-slug" ]; then \
 		repo_slug="$(SWARMFORGE_REPO_SLUG)"; \
 		if [ -z "$$repo_slug" ]; then \
-			remote_url="$$(git -C "$$workspace_dir" remote get-url "$(SWARMFORGE_REMOTE_NAME)" 2>/dev/null || true)"; \
+			remote_url="$$(git -C "$$workspace_root" remote get-url "$(SWARMFORGE_REMOTE_NAME)" 2>/dev/null || true)"; \
 			if [ -n "$$remote_url" ]; then \
 				remote_slug="$$remote_url"; \
 				remote_slug="$${remote_slug%.git}"; \
@@ -146,13 +147,13 @@ define run_agent_container
 			fi; \
 		fi; \
 		if [ -z "$$repo_slug" ]; then \
-			repo_slug="$$(basename "$$workspace_dir")"; \
+			repo_slug="$$(basename "$$workspace_root")"; \
 		fi; \
 		repo_slug="$$(printf '%s' "$$repo_slug" | tr '\\\\' '/' | tr -cs '[:alnum:]._/-' '-')"; \
 		while [ "$${repo_slug#/}" != "$$repo_slug" ]; do repo_slug="$${repo_slug#/}"; done; \
 		while [ "$${repo_slug%/}" != "$$repo_slug" ]; do repo_slug="$${repo_slug%/}"; done; \
 		if [ -z "$$repo_slug" ]; then \
-			repo_slug="$$(basename "$$workspace_dir")"; \
+			repo_slug="$$(basename "$$workspace_root")"; \
 		fi; \
 		repo_mount_path="/repos/$$repo_slug"; \
 		workdir_flag=(-w "$$repo_mount_path"); \
@@ -162,7 +163,7 @@ define run_agent_container
 		printf '%s\n' "Unsupported workdir mode: $(6)" >&2; \
 		exit 2; \
 	fi; \
-	git_guard_flags=(--view-mode --workspace "$$workspace_dir" --target "$(WORKSPACE_MOUNT)"); \
+	git_guard_flags=(--view-mode --workspace "$$workspace_root" --target "$(WORKSPACE_MOUNT)"); \
 	if [ -n "$${repo_mount_path:-}" ]; then git_guard_flags+=(--target "$$repo_mount_path"); fi; \
 	git_guard_flags+=(--worktree-at "$${repo_mount_path:-$(WORKSPACE_MOUNT)}"); \
 	$(if $(strip $(MOUNT_PLAN)),git_guard_flags+=(--plan-at "$(PLAN_MOUNT)");) \
@@ -180,15 +181,15 @@ define run_agent_container
 		*) printf '%s\n' "bin/git-guard reported view mode '$$view_mode', not ro or rw" >&2; exit 1 ;; \
 	esac; \
 	if [ -n "$${repo_mount_path:-}" ]; then \
-		workspace_path_mount=(-v "$$workspace_dir":"$$repo_mount_path$$view_suffix"); \
+		workspace_path_mount=(-v "$$workspace_root":"$$repo_mount_path$$view_suffix"); \
 	else \
 		workspace_path_mount=(); \
 	fi; \
 	set -x; \
 	$(PYTHON) "$(SWARMFORGE_DIR)/bin/run-anvil" \
 	  $(TONGS_LAYER_ARGS) \
-	  --workspace-tongs "$$workspace_dir/.swarmforge/tongs" \
-	  --workspace "$$workspace_dir" \
+	  --workspace-tongs "$$workspace_root/.swarmforge/tongs" \
+	  --workspace "$$workspace_root" \
 	  --approvals "$(SWARMFORGE_USER_ASSETS_DIR)/approvals.json" \
 	  --providers "$(SWARMFORGE_USER_ASSETS_DIR)/secret-providers.yaml" \
 	  --harness "$(7)" \
@@ -203,7 +204,7 @@ define run_agent_container
 	  -e TZ="$(TIMEZONE)" \
 	  -e TERM -e COLORTERM \
 	  $(2) \
-	  -v "$$workspace_dir":"$(WORKSPACE_MOUNT)$$view_suffix" \
+	  -v "$$workspace_root":"$(WORKSPACE_MOUNT)$$view_suffix" \
 	  $${workspace_path_mount[@]+"$${workspace_path_mount[@]}"} \
 	  $(3) \
 	  $${git_dir_mounts[@]+"$${git_dir_mounts[@]}"} \
@@ -322,7 +323,7 @@ test-skills:
 	docker run --rm \
 	  $(if $(strip $(NETWORK)),--network "$(NETWORK)") \
 	  -e HOME=$(ANVIL_HOME) \
-	  -v "$(PROJECT_DIR)":/workspace \
+	  -v "$(WORKSPACE_DIR)":/workspace \
 	  -v "$(TEST_DATA_DIR)":$(ANVIL_HOME)/.local/share/opencode \
 	  --entrypoint python \
 	  $(OPENCODE_IMG) /workspace/scripts/skill_eval.py \
@@ -335,7 +336,7 @@ test-skills:
 	    $(if $(TEST_SKILL),--skill "$(TEST_SKILL)",)
 
 doctor:
-	$(PYTHON) "$(SWARMFORGE_DIR)/bin/swarmforge" doctor --project "$(PROJECT_DIR)" $(DOCTOR_ARGS)
+	$(PYTHON) "$(SWARMFORGE_DIR)/bin/swarmforge" doctor --project "$(WORKSPACE_DIR)" $(DOCTOR_ARGS)
 
 setup:
-	$(PYTHON) "$(SWARMFORGE_DIR)/bin/swarmforge" setup --project "$(PROJECT_DIR)" $(SETUP_ARGS)
+	$(PYTHON) "$(SWARMFORGE_DIR)/bin/swarmforge" setup --project "$(WORKSPACE_DIR)" $(SETUP_ARGS)
