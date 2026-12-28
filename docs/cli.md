@@ -48,7 +48,8 @@ For a layout made before, set it on the host in `repo/`:
 git -C .git config gc.worktreePruneExpire never
 ```
 
-With the setting, remove a worktree whose checkout you deleted by hand with `git worktree prune` on the host.
+With the setting, unregister a worktree whose checkout you deleted by hand with `git worktree remove PATH` on the host, which works with the checkout gone.
+`git worktree prune` on the host instead drops every worktree whose path is missing there, including those added in a session, which are recorded under container paths.
 
 ## Opening a repo in tmux
 
