@@ -15,7 +15,7 @@ Computed with `:=`, which ignores an exported value. A command-line assignment s
 | Variable | Value |
 | --- | --- |
 | `SWARMFORGE_DIR` | the directory holding the `Makefile`, which every checkout-relative default derives from |
-| `PROJECT_NAME` | the repository, the worktree and a digest of `PROJECT_DIR` resolved, which [names the container](make-targets.md#container-names) |
+| `WORKSPACE_NAME` | the repository, the worktree and a digest of `WORKSPACE_DIR` resolved, which [names the container](make-targets.md#container-names) |
 | `UID` `GID` | `id -u` and `id -g`, so session files come out owned by you |
 | `PLAN_MOUNT` | `/plan`, where `MOUNT_PLAN` mounts the plan repository |
 | `WORKSPACE_MOUNT` | `/workspace`, named by the entrypoint, the layer env, and the [git-dir guard](../git-guard.md) alike |
@@ -27,9 +27,9 @@ Read by every `run_<harness>` target.
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `PROJECT_DIR` | `$(CURDIR)` | The project to run against. Computed with `:=`, so an exported value is ignored. |
+| `WORKSPACE_DIR` | `$(CURDIR)` | The directory the session launches in. A command-line `PROJECT_DIR` is read when `WORKSPACE_DIR` is not given on the command line. Computed with `:=`, so only a command-line value of either counts and an exported one is ignored. |
 | `GITCONFIG_FILE` | `$(HOME)/.gitconfig` | Mounted read-only at `/home/anvil/.gitconfig` when it is a file, and skipped when it is not, so an agent commits under your `user.name` and `user.email`. |
-| `ENV_FILE` | `$(PROJECT_DIR)/.swarmforge/env` | Passed as `docker run --env-file` when the file exists. The route for anything the harness wants in its environment that no make variable names. |
+| `ENV_FILE` | `$(WORKSPACE_DIR)/.swarmforge/env` | Passed as `docker run --env-file` when the file exists. The route for anything the harness wants in its environment that no make variable names. |
 | `TIMEZONE` | the host's zone | Arrives as `TZ`. The default is read from the host: `TZ`, the `/etc/localtime` link or `/etc/timezone`, else `Etc/UTC`. A name with no file under `/usr/share/zoneinfo` keeps the image default and warns on stderr. |
 | `NETWORK` | empty | An extra pre-existing docker network the anvil joins, such as one a host service like Ollama is reachable on. The anvil always runs on a network of its own, which no other anvil joins. You create and remove this one; `make clean` leaves it alone. `test-skills` runs on it when set, and on docker's default bridge otherwise. |
 | `NO_PROMPT` | empty | Non-empty passes `--no-prompt` to the launcher, so a workspace tong that needs [approval](../tongs/approval.md) refuses the launch instead of asking. |
@@ -42,10 +42,10 @@ Read by every `run_<harness>` target.
 
 | Harness | Image | Container | Extra arguments |
 | --- | --- | --- | --- |
-| [OpenCode](../harnesses/opencode.md) | `OPENCODE_IMG` = `opencode:local` | `OPENCODE_CTR` = `opencode-$(PROJECT_NAME)` | `OPENCODE_ARGS` |
-| [Claude Code](../harnesses/claude-code.md) | `CLAUDE_IMG` = `claude-code:local` | `CLAUDE_CTR` = `claude-$(PROJECT_NAME)` | `CLAUDE_ARGS` |
-| [Grok Build CLI](../harnesses/grok.md) | `GROK_IMG` = `grok-build:local` | `GROK_CTR` = `grok-$(PROJECT_NAME)` | `GROK_ARGS` |
-| [Codex CLI](../harnesses/codex.md) | `CODEX_IMG` = `codex-cli:local` | `CODEX_CTR` = `codex-$(PROJECT_NAME)` | `CODEX_ARGS` |
+| [OpenCode](../harnesses/opencode.md) | `OPENCODE_IMG` = `opencode:local` | `OPENCODE_CTR` = `opencode-$(WORKSPACE_NAME)` | `OPENCODE_ARGS` |
+| [Claude Code](../harnesses/claude-code.md) | `CLAUDE_IMG` = `claude-code:local` | `CLAUDE_CTR` = `claude-$(WORKSPACE_NAME)` | `CLAUDE_ARGS` |
+| [Grok Build CLI](../harnesses/grok.md) | `GROK_IMG` = `grok-build:local` | `GROK_CTR` = `grok-$(WORKSPACE_NAME)` | `GROK_ARGS` |
+| [Codex CLI](../harnesses/codex.md) | `CODEX_IMG` = `codex-cli:local` | `CODEX_CTR` = `codex-$(WORKSPACE_NAME)` | `CODEX_ARGS` |
 
 | Variable | Default | What it does |
 | --- | --- | --- |
@@ -126,7 +126,7 @@ What each target runs is in [Testing](../development/testing.md).
 | --- | --- | --- |
 | `DOCTOR_ARGS` | empty | `make doctor`, as CLI options such as `--harness codex --json` |
 | `SETUP_ARGS` | empty | `make setup`, as CLI options such as `--harness claude` |
-| `PYTHON` | `python3` | Every invocation: `make` derives `PROJECT_NAME` through it, and `make test` and the `run_*` launcher shims run on it. |
+| `PYTHON` | `python3` | Every invocation: `make` derives `WORKSPACE_NAME` through it, and `make test` and the `run_*` launcher shims run on it. |
 | `RUFF` | `ruff` | `make lint`, as the path to the ruff binary. |
 | `MODEL` | empty | `make test-skills`, which requires it. |
 | `EVAL_MODEL` | `$(MODEL)` | The judge model, when judging is on. |

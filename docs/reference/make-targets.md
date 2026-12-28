@@ -5,10 +5,10 @@
 Run the targets from your project directory, against the checkout's `Makefile`:
 
 ```bash
-make -C /path/to/Swarmforge run_claude PROJECT_DIR=$(pwd)
+make -C /path/to/Swarmforge run_claude WORKSPACE_DIR=$(pwd)
 ```
 
-`PROJECT_DIR` has to be passed under `-C`, because `make` changes directory before reading anything.
+`WORKSPACE_DIR` has to be passed under `-C`, because `make` changes directory before reading anything.
 
 ## The harness families
 
@@ -29,15 +29,15 @@ A `harness_rules` macro generates all twenty from the knobs each [`harness.mk`](
 | `update_<harness>` | Re-runs `build_<harness>` from the harness install step onward, leaving the shared stages below it cached. | the same, except `SWARMFORGE_HARNESS_INSTALL_BUST`, which it sets |
 | `run_<harness>` | Creates the host directories that harness needs, then hands the `docker run` command line to the [launcher](../tongs/README.md). Replaces a container of the same name, and runs with `--rm`. | [the session variables](environment.md#running-a-session), [that harness's storage knobs](environment.md#per-harness-storage-and-arguments), [the asset roots](environment.md#asset-layers), [the config layer variables](environment.md#config-layers) |
 | `stop_<harness>` | `docker rm -f` on that harness's container, silent if there is none. | `<PREFIX>_CTR` |
-| `name_<harness>` | Prints that harness's container name for this `PROJECT_DIR` and does nothing else, so `make -s` output can be handed straight to `docker`. | `<PREFIX>_CTR` |
+| `name_<harness>` | Prints that harness's container name for this `WORKSPACE_DIR` and does nothing else, so `make -s` output can be handed straight to `docker`. | `<PREFIX>_CTR` |
 | `build_harnesses` | Builds all four images. | as `build_<harness>` |
-| `clean` | Stops every harness container for this `PROJECT_DIR`, then removes `swarmforge-shared-net`, every `swarmforge-shared-net-<scope>`, and any leftover `swarmforge-session-*` network. Best-effort: docker keeps a network a running tong or anvil is still attached to, so stop a `shared` tong first to have its network removed. `$(NETWORK)` is never removed. | `<PREFIX>_CTR` |
+| `clean` | Stops every harness container for this `WORKSPACE_DIR`, then removes `swarmforge-shared-net`, every `swarmforge-shared-net-<scope>`, and any leftover `swarmforge-session-*` network. Best-effort: docker keeps a network a running tong or anvil is still attached to, so stop a `shared` tong first to have its network removed. `$(NETWORK)` is never removed. | `<PREFIX>_CTR` |
 
 ## Container names
 
-A session's container is named `<harness>-<repository>-<worktree>-<digest>` — `claude-Swarmforge-master-3f9a1c72` — where the digest is the first eight hex digits of the SHA-256 of `PROJECT_DIR` resolved to an absolute path with its symlinks followed. The basename alone would not identify a session: the [worktree layout](../cli.md) puts each branch in a sibling directory, so `repo1/master` and `repo2/master` share one, and `run_<harness>` removes a container of the name it is about to use before it starts. The same `PROJECT_DIR` always reproduces the name — and so do two spellings of one directory.
+A session's container is named `<harness>-<repository>-<worktree>-<digest>` — `claude-Swarmforge-master-3f9a1c72` — where the digest is the first eight hex digits of the SHA-256 of `WORKSPACE_DIR` resolved to an absolute path with its symlinks followed. The basename alone would not identify a session: the [worktree layout](../cli.md) puts each branch in a sibling directory, so `repo1/master` and `repo2/master` share one, and `run_<harness>` removes a container of the name it is about to use before it starts. The same `WORKSPACE_DIR` always reproduces the name — and so do two spellings of one directory.
 
-The repository is named ahead of the worktree because that is the order they are read in: `master` alone does not say which of several checkouts a session belongs to. It is prefixed only when `PROJECT_DIR`'s parent is the directory holding the repository, which covers a worktree beside its bare root and a subdirectory of a checkout, but not a repository root itself — whose parent is wherever the user keeps their code and says nothing about the session.
+The repository is named ahead of the worktree because that is the order they are read in: `master` alone does not say which of several checkouts a session belongs to. It is prefixed only when `WORKSPACE_DIR`'s parent is the directory holding the repository, which covers a worktree beside its bare root and a subdirectory of a checkout, but not a repository root itself — whose parent is wherever the user keeps their code and says nothing about the session.
 
 Everything the launcher derives afterwards carries that name, and the launch id: eight hex digits the launcher picks fresh for each launch, so two launches of one directory never share a network or a tong. The per-session docker network is `swarmforge-session-<container>-<launch>`, and each `session` [tong](../tongs/README.md)'s container is `<container>-<launch>-<tong>`. That last one docker registers as a DNS label, which may not exceed 63 characters, so the repository is cut to 12 characters and the worktree to 11. That holds the container name to 42 and leaves 21 for `-<launch>-<tong>`, so a name of any length fits and a tong named in 11 characters or fewer does too. The digest is what identifies the directory; the cuts cost only readability.
 
@@ -47,10 +47,10 @@ Once a launch's anvil is created, docker's name uniqueness proves no other anvil
 
 Each launch runs its anvil on a docker bridge network of its own. Docker's default address pools allow roughly 30 bridge networks, so many concurrent launches, or networks left behind by killed ones (the next launch in that directory sweeps them, and `make clean` removes them all), can exhaust them; raise the limit with `default-address-pools` in the docker daemon config.
 
-Rather than reconstructing it, ask for it with the same `PROJECT_DIR` the session was started with:
+Rather than reconstructing it, ask for it with the same `WORKSPACE_DIR` the session was started with:
 
 ```bash
-docker exec -it "$(make -s -C /path/to/Swarmforge name_claude PROJECT_DIR=$(pwd))" bash
+docker exec -it "$(make -s -C /path/to/Swarmforge name_claude WORKSPACE_DIR=$(pwd))" bash
 ```
 
 Set `<PREFIX>_CTR` to name the container yourself; `run_<harness>`, `stop_<harness>`, and `name_<harness>` all read it, so the three stay in agreement.
@@ -73,4 +73,4 @@ What each one runs is in [Testing](../development/testing.md).
 | --- | --- |
 | `test` | `PYTHON` |
 | `lint` | `RUFF` |
-| `test-skills` | `MODEL` (required), `EVAL_MODEL`, `TEST_SKILL`, `TEST_ENABLE_JUDGE`, `TEST_TIMEOUT_S`, `TEST_DATA_DIR`, `OPENCODE_IMG`, `PROJECT_DIR`, `NETWORK` |
+| `test-skills` | `MODEL` (required), `EVAL_MODEL`, `TEST_SKILL`, `TEST_ENABLE_JUDGE`, `TEST_TIMEOUT_S`, `TEST_DATA_DIR`, `OPENCODE_IMG`, `WORKSPACE_DIR`, `NETWORK` |
