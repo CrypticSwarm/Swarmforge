@@ -576,6 +576,50 @@ class RemovingAWorktree(LayoutCase):
                 git(self.git_dir, "worktree", "unlock", self.alpha)
 
 
+class WorktreePruning(LayoutCase):
+    """`git gc` and a worktree whose checkout is gone, as inside an anvil."""
+
+    PRUNE_SETTING = "gc.worktreePruneExpire"
+    # Well past the three months `gc.worktreePruneExpire` defaults to.
+    STALE_SECONDS = 365 * 24 * 60 * 60
+
+    def setUp(self):
+        super().setUp()
+        self.clone(self.origin(), self.path("repo"))
+        self.git_dir = self.path("repo", ".git")
+        self.admin = os.path.join(self.git_dir, "worktrees", "alpha")
+        alpha = self.path("repo", "alpha")
+        with quiet():
+            worktrees.add_worktree(self.git_dir, "alpha", alpha, start="main")
+        shutil.rmtree(alpha)
+        # Prune age keys on the admin dir's `index`; dating every file covers it.
+        stale = os.stat(self.admin).st_mtime - self.STALE_SECONDS
+        for parent, _, names in os.walk(self.admin):
+            for name in names:
+                os.utime(os.path.join(parent, name), (stale, stale))
+
+    def collect_garbage(self):
+        git(self.git_dir, "gc", "-q")
+
+    def test_clone_and_init_set_it_in_the_shared_config(self):
+        self.init(self.path("empty"))
+        for dest in (self.path("repo"), self.path("empty")):
+            with self.subTest(dest=dest):
+                self.assertEqual(
+                    config_value(os.path.join(dest, ".git", "config"),
+                                 self.PRUNE_SETTING),
+                    "never")
+
+    def test_gc_keeps_the_worktree(self):
+        self.collect_garbage()
+        self.assertTrue(os.path.isdir(self.admin))
+
+    def test_without_the_setting_gc_prunes_it(self):
+        git(self.git_dir, "config", "--unset", self.PRUNE_SETTING)
+        self.collect_garbage()
+        self.assertFalse(os.path.exists(self.admin))
+
+
 class GuardedByGitGuard(LayoutCase):
     """The layout survives the mounts an anvil session puts over it.
 

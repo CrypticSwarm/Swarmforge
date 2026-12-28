@@ -39,6 +39,17 @@ Add a branch from inside it with `git worktree add -b feature ../feature`, which
 Removing one is `git worktree remove ../feature`.
 [`swarmforge worktree new` and `close`](cli.md#adding-and-closing-worktrees) do both with a tmux window for each worktree.
 
+`clone` and `init` set `gc.worktreePruneExpire` to `never` in `repo/.git/config`, so `git gc` keeps a worktree whose checkout it cannot find, however old.
+In a session, the layout's other worktrees are host paths the container lacks, so they read as `prunable` (see [Git repos and worktrees](git-guard.md)), and without the setting an automatic `gc` there would drop their registration on the host after three months.
+That config is read-only in the session, so the session cannot change the setting.
+For a layout made before, set it on the host in `repo/`:
+
+```bash
+git -C .git config gc.worktreePruneExpire never
+```
+
+With the setting, remove a worktree whose checkout you deleted by hand with `git worktree prune` on the host.
+
 ## Opening a repo in tmux
 
 ```bash

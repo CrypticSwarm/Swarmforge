@@ -16,6 +16,13 @@ because the anvil's git guard (`swarmforge.gitguard`) plants a read-only
 dir holding one -- a guarded `PATH/.git` would read as a checkout of `PATH/`.
 Git reads `config.worktree` after that decision.
 
+`gc.worktreePruneExpire` is `never` in `PATH/.git/config`, so `git gc` keeps
+a worktree whose checkout it cannot find, however old. Inside an anvil the
+layout's other worktrees are host paths the container lacks, so they read as
+prunable, and an automatic `gc` would drop their registration on the host once
+it was old enough. The anvil mounts that config read-only, so a session cannot
+turn the setting off.
+
 `git clone --bare` is not what builds the clone: it records no
 `remote.origin.fetch` refspec, so a later `git fetch` updates nothing, and it
 copies every remote branch into `refs/heads/*`, taking the names the worktrees
@@ -89,7 +96,7 @@ def guess_clone_dir(url):
 
 
 def init_bare(git_dir, initial_branch=None):
-    """Create `git_dir` as a bare repository.
+    """Create `git_dir` as a bare repository whose `gc` prunes no worktree by age.
 
     Without `initial_branch`, HEAD follows `init.defaultBranch`, which
     `local_default_branch` reads back.
@@ -99,6 +106,7 @@ def init_bare(git_dir, initial_branch=None):
     if initial_branch:
         args += ["--initial-branch", initial_branch]
     git(os.path.dirname(git_dir), *(args + [git_dir]))
+    git(git_dir, "config", "gc.worktreePruneExpire", "never")
 
 
 def fetch_origin(git_dir, url):
