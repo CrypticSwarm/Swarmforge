@@ -30,7 +30,7 @@ Org and repo names are letters, digits, and `-`, starting with a letter or digit
 Every org file is loaded on each launch and `tmux open`, and one invalid file fails both until it is fixed.
 A file is refused for:
 
-- a key other than the four above, or a key repeated within one mapping;
+- a key other than `root`, `gitconfig`, `harnesses`, `repos`, and [`projects`](orgs.md#projects), or a key repeated within one mapping;
 - a harness that does not exist, or a setting that harness does not declare;
 - a relative path, or a non-string `args` (quote it);
 - the same path under two repo names;
@@ -63,6 +63,7 @@ Other keys, such as `gitconfig` or a harness's `args`, are added to the file by 
 | `harnesses.<harness>.data_dir` | `DATA_DIR` | The harness's login and state: OpenCode's data dir, and the parent of the container home for the others. |
 | `harnesses.<harness>.args` | `CLAUDE_ARGS`, `CODEX_ARGS`, `GROK_ARGS`, `OPENCODE_ARGS` | Extra flags for the harness binary. |
 | `repos` | none | Which directories belong to the org; see below. |
+| `projects` | none | Which project roots belong to the org; see [Projects](orgs.md#projects). |
 
 A launch passes only the launched harness's own settings, and a key the file leaves out sets nothing, so its variable keeps its default.
 `args` lands in the run recipe as the variable does, so the shell parses its quoting and metacharacters.
@@ -99,15 +100,43 @@ swarmforge org repo remove --org acme api  # by name, from anywhere
 
 [`swarmforge tmux open`](cli.md#opening-a-repo-in-tmux) names a listed repo's session `<org>-<repo>`, such as `acme-api`, and `swarmforge tmux open --org acme` opens a session for each repo the org lists.
 
+## Projects
+
+A project is a set of the org's repos worked on together, laid out under one root directory.
+`projects` maps a name to that root and its member repos, in order:
+
+```yaml
+repos:
+  api: ~/code/acme/api
+  web: ~/code/acme/web
+projects:
+  storefront:
+    root: ~/code/acme/storefront
+    repos: [api, web]                # or one `- api` line per member
+```
+
+No command writes `projects`; add it to the file by hand.
+A file is refused for:
+
+- a project name that breaks the repo-name rule, or that is also a repo's name in that org;
+- a key other than `root` and `repos` in a project;
+- a missing or relative `root`;
+- `repos` that is not a non-empty list of distinct names the org lists under `repos`;
+- a `root` at, under, or over any repo checkout or another project's root, in this org or any other.
+
+A repo's checkouts are as [Repos](orgs.md#repos) describes, worktrees outside its root included.
+`org repo add` and `remove` keep `projects` as written: `add` refuses a repo whose checkouts overlap a project root or whose name a project uses, and `remove` refuses a repo a project still lists, naming the project.
+
 ## Which org applies
 
 1. `--org NAME`, when given.
 2. Otherwise `SWARMFORGE_ORG`, when set and not empty.
-3. Otherwise the org with a repo checkout holding the directory you run in.
+3. Otherwise the org with a repo checkout or a [project](orgs.md#projects) root holding the directory you run in.
    The innermost checkout wins, and a checkout claimed by more than one repo, in one org or in two, is an error.
 4. Otherwise no org.
 
 An unknown name in the first two is an error.
+A directory under one of that org's project roots also gets the project, however the org was picked.
 Only the files in `orgs/` and the repos they list are read; nothing in the workspace can name its org, since that would hand a repository the org's trusted tongs.
 
 A variable already set in the environment, even to an empty value, beats the org's, and make arguments given to `swarmforge launch` come after both; either replaces the org's value rather than adding to it:
