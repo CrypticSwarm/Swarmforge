@@ -13,6 +13,7 @@ import json
 import posixpath
 import re
 
+from swarmforge.mountpath import normalize_mount_target, targets_overlap
 from swarmforge.names import canonical_path, name_hint
 
 from .model import (
@@ -88,26 +89,6 @@ def mounts_word(defn, word):
         if isinstance(mount, str) and mount.split(":", 1)[0] == word:
             return True
     return False
-
-
-def normalize_mount_target(path):
-    """A mount target as docker resolves a bind destination.
-
-    Collapses `.`/`..`/repeated separators so the spellings of one destination
-    compare equal. `posixpath.normpath` keeps exactly two leading slashes; docker
-    does not, so `//run` must not be told apart from `/run` here either.
-    """
-    return "/" + posixpath.normpath(path).lstrip("/")
-
-
-def _targets_overlap(one, other):
-    """True if two mount destinations are the same path or nest inside each other."""
-    one, other = normalize_mount_target(one), normalize_mount_target(other)
-    return (
-        one == other
-        or one.startswith(other.rstrip("/") + "/")
-        or other.startswith(one.rstrip("/") + "/")
-    )
 
 
 def parse_mount(mount, words=MOUNT_WORDS):
@@ -250,7 +231,7 @@ def mount_target_error(mount, word, target, destination, reserved):
         # Each socket lands on its own reserved path by construction.
         return None
     for path, why in sorted(reserved.items()):
-        if _targets_overlap(destination, path):
+        if targets_overlap(destination, path):
             return "mount %r: %s overlaps %s, %s" % (mount, destination, path, why)
     return None
 
@@ -296,7 +277,7 @@ def overlapping_mount_error(mount, destination, volume, placed):
     mounts only once.
     """
     for other, other_destination, other_volume in placed:
-        if _targets_overlap(destination, other_destination):
+        if targets_overlap(destination, other_destination):
             return ("mount %r: %s overlaps mount %r at %s"
                     % (mount, destination, other, other_destination))
         if volume is not None and other_volume == volume:
@@ -415,7 +396,7 @@ def tong_mount_specs(defn, workspace, socket_path=DEFAULT_DOCKER_SOCKET,
             for extra in extra_mount_specs:
                 # Ride-along sources never contain a colon; gitguard refuses those.
                 extra_destination = extra.split(":")[1]
-                if _targets_overlap(destination, extra_destination):
+                if targets_overlap(destination, extra_destination):
                     raise ValueError(
                         "mount %r: %s overlaps %s, which is mounted alongside the "
                         "workspace" % (mount, destination, extra_destination))
