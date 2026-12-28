@@ -40,6 +40,14 @@ a pointer file rather than a directory -- a linked worktree, a submodule
 checkout, `--separate-git-dir` -- is mounted read-only too, so the container
 cannot repoint itself at a git dir none of these mounts cover.
 
+The common dir's linked worktree git dirs are read-only whole, except the
+workspace's own: nothing run in one worktree writes another's `HEAD` or
+`index`, and a `git worktree prune` -- which an automatic `gc` runs, and to
+which every sibling reads `prunable` -- would otherwise unlink their
+registration on the host. `worktrees/` itself stays writable for `git worktree
+add`. Nothing under a read-only directory is bound again, since a writable bind
+there would reopen it.
+
 Three things make read-only actually hold:
 
   * A read-only mount covers one path. The same host file reached through
@@ -96,8 +104,9 @@ is checked out at or under it, since the plan's guard would leave that
 worktree's `.git` pointer writable. Whatever stops the mount is reported, and
 the launch goes on.
 
-Outside a clone root, everything else in a git dir stays writable -- objects,
-refs, index, logs -- so commits, branches and fetches work as usual. Writes that do land in config
+Outside a clone root, everything else in the workspace's git dirs stays
+writable -- objects, refs, index, logs -- so commits, branches and fetches work
+as usual. Writes that do land in config
 report `could not write config file ...: Device or resource busy`, which is the
 point; note that git treats failing to record branch tracking as non-fatal, so
 `git push -u` and `git switch <remote-branch>` still exit 0 and still say they
@@ -123,9 +132,9 @@ Where this stops:
     value, so it is reported and left unguarded rather than turned into some
     other mount. Nothing is created on the host for such a path either.
   * Only the workspace's own worktree registration is restated. Sibling
-    worktrees still read `prunable` in the container, and a `git worktree
-    prune` there -- an automatic `gc` runs one -- unlinks part of their
-    registration on the host before the read-only mounts stop it.
+    worktrees still read `prunable` in the container, so `git worktree prune`
+    there reports failing to delete them, and `git gc` stops at expiring their
+    reflogs. A submodule's own linked worktrees stay writable.
   * Hooks and commands that config already points *outside* the git dir
     (`core.hooksPath = .githooks`, husky's `.husky/`, an `include.path` into the
     worktree) live in the workspace, as do attribute-driven filter and diff
@@ -839,6 +848,8 @@ def build_mounts(workspace, targets, warn=None, worktree_at=None,
 
     layout = layout_of(workspace, common, warn)
     sealed = common if layout.view_read_only else None
+    # Quiet: a refused registration is reported where it is restated.
+    own = linked_worktree_git_dir(workspace, common, lambda message: None)
 
     # A directory precedes what hangs off it; the first spec per container wins.
     plan = []
@@ -882,7 +893,7 @@ def build_mounts(workspace, targets, warn=None, worktree_at=None,
         for worktree in worktree_git_dirs(repository):
             if not mountable(worktree, warn):
                 continue
-            guard(worktree, False)
+            guard(worktree, repository == common and worktree != own)
             # The extension is the repository's, not the worktree's.
             for path in guarded_paths(worktree, WORKTREE_FILES, (),
                                       worktree_config, warn):
@@ -895,10 +906,11 @@ def build_mounts(workspace, targets, warn=None, worktree_at=None,
                 and container_paths(pointer) and mountable(pointer, warn):
             guard(pointer, True)
 
+    read_only_hosts = {host for host, read_only in plan if read_only}
     specs = {}
     for host, read_only in plan:
-        # A bind under a sealed `.git` pins an inode; a writable one reopens the view.
-        if is_inside(host, sealed):
+        # A bind under a read-only dir pins an inode; a writable one reopens it.
+        if read_only_hosts.intersection(ancestors_between(host, os.sep)):
             continue
         read_only = read_only or sealed is not None
         for container in container_paths(host):
