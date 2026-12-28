@@ -335,6 +335,60 @@ class CloneRootView(MakeRecipeCase):
         self.assertFalse(os.path.exists(self.capture_path))
 
 
+class PlanMount(MakeRecipeCase):
+    """`MOUNT_PLAN` mounts the layout's plan repository at `/plan` with its guard."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = os.path.join(self.tmp, "repo")
+        self.plan = os.path.join(self.root, "plan")
+
+    def plan_mounts(self, project, make_args=("MOUNT_PLAN=1",)):
+        """The `/plan` mounts and make's stderr, from a launch that went ahead."""
+        completed = self.run_make("run_claude", project, make_args)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        with open(self.capture_path) as handle:
+            argv = handle.read().split("\0")[:-1]
+        mounts = self.mounts(argv[argv.index("--") + 1:])
+        plan = [m for m in mounts if at_or_below(destination(m), "/plan")]
+        return plan, completed.stderr
+
+    def assert_plan_guarded(self, mounts):
+        self.assertIn("%s:/plan" % self.plan, mounts)
+        for name in ("config", "hooks"):
+            self.assertIn("%s/.git/%s:/plan/.git/%s:ro" % (self.plan, name, name),
+                          mounts)
+
+    def test_a_worktree_of_the_layout_gets_the_plan(self):
+        worktree = init_layout(self.root, branch="main")
+        self.assert_plan_guarded(self.plan_mounts(worktree)[0])
+
+    def test_the_clone_root_gets_it_too_beside_its_own_plan_mounts(self):
+        init_layout(self.root, branch="main")
+        mounts = self.mounts(
+            self.docker_argv("run_claude", self.root, ("MOUNT_PLAN=1",)))
+        self.assert_plan_guarded(mounts)
+        for target in ("/workspace", "/repos/repo"):
+            self.assertIn("%s:%s/plan" % (self.plan, target), mounts)
+
+    def test_unset_or_empty_mounts_nothing_there(self):
+        worktree = init_layout(self.root, branch="main")
+        for make_args in ((), ("MOUNT_PLAN=",)):
+            with self.subTest(make_args=make_args):
+                self.assertEqual(self.plan_mounts(worktree, make_args)[0], [])
+
+    def test_without_a_plan_the_launch_goes_ahead_without_it(self):
+        worktree = init_layout(self.root, branch="main", plan=False)
+        mounts, stderr = self.plan_mounts(worktree)
+        self.assertEqual(mounts, [])
+        self.assertIn("no plan repository to mount", stderr)
+
+    def test_outside_a_clone_layout_the_launch_goes_ahead_without_it(self):
+        mounts, stderr = self.plan_mounts(self.make_repo())
+        self.assertEqual(mounts, [])
+        self.assertIn("is not part of a clone layout", stderr)
+
+
 class ClaudeSharedHomeMounts(MakeRecipeCase):
     """Nothing under the shared .claude is mounted except plugins/, read-only:
     a session must not rewrite what the next container executes."""

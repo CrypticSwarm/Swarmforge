@@ -1,6 +1,6 @@
 """Run a harness on the current directory, with its org's settings.
 
-    swarmforge launch HARNESS [--org NAME] [--no-prompt]
+    swarmforge launch HARNESS [--org NAME] [--no-prompt] [--plan]
                       [-m TEXT | --message-file FILE | --message-copy PATH]
                       [-- MAKE_ARGS...]
 
@@ -10,9 +10,11 @@ closing the terminal ends the launch, even run directly as a tmux window's
 command. The org for the directory (`--org`, else SWARMFORGE_ORG,
 else the org listing the repo) adds the make variables
 `orgs.launch_variables` gives, and `--no-prompt` adds `NO_PROMPT=1`, so an
-unapproved workspace tong refuses the launch instead of asking. `-m` or
-`--message-file` gives the harness an opening prompt: the text is written to
-a new private copy, and only its path goes to make, as OPENING_MESSAGE_FILE.
+unapproved workspace tong refuses the launch instead of asking. `--plan`
+adds `MOUNT_PLAN=1`, mounting the clone layout's plan repository at `/plan`
+when there is one. `-m` or `--message-file` gives the harness an opening
+prompt: the text is written to a new private copy, and only its path goes
+to make, as OPENING_MESSAGE_FILE.
 `--message-copy` hands over a private copy PATH already made, removed like
 one made here; with nothing at PATH, its message was delivered or discarded
 already, and the harness starts without one.
@@ -46,6 +48,9 @@ def configure(parser):
     parser.add_argument("harness", choices=harness.names(), help="Harness to run")
     configure_org(parser, "Org to launch with")
     configure_no_prompt(parser)
+    parser.add_argument(
+        "--plan", action="store_true",
+        help="Mount the clone layout's plan repository at /plan, if it has one")
     configure_opening_message(parser).add_argument(
         "--message-copy", metavar="PATH", type=nonempty,
         help="Start the harness with the private copy PATH's text, removing it; "
@@ -68,7 +73,7 @@ def working_directory(env):
 
 
 def launch_argv(checkout, name, env, org=None, make_args=(), no_prompt=False,
-                opening_message_file=None):
+                opening_message_file=None, plan=False):
     """The make command launching harness `name` from the working directory.
 
     `opening_message_file` is the path of the file holding the opening prompt.
@@ -79,6 +84,8 @@ def launch_argv(checkout, name, env, org=None, make_args=(), no_prompt=False,
                  **orgs.launch_variables(resolution, name, env)}
     if no_prompt:
         variables["NO_PROMPT"] = "1"
+    if plan:
+        variables["MOUNT_PLAN"] = "1"
     if opening_message_file:
         variables["OPENING_MESSAGE_FILE"] = opening_message_file
     return command.make_argv(checkout, "run_" + name, variables) + list(make_args)
@@ -134,7 +141,7 @@ def run(options):
     try:
         returncode = command.run_foreground(launch_argv(
             options.checkout, options.harness, os.environ, options.org,
-            options.make_args, options.no_prompt, path), discard)
+            options.make_args, options.no_prompt, path, options.plan), discard)
     finally:
         discard_opening_message_copy(path)
     return command.exit_status(returncode)

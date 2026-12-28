@@ -72,6 +72,7 @@ swarmforge launch claude --org acme
 swarmforge launch opencode TIMEZONE=UTC   # extra make variables
 swarmforge launch opencode -- -n          # make options go after --
 swarmforge launch claude --no-prompt      # never stop to ask for approval
+swarmforge launch claude --plan           # the layout's plan repository at /plan
 swarmforge launch claude -m "Fix the failing test"
 swarmforge launch codex --message-file task.md
 swarmforge launch opencode --message='-v is broken; look at the parser'
@@ -81,6 +82,9 @@ swarmforge launch opencode --message='-v is broken; look at the parser'
 It stays make's parent, so closing its terminal ends the session even when it is a tmux window's own command, as `worktree new --harness` runs it.
 When the directory belongs to an [org](orgs.md#which-org-applies), it adds [that org's variables](orgs.md#what-each-key-sets).
 `--no-prompt` adds `NO_PROMPT=1`, so a workspace tong that needs [approval](tongs/approval.md) refuses the launch instead of asking; use it when no one is at the terminal to answer.
+`--plan` adds `MOUNT_PLAN=1`, which mounts the `plan/` repository of the `clone` or `init` layout the directory belongs to at `/plan`, read-write, with the [git guard](git-guard.md) any checkout gets.
+When there is no plan repository to mount, the launch says why and goes ahead without `/plan`.
+Tongs never mount `/plan`, so in a worktree session no tong signs or pushes what you commit there; push it from the host.
 `-m TEXT` or `--message-file FILE` starts the harness with that text as its opening prompt; a message starting with `-` needs the `=` form, `--message=-...`.
 The text never reaches make's, run-anvil's or docker's command line: `launch` writes a new private copy into a directory only you can write under the system temp dir, even of a FILE that is such a copy already, passes make only its path as `OPENING_MESSAGE_FILE`, and the copy is removed when the session ends, even when closing the terminal ends it.
 `--message-copy PATH` hands over a private copy already made, as `worktree new` does, and that copy is removed the same way.

@@ -12,6 +12,8 @@ $(call refuse_removed,OPENCODE_CONFIG_DIR,set SWARMFORGE_REPO_CONFIG_DIR or use 
 NETWORK      ?=
 # Non-empty refuses an unapproved workspace tong instead of asking.
 NO_PROMPT    ?=
+# Non-empty mounts the clone layout's plan repository at PLAN_MOUNT.
+MOUNT_PLAN   ?=
 # A file the harness takes as its opening prompt; only the path reaches a command line.
 OPENING_MESSAGE_FILE ?=
 
@@ -54,6 +56,8 @@ $(error Could not name a container for $(PROJECT_DIR); see the error above from 
 endif
 # Not for overriding -- the entrypoint and docs name it; a variable only so the git-dir guard tracks it.
 WORKSPACE_MOUNT := /workspace
+# Not for overriding -- the docs name it; a variable only so the git-dir guard tracks it.
+PLAN_MOUNT := /plan
 # The entrypoint hardcodes this same path, so no overrides.
 ANVIL_HOME := /home/anvil
 SHARED_SKILLS_DIR ?= $(SWARMFORGE_DIR)/skills
@@ -107,7 +111,7 @@ TONGS_LAYER_ARGS = \
 
 .PHONY: help build_harnesses gpu_stat clean test test-skills lint doctor setup
 
-# bin/git-guard prints the view's mode, then the git-dir mounts per --target, one docker -v per line; its docstring has the why.
+# bin/git-guard prints the view's mode, then its mounts, one docker -v per line; its docstring has the why.
 define run_agent_container
 	@docker rm -f "$(1)" >/dev/null 2>&1 || true
 	@set -euo pipefail; \
@@ -161,6 +165,7 @@ define run_agent_container
 	git_guard_flags=(--view-mode --workspace "$$workspace_dir" --target "$(WORKSPACE_MOUNT)"); \
 	if [ -n "$${repo_mount_path:-}" ]; then git_guard_flags+=(--target "$$repo_mount_path"); fi; \
 	git_guard_flags+=(--worktree-at "$${repo_mount_path:-$(WORKSPACE_MOUNT)}"); \
+	$(if $(strip $(MOUNT_PLAN)),git_guard_flags+=(--plan-at "$(PLAN_MOUNT)");) \
 	git_dir_mounts=(); \
 	git_guard_output="$$($(PYTHON) "$(SWARMFORGE_DIR)/bin/git-guard" "$${git_guard_flags[@]}")"; \
 	{ \
