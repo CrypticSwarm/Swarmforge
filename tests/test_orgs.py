@@ -2,6 +2,7 @@
 """Unit tests for swarmforge.orgs. Run: python3 tests/test_orgs.py"""
 
 import os
+import re
 import unittest
 from unittest import mock
 
@@ -41,6 +42,18 @@ class LoadTests(OrgCase):
             },
             repos={"api": "/home/me/code/api", "infra": "/src/acme-infra"},
         )})
+
+    def test_projects_load_with_flow_or_block_member_lists(self):
+        self.write("acme.yaml", (
+            "repos:\n  api: /a\n  web: /w\n"
+            "projects:\n"
+            "  shop:\n    root: ~/code/shop\n    repos: [web, api]\n"
+            "  docs:\n    root: /p/docs/\n    repos:\n      - api\n"))
+        with mock.patch.dict(os.environ, HOME="/home/me"):
+            loaded = orgs.load_all(orgs.orgs_dir(self.env))
+        self.assertEqual(loaded["acme"].projects, {
+            "shop": orgs.Project("/home/me/code/shop", ("web", "api")),
+            "docs": orgs.Project("/p/docs", ("api",))})
 
     def test_every_key_is_optional(self):
         file = self.write("solo.yaml", "# nothing yet\n")
@@ -99,6 +112,35 @@ class LoadTests(OrgCase):
             ("acme.yaml", "gitconfig: true\n", "gitconfig must be a path"),
             ("acme.yaml", "repos:\n  api:\n", "repos.api must be a path"),
             ("acme.yaml", "repos: /a\n", "repos must be a mapping"),
+            ("acme.yaml", "projects: /p\n", "projects must be a mapping"),
+            ("acme.yaml", "projects:\n  a.b:\n    root: /p\n",
+             "project name 'a.b' must be"),
+            ("acme.yaml", "repos:\n  api: /a\nprojects:\n  api:\n    root: /p\n",
+             "projects.api is also a repo's name"),
+            ("acme.yaml", "projects:\n  shop: /p\n", "projects.shop must be a mapping"),
+            ("acme.yaml", project("    root: /p\n    repos: [api]\n    branch: x\n"),
+             "projects.shop: unknown key branch (known: root, repos)"),
+            ("acme.yaml", "projects:\n  shop:\n", "projects.shop.root must be a path"),
+            ("acme.yaml", project("    root: p\n"), "projects.shop.root must be absolute"),
+            ("acme.yaml", project("    root: /p\n"),
+             "projects.shop.repos must be a non-empty list"),
+            ("acme.yaml", project("    root: /p\n    repos: []\n"),
+             "projects.shop.repos must be a non-empty list"),
+            ("acme.yaml", project("    root: /p\n    repos: api\n"),
+             "projects.shop.repos must be a non-empty list"),
+            ("acme.yaml", project("    root: /p\n    repos: [api, nope]\n"),
+             "projects.shop.repos: no repo 'nope' (known: api)"),
+            ("acme.yaml", project("    root: /p\n    repos: [api, api]\n"),
+             "projects.shop.repos lists api twice"),
+            ("acme.yaml", project("    root: /a/\n    repos: [api]\n"),
+             "projects.shop.root /a overlaps checkout /a of repos.api in "),
+            ("acme.yaml", project("    root: /a/sub\n    repos: [api]\n"),
+             "projects.shop.root /a/sub overlaps checkout /a of repos.api in "),
+            ("acme.yaml", project("    root: /\n    repos: [api]\n"),
+             "projects.shop.root / overlaps checkout /a of repos.api in "),
+            ("acme.yaml", project("    root: /p\n    repos: [api]\n"
+                                  "  docs:\n    root: /p/docs\n    repos: [api]\n"),
+             "projects.shop.root /p overlaps projects.docs.root /p/docs in "),
         ]
         for name, text, message in cases:
             with self.subTest(name=name, text=text):
@@ -243,6 +285,58 @@ class ResolveTests(OrgCase):
         self.assertIsNone(orgs.resolve(self.main, env))
         with self.assertRaisesRegex(orgs.OrgError, r"known: none"):
             orgs.resolve(self.main, env, "acme")
+
+    def found(self, cwd, name=None):
+        found = orgs.resolve(cwd, self.env, name)
+        return found.org.name, found.repo, found.checkout, found.project
+
+    def test_a_directory_under_a_project_root_gets_its_project(self):
+        self.write("other.yaml", "repos:\n  web: %s\nprojects:\n  shop:\n"
+                   "    root: %s\n    repos: [web]\n" % (self.path("web"), self.path("shop")))
+        os.makedirs(self.path("shop", "ws", "web"))
+        for cwd in (self.path("shop"), self.path("shop", "ws", "web")):
+            with self.subTest(cwd=cwd):
+                self.assertEqual(self.found(cwd), ("other", None, None, "shop"))
+                self.assertEqual(self.found(cwd, "other"), ("other", None, None, "shop"))
+                self.assertEqual(self.found(cwd, "acme"), ("acme", None, None, None))
+        self.assertEqual(self.found(self.main, "other"), ("other", None, None, None))
+
+
+class ProjectOverlapTests(OrgCase):
+    """acme lists `api`, with a worktree outside its root; other has a project."""
+
+    def setUp(self):
+        super().setUp()
+        self.api = self.origin(name="api")
+        git(self.api, "worktree", "add", "-q", self.path("wts", "api-wt"), "topic")
+        self.write("acme.yaml", "repos:\n  api: %s\n" % self.api)
+
+    def test_a_root_overlapping_another_orgs_checkout_or_root_is_refused(self):
+        worktree = self.path("wts", "api-wt")
+        checkout = ("other.yaml: projects.shop.root %s overlaps checkout "
+                    + worktree + " of repos.api in ")
+        self.write("third.yaml", "repos:\n  site: /s\nprojects:\n  docs:\n"
+                   "    root: %s\n    repos: [site]\n" % self.path("docs"))
+        cases = [
+            (worktree, checkout % worktree),
+            (self.path("wts", "api-wt", "sub"), checkout % self.path("wts", "api-wt", "sub")),
+            (self.path("wts"), checkout % self.path("wts")),
+            (self.path("docs", "sub"), "other.yaml: projects.shop.root %s overlaps "
+             "projects.docs.root %s in " % (self.path("docs", "sub"), self.path("docs"))),
+            (self.tmp, "other.yaml: projects.shop.root %s overlaps checkout " % self.tmp),
+        ]
+        for shop, message in cases:
+            with self.subTest(shop=shop):
+                self.write("other.yaml", project("    root: %s\n    repos: [api]\n"
+                                                 % shop, root="/w"))
+                for call in (lambda: orgs.load_all(orgs.orgs_dir(self.env)),
+                             lambda: orgs.get(self.env, "acme"),
+                             lambda: orgs.resolve(self.path("elsewhere"), self.env)):
+                    with self.assertRaises(orgs.OrgError) as caught:
+                        call()
+                    self.assertIn(message, str(caught.exception))
+        self.assertEqual(orgs.load_one(self.env, "other").projects["shop"].root,
+                         self.tmp)
 
 
 class LayerDirTests(unittest.TestCase):
@@ -479,6 +573,38 @@ class AddRepoTests(EditCase):
                                    r"%s\.yaml: repos\.wt already lists a checkout" % org, file)
                 os.remove(file)
 
+    def test_a_root_whose_checkouts_overlap_a_project_root_is_refused(self):
+        git(self.root, "worktree", "add", "-q", self.path("wts", "api-wt"), "topic")
+        acme = self.write("acme.yaml", "")
+        for shop, checkout in ((self.path("api", "sub"), self.root),
+                               (self.path("wts"), self.path("wts", "api-wt"))):
+            with self.subTest(shop=shop):
+                other = self.write("other.yaml", project(
+                    "    root: %s\n    repos: [api]\n" % shop, root="/w"))
+                message = re.escape("other.yaml: projects.shop.root %s overlaps "
+                                    "checkout %s of %s" % (shop, checkout, self.root))
+                self.assertRefused(lambda: orgs.add_repo(self.env, "acme", self.root),
+                                   message, acme, other)
+                with self.assertRaisesRegex(orgs.OrgError, message):
+                    orgs.create(self.env, "new", repos=[(None, self.root)])
+
+    def test_a_project_name_is_refused_as_a_repo_name(self):
+        file = self.write("acme.yaml", "repos:\n  web: /w\nprojects:\n  api:\n"
+                          "    root: /p\n    repos: [web]\n")
+        self.assertRefused(lambda: orgs.add_repo(self.env, "acme", self.root),
+                           r"acme\.yaml: projects\.api already uses the name api; "
+                           r"choose one with --name", file)
+
+    def test_projects_survive_a_repo_edit(self):
+        text = ("repos:\n  web: /w\n"
+                "projects:\n  shop:\n    root: /p\n    repos:\n      - web\n")
+        file = self.write("acme.yaml", text)
+        orgs.add_repo(self.env, "acme", self.root)
+        self.assertEqual(self.read(file),
+                         text.replace("/w\n", '/w\n  api: "%s"\n' % self.root, 1))
+        orgs.remove_repo(self.env, "acme", "api")
+        self.assertEqual(self.read(file), text)
+
     def test_an_inline_repos_value_is_refused(self):
         file = self.write("acme.yaml", "repos: ~   # none yet\n")
         self.assertRefused(lambda: orgs.add_repo(self.env, "acme", self.root),
@@ -523,6 +649,13 @@ class RemoveRepoTests(EditCase):
                            r"no repo 'nope' \(known: api, web\)", file)
         self.assertRefused(lambda: orgs.remove_repo(self.env, "nope", "api"),
                            r"no org 'nope' \(known: acme\)", file)
+
+    def test_a_repo_a_project_lists_is_kept(self):
+        file = self.write("acme.yaml", self.TEXT + (
+            "projects:\n  shop:\n    root: /p\n    repos: [web]\n"))
+        self.assertRefused(lambda: orgs.remove_repo(self.env, "acme", "web"),
+                           r"acme\.yaml: projects\.shop lists repo web; drop it there first",
+                           file)
 
 
 class CreateTests(EditCase):
@@ -619,6 +752,11 @@ class CreateTests(EditCase):
 
 def org_dir(home, *parts):
     return os.path.normpath(os.path.join(home, ".local", "share", *parts))
+
+
+def project(body, root="/a"):
+    """Org text listing repo `api` at `root` and project `shop` as `body` gives it."""
+    return "repos:\n  api: %s\nprojects:\n  shop:\n%s" % (root, body)
 
 
 if __name__ == "__main__":

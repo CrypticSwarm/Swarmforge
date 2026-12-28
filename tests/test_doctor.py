@@ -257,6 +257,13 @@ class DoctorTests(unittest.TestCase):
             "DATA_DIR=/org/opencode", "OPENCODE_ARGS=--profile work"])
         self.assertNotIn("OPENCODE_ARGS=--profile work", self.config_argv("codex"))
 
+    def test_the_project_holding_the_directory_is_reported(self):
+        self.write_org("acme", "repos:\n  api: %s\nprojects:\n  shop:\n"
+                       "    root: %s\n    repos: [api]\n"
+                       % (str(self.root) + "-api", self.root))
+        self.assertEqual(self.check(self.inspect(), "org").detail,
+                         "acme (project shop): %s" % (self.root / "assets/orgs/acme.yaml"))
+
     def test_variables_the_environment_sets_are_left_to_it(self):
         self.write_acme(self.root)
         os.environ.update(DATA_DIR="/mine", SWARMFORGE_ORG_CONFIG_ROOT="")

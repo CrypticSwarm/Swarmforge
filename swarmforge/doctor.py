@@ -144,6 +144,7 @@ def org_check(report, project, name):
         report.add("org", "PASS", "No org applies; launches use the default settings.")
     else:
         matched = ("repo " + resolution.repo if resolution.repo
+                   else "project " + resolution.project if resolution.project
                    else orgs.picked_by(name, os.environ))
         report.add("org", "PASS", "%s (%s): %s" % (
             resolution.org.name, matched, resolution.org.file))
