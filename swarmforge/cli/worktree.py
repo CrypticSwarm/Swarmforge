@@ -11,7 +11,14 @@ from swarmforge import command, gitguard, harness, names, orgs, tmux, worktrees
 from swarmforge.anvil import DockerCLI, discard_opening_message_copy
 from swarmforge.privatefile import user_temp_dir_env
 
-from .args import configure_no_prompt, configure_opening_message, entry_point, nonempty, note
+from .args import (
+    configure_no_prompt,
+    configure_opening_message,
+    configure_plan,
+    entry_point,
+    nonempty,
+    note,
+)
 from .launch import new_opening_message_copy
 from .tmux import session_naming
 
@@ -25,11 +32,12 @@ default branch. The window opens in the repository's session, named and
 tagged as `swarmforge tmux open` would, and runs `swarmforge launch HARNESS`
 with --harness, staying open once that exits; without, a shell.
 
---no-prompt and an opening message go to that launch. The message, from -m,
---message-file or --message-buffer, is checked and written to a new private
-copy before anything is made, and only the copy's path is passed on; the
-launch removes the copy once it is over, and FILE is left as it is; the
-window's command, respawned later, starts the harness without the message.
+--no-prompt, --plan and an opening message go to that launch. The
+message, from -m, --message-file or --message-buffer, is checked and written
+to a new private copy before anything is made, and only the copy's path is
+passed on; the launch removes the copy once it is over, and FILE is left as
+it is; the window's command, respawned later, starts the harness without
+the message.
 --message-buffer reads tmux buffer swarmforge-message-<token> and deletes it
 as soon as it is read; once read, it is gone even if `new` then refuses.
 
@@ -51,7 +59,7 @@ docker cannot say whether one is. A window this opened whose launch cannot
 be started is closed again, and the worktree kept.
 """
 
-NEW_USAGE = ("%(prog)s NAME [--harness HARNESS [--no-prompt] "
+NEW_USAGE = ("%(prog)s NAME [--harness HARNESS [--no-prompt] [--plan] "
              "[-m TEXT | --message-file FILE | --message-buffer BUFFER]] "
              "[--from REF] [-d | --here]")
 
@@ -108,6 +116,7 @@ def configure(parser):
         "--harness", choices=harness.names(),
         help="run `swarmforge launch HARNESS` in the window")
     configure_no_prompt(new)
+    configure_plan(new)
     configure_opening_message(new).add_argument(
         "--message-buffer", metavar="BUFFER", type=message_buffer,
         help="Start the harness with tmux buffer BUFFER's text, deleting the buffer")
@@ -234,6 +243,8 @@ def launch_command(options, message):
     env = None
     if options.no_prompt:
         argv.append("--no-prompt")
+    if options.plan:
+        argv.append("--plan")
     if message:
         argv += ["--message-copy", message]
         env = user_temp_dir_env()
@@ -325,10 +336,11 @@ def new_action(options):
     then it is discarded on any exit.
     """
     if not options.harness and (
-            options.here or options.no_prompt or options.message
-            or options.message_file or options.message_buffer):
-        print("swarmforge worktree new: error: --here, --no-prompt, -m, "
-              "--message-file and --message-buffer need --harness",
+            options.here or options.no_prompt or options.plan
+            or options.message or options.message_file
+            or options.message_buffer):
+        print("swarmforge worktree new: error: --here, --no-prompt, --plan, "
+              "-m, --message-file and --message-buffer need --harness",
               file=sys.stderr)
         return 2
     here = this_window() if options.here else None

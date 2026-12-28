@@ -298,9 +298,17 @@ class LaunchOptionTests(WorktreeCommandCase):
         self.assertEqual(self.launched()[1:], ["launch", "claude", "--no-prompt"])
         self.assertEqual(self.window(self.feature)[1]["env"], [])
 
+    def test_plan_passes_through_only_when_given(self):
+        self.assertEqual(self.new("feature/x", "--harness", "claude", "--plan", "-d"), 0)
+        self.assertEqual(self.launched()[1:], ["launch", "claude", "--plan"])
+        self.assertIn("MOUNT_PLAN=1", self.run_launch()[0])
+        sibling = os.path.join(self.root, "feature", "y")
+        self.assertEqual(self.new("feature/y", "--harness", "claude", "-d"), 0)
+        self.assertEqual(self.window(sibling)[1]["argv"][1:], ["launch", "claude"])
+
     def test_launch_options_need_a_harness(self):
         for args in (["-m", "hi"], ["--message-file", write_message(self.path("m"))],
-                     ["--no-prompt"], ["--message-buffer", BUFFER]):
+                     ["--no-prompt"], ["--plan"], ["--message-buffer", BUFFER]):
             with self.subTest(args=args[0]):
                 self.err = io.StringIO()
                 self.assertEqual(self.new("feature/x", *args), 2)
@@ -637,7 +645,7 @@ class HereTests(WorktreeCommandCase):
     def test_kept_open_first_then_launch_replaces_this_process_in_the_worktree(self):
         self.server("set-buffer", "-b", BUFFER, "--", OPENING_TEXT)
         self.server.calls.clear()
-        self.here("feature/x", "--no-prompt", "--message-buffer", BUFFER)
+        self.here("feature/x", "--no-prompt", "--plan", "--message-buffer", BUFFER)
         self.assertEqual(self.server.calls[:3], [
             ("display-message", "-p", "-t", self.this["pane_id"],
              "#{window_id}\t#{%s}" % tmux.PATH_OPTION),
@@ -645,7 +653,7 @@ class HereTests(WorktreeCommandCase):
             ("show-buffer", "-b", BUFFER)])
         (path, argv, cwd, pwd, message), = self.execs
         self.assertEqual(argv[:-1], [path, "launch", "claude", "--no-prompt",
-                                     "--message-copy"])
+                                     "--plan", "--message-copy"])
         self.assertEqual(path, os.path.join(CHECKOUT, "bin", "swarmforge"))
         self.assertEqual(os.path.dirname(argv[-1]), anvil.opening_message_dir())
         self.assertEqual(message, OPENING_TEXT.encode())

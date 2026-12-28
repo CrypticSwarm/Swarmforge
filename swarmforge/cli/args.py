@@ -67,6 +67,13 @@ def configure_no_prompt(parser):
         help="Refuse an unapproved workspace tong instead of asking")
 
 
+def configure_plan(parser):
+    """Register `--plan`, which mounts the layout's plan repository at /plan."""
+    parser.add_argument(
+        "--plan", action="store_true",
+        help="Mount the clone layout's plan repository at /plan, if it has one")
+
+
 def configure_opening_message(parser):
     """Register `-m TEXT` and `--message-file FILE` in the exclusive group returned."""
     message = parser.add_mutually_exclusive_group()

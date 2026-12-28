@@ -111,14 +111,14 @@ An existing local branch NAME is checked out; otherwise the branch is created at
 The window opens in the repo's session, named and tagged as [`tmux open`](cli.md#opening-a-repo-in-tmux) would, so a later `tmux open` finds it rather than adding another.
 `new` switches to it, or with `-d` prints `SESSION:WINDOW_ID`, the session name and tmux window id such as `repo:@7`, and stays put.
 Without `--harness` the window is a shell.
-With `--harness HARNESS` it runs [`swarmforge launch HARNESS`](cli.md#launching-a-harness) in the worktree, as in [Running a harness from a worktree](cli.md#running-a-harness-from-a-worktree), with `--no-prompt` if given, and stays open once the launch exits.
+With `--harness HARNESS` it runs [`swarmforge launch HARNESS`](cli.md#launching-a-harness) in the worktree, as in [Running a harness from a worktree](cli.md#running-a-harness-from-a-worktree), with `--no-prompt` and `--plan` if given, and stays open once the launch exits.
 If the launch cannot be started, the window `new` opened for it is closed again and the worktree kept, so running `new` again retries.
 Running `new` again for a worktree that has a window switches to that window and starts nothing; with `--here` it is refused.
 A worktree without a window gets one, as a new worktree would, `--here` included, if it is on branch NAME; on another branch or a detached HEAD it is refused.
 With `--harness`, a path without a window is refused while an anvil container is there under the name `launch` gives it by default, whether or not the worktree exists, and when docker cannot say whether one is.
 A new NAME whose path still has a tagged window is refused until you close that window.
 
-`-m TEXT`, `--message-file FILE`, or `--message-buffer BUFFER` gives the launch an opening message; these, `--no-prompt`, and `--here` need `--harness`.
+`-m TEXT`, `--message-file FILE`, or `--message-buffer BUFFER` gives the launch an opening message; these, `--no-prompt`, `--plan`, and `--here` need `--harness`.
 The message is checked and written to a private copy, as `launch` does, before anything is made, and only the copy's path reaches the window's command; the launch removes the copy once it is over, and FILE is left as it is.
 For a worktree that already has a window, the message is not delivered, and `new` says so.
 The window's command names the copy with `--message-copy`, so respawning the pane after its launch ended starts a session without the message, since the copy is gone.
