@@ -102,7 +102,13 @@ the workspace and is commonly a linked worktree of a common git dir outside
 it. Each is guarded as a workspace of its own would be, with its registration
 restated as `<worktree_at>/NAME/.git`, and nothing reads the workspace itself
 as a repository. A PATH that is not the top of a work tree is reported and
-left unguarded.
+left unguarded. The workspace's own `.git` is created as an empty file when
+absent and emitted read-only at every target: git refuses an empty `.git` as
+an invalid gitfile and stops there, so neither a `.git` the container writes
+at the root nor a repository above it can direct host git run in the
+workspace. Anything else there once it is created -- a gitfile, a directory,
+a symlink, an empty file with a second, writable name -- could, so the guard
+refuses it, printing nothing and exiting 1.
 
 `--plan-at` mounts the plan repository `layout_plan` finds read-write at that
 container path, with the same guard. At the root that is a second place the
@@ -168,6 +174,7 @@ no reason to distrust.
 import collections
 import hashlib
 import os
+import stat
 import subprocess
 import sys
 
@@ -198,6 +205,10 @@ Layout = collections.namedtuple("Layout", "view repository view_read_only")
 
 class UsageError(Exception):
     """The command line could not be parsed."""
+
+
+class GuardError(Exception):
+    """The workspace cannot be guarded as it stands; str(exc) says why."""
 
 
 def repo_checkout(workspace, value):
@@ -704,6 +715,24 @@ def ensure_present(path, contents, warn):
     return True
 
 
+def root_placeholder(workspace, warn):
+    """`<workspace>/.git`, created empty if absent, or None if it cannot be; a GuardError unless it is then an empty regular file with no other link."""
+    path = os.path.join(workspace, ".git")
+    if not mountable(path, warn):
+        return None
+    if not os.path.lexists(path):
+        ensure_present(path, "", warn)
+    try:
+        status = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(status.st_mode) or status.st_size or status.st_nlink != 1:
+        raise GuardError("%s is not an empty file with no other link, so host "
+                         "git run at the workspace root could obey it; remove it"
+                         % path)
+    return path
+
+
 def guarded_paths(git_dir, files, dirs, worktree_config, warn):
     """Host paths inside one git dir to make read-only, creating what is due."""
     wanted = dict(files)
@@ -940,7 +969,8 @@ def build_mounts(workspace, targets, warn=None, worktree_at=None,
     `plan_at` is a container path for `layout_plan`'s repository, mounted
     after everything else unless `worktree_in_plan` or `plan_at_free` refuses.
 
-    `repos`, as `repo_checkout` gives them, are guarded in place of `workspace`.
+    `repos`, as `repo_checkout` gives them, are guarded in place of
+    `workspace`, which gets `root_placeholder`.
     """
     report = warn or (lambda message: None)
     reported = set()
@@ -953,9 +983,12 @@ def build_mounts(workspace, targets, warn=None, worktree_at=None,
 
     workspace = os.path.realpath(workspace)
     if repos:
+        # First, so git looking for a repo above a `--repo` stops at it.
+        placeholder = root_placeholder(workspace, warn)
         common = None
         passes = [(checkout, repo_common_dir(checkout, warn)) for checkout in repos]
     else:
+        placeholder = None
         common = common_git_dir(workspace, warn)
         passes = [(workspace, common)]
     passes = [(checkout, git_dir) for checkout, git_dir in passes if git_dir]
@@ -981,6 +1014,9 @@ def build_mounts(workspace, targets, warn=None, worktree_at=None,
         for ancestor in ancestors_between(host, mount_root(reach, host)):
             plan.append((ancestor, False))
         plan.append((host, read_only))
+
+    if placeholder:
+        guard(placeholder, True)
 
     # Guarding a git dir is moot if its pointer can be repointed elsewhere.
     pointers = [os.path.join(checkout, ".git") for checkout, _ in passes]
@@ -1072,15 +1108,21 @@ def main(argv, out=sys.stdout, err=sys.stderr):
     def warn(message):
         err.write("%s\n" % message)
 
+    lines = []
     if view_mode:
         # Quiet: build_mounts reports whatever deciding the layout finds.
         read_only = not repos and workspace_layout(workspace).view_read_only
-        out.write("%s\n" % ("ro" if read_only else "rw"))
+        lines.append("ro" if read_only else "rw")
 
-    for spec in build_mounts(workspace, targets, warn=warn,
-                             worktree_at=worktree_at, plan_at=plan_at,
-                             repos=repos):
-        out.write("%s\n" % spec)
+    try:
+        lines += build_mounts(workspace, targets, warn=warn,
+                              worktree_at=worktree_at, plan_at=plan_at,
+                              repos=repos)
+    except GuardError as exc:
+        err.write("git-guard: %s\n" % exc)
+        return 1
+    for line in lines:
+        out.write("%s\n" % line)
     return 0
 
 

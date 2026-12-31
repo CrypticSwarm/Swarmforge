@@ -6,9 +6,11 @@ Run: python3 tests/test_git_guard_project.py
 
 import io
 import os
+import subprocess
 import unittest
+from unittest import mock
 
-from git_fixtures import destination, source
+from git_fixtures import GIT_ENV, at_or_below, destination, git, source
 from org_fixtures import OrgCase
 
 from swarmforge import gitguard
@@ -86,6 +88,78 @@ class Guarded(ProjectWorkspaceCase):
         self.assertIn("%s is not the top of a work tree; its git configuration "
                       "is not guarded" % notes, warnings)
         self.assertEqual(mounts, self.mounts())
+
+
+class RootPlaceholder(ProjectWorkspaceCase):
+    def setUp(self):
+        super().setUp()
+        self.placeholder = os.path.join(self.ws, ".git")
+
+    def test_it_is_created_empty_and_read_only_at_every_target(self):
+        mounts = self.mounts(targets=("/workspace", "/repos/shop"))
+        with open(self.placeholder) as handle:
+            self.assertEqual(handle.read(), "")
+        for target in ("/workspace", "/repos/shop"):
+            self.assertIn("%s:%s/.git:ro" % (self.placeholder, target), mounts)
+
+    def test_git_stops_at_it_and_each_repo_still_works(self):
+        self.mounts()
+        stopped = subprocess.run(["git", "-C", self.ws, "status"],
+                                 capture_output=True, text=True, env=GIT_ENV)
+        self.assertNotEqual(stopped.returncode, 0)
+        self.assertIn("invalid gitfile format", stopped.stderr)
+        for name in REPOS:
+            git(os.path.join(self.ws, name), "status")
+
+    def test_a_repository_above_does_not_take_a_repo_that_is_no_work_tree(self):
+        git(self.shop, "init", "-q")
+        notes = os.path.join(self.ws, "notes")
+        os.makedirs(notes)
+        mounts = self.mounts(REPOS + ("notes",))
+        self.assertEqual(mounts, self.mounts())
+        self.assertFalse([spec for spec in mounts if at_or_below(
+            source(spec), os.path.join(self.shop, ".git"))], mounts)
+
+    def assert_refused(self):
+        code, out, err = self.main("--view-mode", "--repo", "api=%s/api" % self.ws)
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(err, "git-guard: %s is not an empty file with no other "
+                         "link, so host git run at the workspace root could obey "
+                         "it; remove it\n" % self.placeholder)
+
+    def test_an_empty_file_with_another_name_is_refused(self):
+        writable = os.path.join(self.ws, "notes")
+        open(writable, "x").close()
+        os.link(writable, self.placeholder)
+        self.assert_refused()
+
+    def test_what_is_there_after_creating_it_is_what_is_checked(self):
+        def symlink(path, contents, warn):
+            os.symlink(os.devnull, path)
+
+        def gitfile(path, contents, warn):
+            with open(path, "x") as handle:
+                handle.write("gitdir: evil\n")
+            return True
+
+        for planted in (symlink, gitfile):
+            with mock.patch.object(gitguard, "ensure_present", planted):
+                self.assert_refused()
+            os.remove(self.placeholder)
+
+    def test_a_gitfile_there_is_refused(self):
+        git(self.shop, "init", "-q", "--bare", os.path.join(self.ws, "evil"))
+        with open(self.placeholder, "w") as handle:
+            handle.write("gitdir: evil\n")
+        self.assert_refused()
+
+    def test_a_directory_there_is_refused(self):
+        os.makedirs(self.placeholder)
+        self.assert_refused()
+
+    def test_a_symlink_there_is_refused(self):
+        os.symlink(os.devnull, self.placeholder)
+        self.assert_refused()
 
 
 class CommandLine(ProjectWorkspaceCase):

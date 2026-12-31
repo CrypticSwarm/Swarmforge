@@ -50,6 +50,10 @@ Running git inside a worktree from the root session fails too, because each work
 A project workspace is a directory that is not a repository itself, holding one linked worktree per repo, each a checkout of the repo's bare `<repo>.git` beside the workspace.
 `git-guard --repo NAME=PATH`, repeated, guards each repo the way it guards a linked-worktree session.
 With `--worktree-at`, each registration is restated as `<worktree-at>/<repo>/.git`.
+The workspace root itself belongs to no repository and is writable, so a `.git` the session wrote there would have host git obey its config in every shell opened at the root.
+The guard creates an empty `.git` file there on the host and mounts it read-only.
+Git refuses it with `invalid gitfile format` and stops looking, so `git status` at the workspace root fails while each repo, which has its own `.git`, works as usual.
+Anything else already at `<workspace>/.git`, such as a `gitdir:` file, a directory, a symlink, or a hard link to a file the session can write, could still steer host git, so git-guard refuses it and exits non-zero with no mounts until it is removed.
 
 Anywhere else, the rest of the session's own git dirs stays writable, so committing, branching, fetching, and `git worktree add` work as usual.
 Commands that write config do not, by design: `git config --local`, `git remote add`, `git submodule update --init`, and `git sparse-checkout` fail with `could not write config file ...: Device or resource busy`, and hook installers like `pre-commit install` or husky fail on the read-only `.git/hooks`.
