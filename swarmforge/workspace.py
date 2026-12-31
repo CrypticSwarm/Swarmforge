@@ -17,7 +17,7 @@ still resolves when an org file does not load. Its `Workspace` holds:
     decides.
   * `repository`, the session's writable repository: `root` itself, except at
     a clone root, where it is what `gitguard.plan_repository` gives.
-  * `members`, the member repositories: always empty.
+  * `repos`, a project workspace's repos: always empty.
 
 A clone worktree is any workspace whose common git dir's
 `gitguard.common_dir_layout` is a clone root.
@@ -35,10 +35,12 @@ class Kind(enum.Enum):
     CHECKOUT = "checkout"
     CLONE_ROOT = "clone root"
     CLONE_WORKTREE = "clone worktree"
+    PROJECT_ROOT = "project root"
+    PROJECT_WORKSPACE = "project workspace"
 
 
 Workspace = collections.namedtuple(
-    "Workspace", "kind root read_only repository members")
+    "Workspace", "kind root read_only repository repos")
 
 
 def _top_level(directory):
