@@ -755,6 +755,63 @@ class AddProjectTests(EditCase):
             "projects has an inline value; edit the file by hand", file)
 
 
+class ProjectMemberTests(EditCase):
+    """acme has projects shop (api, lib), site (a flow list) and solo (web alone)."""
+
+    TEXT = ("repos:\n  api: /a\n  web: /w\n  lib: /l\n"
+            "projects:   # together\n"
+            "  shop:\n"
+            "    repos:   # members\n"
+            '      - "api"   # first\n'
+            "      - lib\n"
+            "      # more to come\n"
+            "    root: /s\n"
+            "  site:\n    root: /t\n    repos: [web, lib]   # by hand\n"
+            "  solo:\n    root: /o\n    repos:\n      - web\n")
+
+    def setUp(self):
+        super().setUp()
+        self.acme = self.write("acme.yaml", self.TEXT)
+
+    def members(self, project):
+        return orgs.get(self.env, "acme").projects[project].repos
+
+    def test_add_puts_the_member_last_keeping_every_other_line(self):
+        file, text = orgs.check_add_project_member(self.env, "acme", "shop", "web")
+        self.assertEqual((file, self.read(self.acme)), (self.acme, self.TEXT))
+        orgs.add_project_member(self.env, "acme", "shop", "web")
+        self.assertEqual(self.read(self.acme), text)
+        self.assertEqual(text, self.TEXT.replace("      - lib\n", '      - lib\n      - "web"\n'))
+        self.assertEqual(self.members("shop"), ("api", "lib", "web"))
+
+    def test_remove_drops_the_members_line_alone(self):
+        orgs.remove_project_member(self.env, "acme", "shop", "api")
+        self.assertEqual(self.read(self.acme),
+                         self.TEXT.replace('      - "api"   # first\n', ""))
+        self.assertEqual(self.members("shop"), ("lib",))
+
+    def test_refusals_leave_the_file_unchanged(self):
+        add, remove = orgs.add_project_member, orgs.remove_project_member
+        flow = r"acme\.yaml: projects\.site\.repos has an inline value; edit the file by hand"
+        cases = [
+            (add, "nope", "shop", "web", r"no org 'nope'"),
+            (add, "acme", "nope", "web", r"acme\.yaml: no project 'nope' \(known: shop, site, solo\)"),
+            (remove, "acme", "nope", "web", r"no project 'nope'"),
+            (add, "acme", "shop", "nope",
+             r"acme\.yaml: projects\.shop\.repos: no repo 'nope' \(known: api, web, lib\)"),
+            (add, "acme", "shop", "api", r"acme\.yaml: projects\.shop\.repos lists api twice"),
+            (remove, "acme", "shop", "web", r"acme\.yaml: projects\.shop\.repos does not list web"),
+            (remove, "acme", "solo", "web",
+             r"acme\.yaml: web is the only member of projects\.solo, and a project needs at least one"),
+            (add, "acme", "site", "api", flow),
+            (remove, "acme", "site", "web", flow),
+        ]
+        for edit, org_name, project, repo, message in cases:
+            with self.subTest(edit=edit.__name__, org=org_name, project=project, repo=repo):
+                self.assertRefused(lambda: edit(self.env, org_name, project, repo),
+                                   message, self.acme)
+
+
 class CreateTests(EditCase):
     """`HOME` is a scratch directory, so data dirs land inside the test's tree."""
 
