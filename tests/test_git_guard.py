@@ -75,6 +75,19 @@ class PlainCheckout(GuardCase):
                 mounts,
             )
 
+    def test_an_exported_repository_does_not_move_the_guard(self):
+        # A hook or `rebase --exec` exports these, naming its own repository.
+        repo = self.repo()
+        other = self.repo("other")
+        with mock.patch.dict(os.environ, GIT_DIR=os.path.join(other, ".git"),
+                             GIT_WORK_TREE=other):
+            mounts = self.mounts(repo)
+        for name in ("config", "hooks"):
+            self.assertIn(
+                "%s/.git/%s:/workspace/.git/%s:ro" % (repo, name, name),
+                mounts,
+            )
+
     def test_git_dir_is_anchored_by_a_mount_of_its_own(self):
         # A git dir that is a mount point cannot be renamed aside.
         repo = self.repo()
