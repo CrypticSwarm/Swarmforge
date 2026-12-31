@@ -145,11 +145,11 @@ class NewTests(ProjectCase):
         self.assertFalse(os.path.lexists(self.path("shop")))
 
 
-class MemberTests(ProjectCase):
+class RepoTests(ProjectCase):
     """Org acme lists checkouts api, web and lib of local remotes, and project
-    shop of members api and web, laid out at shop/; run from inside it."""
+    shop of repos api and web, laid out at shop/; run from inside it."""
 
-    COMMAND = ("member",)
+    COMMAND = ("repo",)
     UPSTREAMS = dict.fromkeys(("api", "web", "lib"), {})
 
     def setUp(self):
@@ -165,7 +165,7 @@ class MemberTests(ProjectCase):
         self.acme = self.write("acme.yaml", self.text)
         self.chdir(self.shop)
 
-    def members(self):
+    def project_repos(self):
         return orgs.load("acme", self.acme).projects["shop"].repos
 
     def assertAdded(self, *argv):
@@ -174,9 +174,9 @@ class MemberTests(ProjectCase):
         self.assertEqual(self.out.getvalue(), git_dir + "\n")
         self.assertEqual(git(git_dir, "rev-parse", "--is-bare-repository"), "true")
         self.assertEqual(worktrees.origin_url(git_dir), self.upstreams["lib"])
-        self.assertEqual(self.members(), ("api", "web", "lib"))
+        self.assertEqual(self.project_repos(), ("api", "web", "lib"))
 
-    def test_add_from_inside_the_project_clones_the_member_bare_and_lists_it(self):
+    def test_add_from_inside_the_project_clones_the_repo_bare_and_lists_it(self):
         self.assertAdded("add", "lib")
 
     def test_add_by_project_and_org_works_from_anywhere(self):
@@ -211,14 +211,14 @@ class MemberTests(ProjectCase):
         self.assertTrue(os.path.isdir(git_dir))
         self.assertEqual(self.org_text(), self.text)
 
-    def test_remove_drops_the_member_and_prints_its_git_dir_left_on_disk(self):
+    def test_remove_drops_the_repo_and_prints_its_git_dir_left_on_disk(self):
         git_dir = os.path.join(self.shop, "web.git")
         self.assertEqual(self.main("remove", "web"), 0, self.err.getvalue())
         self.assertEqual(self.out.getvalue(), git_dir + "\n")
         self.assertTrue(os.path.isdir(git_dir))
-        self.assertEqual(self.members(), ("api",))
+        self.assertEqual(self.project_repos(), ("api",))
 
-    def test_remove_is_refused_while_a_workspace_has_a_worktree_of_the_member(self):
+    def test_remove_is_refused_while_a_workspace_has_a_worktree_of_the_repo(self):
         git_dir = os.path.join(self.shop, "web.git")
         for workspace in ("v2", "v3"):
             git(git_dir, "worktree", "add", "-q", "-b", workspace,
@@ -229,7 +229,7 @@ class MemberTests(ProjectCase):
     def test_a_missing_git_dir_does_not_block_removal(self):
         os.rename(os.path.join(self.shop, "web.git"), self.path("moved.git"))
         self.assertEqual(self.main("remove", "web"), 0, self.err.getvalue())
-        self.assertEqual(self.members(), ("api",))
+        self.assertEqual(self.project_repos(), ("api",))
 
 
 if __name__ == "__main__":

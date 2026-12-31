@@ -17,8 +17,8 @@ out:
       <name>.git/  one per repo, bare, made as `clone` makes `PATH/.git`
       plan/        a repository of its own, empty
 
-`add_member` clones one more member into it later, and `member_workspaces`
-finds the directories holding a member's worktrees.
+`clone_into_project` clones one more repo into it later, and
+`workspaces_with_repo` finds the directories holding a repo's worktrees.
 
 `core.bare` lives in each bare repository's `config.worktree` rather than its
 `config` because the anvil's git guard (`swarmforge.gitguard`) plants a
@@ -526,17 +526,17 @@ def build_project(dest, repos):
     dest = os.path.abspath(dest)
     with _building(dest):
         for name, url in repos:
-            clone_bare(member_git_dir(dest, name), url)
+            clone_bare(project_git_dir(dest, name), url)
         add_plan(dest)
 
 
-def member_git_dir(root, name):
-    """The bare repository of member `name` in the project laid out at `root`."""
+def project_git_dir(root, name):
+    """The bare repository of repo `name` in the project laid out at `root`."""
     return os.path.join(root, name + ".git")
 
 
-def add_member(root, name, url):
-    """Clone member `name` into the project at `root` from `url`; return its git dir.
+def clone_into_project(root, name, url):
+    """Clone repo `name` into the project at `root` from `url`; return its git dir.
 
     It is made as `build_project` makes one. A missing `root` or an existing
     git dir is refused, and a failing clone removes the git dir again.
@@ -544,19 +544,19 @@ def add_member(root, name, url):
     root = os.path.abspath(root)
     if not os.path.isdir(root):
         raise LayoutError("%s is not a directory" % root)
-    git_dir = member_git_dir(root, name)
+    git_dir = project_git_dir(root, name)
     with _building(git_dir):
         clone_bare(git_dir, url)
     return git_dir
 
 
-def member_workspaces(root, name):
-    """The workspaces of the project at `root` with a worktree of member `name`, sorted.
+def workspaces_with_repo(root, name):
+    """The workspaces of the project at `root` with a worktree of repo `name`, sorted.
 
     Each is a registered worktree's parent directory relative to `root`,
-    whether or not its checkout still exists; none without the member's git dir.
+    whether or not its checkout still exists; none without the repo's git dir.
     """
-    git_dir = member_git_dir(root, name)
+    git_dir = project_git_dir(root, name)
     if not os.path.isdir(git_dir):
         return []
     real_root = os.path.realpath(root)

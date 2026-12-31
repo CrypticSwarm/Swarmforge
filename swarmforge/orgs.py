@@ -644,9 +644,9 @@ def check_add_project(env, org_name, name, root, repos):
     """The (file, text) `add_project` would write for project `name`.
 
     `root` is written as given and need not exist yet; `repos` are the
-    project's repo names, in order, written one per line. Whatever `load_all` would refuse
-    with the project in place is refused here, as an OrgError, and nothing
-    is written.
+    project's repo names, in order, written one per line. Whatever
+    `load_all` would refuse with the project in place is refused here, as an
+    OrgError, and nothing is written.
     """
     known = load_all(orgs_dir(env))
     org = _require_org(env, known, org_name)

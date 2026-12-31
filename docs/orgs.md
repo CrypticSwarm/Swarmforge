@@ -117,7 +117,7 @@ projects:
       - web
 ```
 
-[`swarmforge project new`](cli.md#creating-a-project) lays a project out and adds its entry, and [`project member add` and `remove`](cli.md#changing-a-projects-members) change its members; you can also edit the file by hand.
+[`swarmforge project new`](cli.md#creating-a-project) lays a project out and adds its entry, and [`project repo add` and `remove`](cli.md#changing-a-projects-repos) change its repos; you can also edit the file by hand.
 A file is refused for:
 
 - a project name that breaks the repo-name rule, or that is also a repo's name in that org;

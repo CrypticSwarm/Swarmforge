@@ -77,7 +77,7 @@ class CompleteTests(DiskCase):
             (["wo"], (WORDS, ["worktree"])),
             (["worktree", ""], (WORDS, ["new", "close"])),
             (["org", "repo", ""], (WORDS, ["add", "remove"])),
-            (["project", ""], (WORDS, ["new", "member"])),
+            (["project", ""], (WORDS, ["new", "repo"])),
             (["tmux", "o"], (WORDS, ["open"])),
             (["bogus", ""], (WORDS, [])),
             (["org", "bogus", "-"], (WORDS, [])),
@@ -239,8 +239,8 @@ class OrgValueTests(DiskCase):
             ["run", "--org", ""], ["org", "repo", "add", "--org", ""],
             ["org", "repo", "remove", "--org", ""], ["tmux", "open", "--org", ""],
             ["project", "new", "shop", "--org", ""],
-            ["project", "member", "add", "--org", ""],
-            ["project", "member", "remove", "--org", ""])]
+            ["project", "repo", "add", "--org", ""],
+            ["project", "repo", "remove", "--org", ""])]
             + [(["org", "show", "c"], ["corp"]), (["run", "--org=a"], ["--org=acme"])])
 
     def test_a_broken_org_file_still_names_its_org_but_an_invalid_name_none(self):
@@ -273,26 +273,26 @@ class OrgValueTests(DiskCase):
             (["project", "new", "shop", ""], []),
         ])
 
-    def test_project_member_offers_the_projects_and_the_repos_each_action_takes(self):
+    def test_project_repo_offers_the_projects_and_the_repos_each_action_takes(self):
         shop = self.path("shop")
         os.makedirs(shop)
         self.write("acme.yaml", "repos:\n  api: %s\n  web: %s\nprojects:\n"
                    "  shop:\n    root: %s\n    repos: [api]\n" % (self.api, self.path("web"), shop))
         self.chdir(shop)
         self.words([
-            (["project", "member", ""], ["add", "remove"]),
-            (["project", "member", "add", "--org", "acme", "--project", ""], ["shop"]),
-            (["project", "member", "add", "--project", ""], []),
-            (["project", "member", "add", ""], ["web"]),
-            (["project", "member", "remove", ""], ["api"]),
-            (["project", "member", "remove", "--org=acme", "--project", "shop", ""], ["api"]),
+            (["project", "repo", ""], ["add", "remove"]),
+            (["project", "repo", "add", "--org", "acme", "--project", ""], ["shop"]),
+            (["project", "repo", "add", "--project", ""], []),
+            (["project", "repo", "add", ""], ["web"]),
+            (["project", "repo", "remove", ""], ["api"]),
+            (["project", "repo", "remove", "--org=acme", "--project", "shop", ""], ["api"]),
         ])
-        for words in (["project", "member", "remove", "--project", "shop", ""],
-                      ["project", "member", "add", "--org", "acme", "--project", "nope", ""]):
+        for words in (["project", "repo", "remove", "--project", "shop", ""],
+                      ["project", "repo", "add", "--org", "acme", "--project", "nope", ""]):
             with self.subTest(words=words):
                 self.silent(*words)
         self.chdir(self.tmp)
-        self.silent("project", "member", "remove", "")
+        self.silent("project", "repo", "remove", "")
 
     def test_run_offers_the_runnable_tongs_of_the_layers_run_lists(self):
         self.words([
