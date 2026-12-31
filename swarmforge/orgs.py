@@ -35,9 +35,10 @@ It also states where each tong layer's directory defaults to, as the
 Makefile does.
 
 `create` writes a new file and never overwrites one. `add_repo` and
-`remove_repo` change one `repos` entry, and `add_project` adds one `projects`
-entry, keeping every other line of the file as written, since these files are
-edited by hand.
+`remove_repo` change one `repos` entry, `add_project` adds one `projects`
+entry, and `add_project_member` and `remove_project_member` change one line of
+a project's `repos`, keeping every other line of the file as written, since
+these files are edited by hand.
 """
 
 import collections
@@ -663,6 +664,61 @@ def check_add_project(env, org_name, name, root, repos):
     return edited
 
 
+def add_project_member(env, org_name, project, repo):
+    """Add `repo` to project `project`'s members once `check_add_project_member` allows it."""
+    _replace(*check_add_project_member(env, org_name, project, repo))
+
+
+def check_add_project_member(env, org_name, project, repo):
+    """The (file, text) `add_project_member` would write, `repo` last among the members.
+
+    Whatever loading would refuse with `repo` in the list is refused here, as
+    an OrgError, and nothing is written.
+    """
+    org, entry, key = _project_entry(env, org_name, project)
+    return _edited_members(org, project, key, entry.repos + (repo,),
+                           lambda lines, block: _add_lines(lines, block, ["- " + _quote(repo)]))
+
+
+def remove_project_member(env, org_name, project, repo):
+    """Drop `repo` from project `project`'s members once `check_remove_project_member` allows it.
+
+    Nothing on disk but the org file is touched.
+    """
+    _replace(*check_remove_project_member(env, org_name, project, repo))
+
+
+def check_remove_project_member(env, org_name, project, repo):
+    """The (file, text) `remove_project_member` would write.
+
+    A repo that is no member, and the last member, are refused as an
+    OrgError, and nothing is written.
+    """
+    org, entry, key = _project_entry(env, org_name, project)
+    if repo not in entry.repos:
+        raise OrgError("%s: %s does not list %s" % (org.file, key, repo))
+    if len(entry.repos) == 1:
+        raise OrgError("%s: %s is the only member of projects.%s, and a project "
+                       "needs at least one" % (org.file, repo, project))
+    return _edited_members(
+        org, project, key, tuple(member for member in entry.repos if member != repo),
+        lambda lines, block: _remove_line(lines, block, repo))
+
+
+def _project_entry(env, org_name, project):
+    """(org, its Project `project`, the key of its member list); OrgError when either is unknown."""
+    org = get(env, org_name)
+    entry = _require_listed(org.file, "project", org.projects, project)
+    return org, entry, "projects.%s.repos" % project
+
+
+def _edited_members(org, project, key, members, edit):
+    """`_edited` on project `project`'s member list `key`, expecting `members` after `edit`."""
+    entry = dataclasses.replace(org.projects[project], repos=members)
+    expected = dataclasses.replace(org, projects={**org.projects, project: entry})
+    return _edited(org, key, edit, expected)
+
+
 def create(env, name, root=None, data_dirs=(), repos=()):
     """Write org `name` as a new file and return its path.
 
@@ -754,29 +810,45 @@ def _indent(line):
 _Block = collections.namedtuple("_Block", "key start end indent")
 
 
-def _block(file, lines, key):
-    """The top-level `key:` block of `lines`, as a `_Block`.
+def _entry_name(line):
+    """The key a structural line opens, or the scalar a `- ` item holds; None for neither."""
+    stripped = line.strip()
+    if stripped.startswith("#"):
+        return None
+    if stripped.startswith("- "):
+        return yamlite.parse_scalar(yamlite.strip_inline_comment(stripped[2:]))
+    name, sep, _ = stripped.partition(":")
+    return name.strip() if sep else None
 
-    `lines[start]` is `key:`, `end` follows its last structural line, and
-    `indent` is its children's, 2 when it has none; `start` and `end` are None
-    when there is no such block. An inline value is refused.
+
+def _block(file, lines, key):
+    """The `key:` block of `lines`, `key` a dotted path from the top level, as a `_Block`.
+
+    `lines[start]` is the path's last key, `end` follows its last structural
+    line, and `indent` is its children's, two past its own when it has none;
+    `start` and `end` are None when there is no such block. An inline value
+    on any key of the path is refused.
     """
-    for start, line in enumerate(lines):
-        name, sep, rest = line.partition(":")
-        if line[:1] in ("", " ", "#") or not sep or name.strip() != key:
-            continue
-        if yamlite.strip_inline_comment(rest).strip():
+    start, end, indent = -1, len(lines), 0
+    names = key.split(".")
+    for depth, name in enumerate(names):
+        start = next((index for index in range(start + 1, end)
+                      if _indent(lines[index]) == indent
+                      and _entry_name(lines[index]) == name), None)
+        if start is None:
+            return _Block(name, None, None, indent + 2)
+        if yamlite.strip_inline_comment(lines[start].partition(":")[2]).strip():
             raise OrgError("%s: %s has an inline value; edit the file by hand"
-                           % (file, key))
-        end, indent = start + 1, None
-        for index in range(start + 1, len(lines)):
+                           % (file, ".".join(names[:depth + 1])))
+        own, last, indent = indent, start + 1, None
+        for index in range(start + 1, end):
             if yamlite.is_comment_or_blank(lines[index]):
                 continue
-            if _indent(lines[index]) == 0:
+            if _indent(lines[index]) <= own:
                 break
-            end, indent = index + 1, indent or _indent(lines[index])
-        return _Block(key, start, end, indent or 2)
-    return _Block(key, None, None, 2)
+            last, indent = index + 1, indent or _indent(lines[index])
+        end, indent = last, indent or own + 2
+    return _Block(name, start, end, indent)
 
 
 def _add_lines(lines, block, entry):
@@ -794,16 +866,15 @@ def _add_lines(lines, block, entry):
 
 
 def _remove_line(lines, block, name):
+    """Drop `block`'s child whose `_entry_name` is `name`."""
     for index in range(block.start + 1, block.end):
-        line = lines[index]
-        if (_indent(line) == block.indent and not yamlite.is_comment_or_blank(line)
-                and line.partition(":")[0].strip() == name):
+        if _indent(lines[index]) == block.indent and _entry_name(lines[index]) == name:
             del lines[index]
             return
 
 
 def _edited(org, key, edit, expected):
-    """`org`'s file after `edit(lines, block)` on its `key` block, keeping every other line.
+    """`org`'s file after `edit(lines, block)` on its `key` block (see `_block`), keeping every other line.
 
     Returns (real path, text) for `_replace`, once `_require_loads_as` passes
     it as the Org `expected`. The real path is a symlinked file's target.
