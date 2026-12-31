@@ -36,6 +36,7 @@ or not.
 """
 
 import collections
+import contextlib
 import os
 import re
 import shutil
@@ -231,6 +232,20 @@ def find_repository(path):
 def set_head(git_dir, branch):
     """Point HEAD at `branch`: the default branch a clone of this repo gets."""
     git(git_dir, "symbolic-ref", "HEAD", "refs/heads/%s" % branch)
+
+
+def clone_bare(git_dir, url, branch=None):
+    """Create `git_dir` as a bare repository fetched from `url`; return its default branch.
+
+    That is `branch`, or else origin's default, and HEAD names it.
+    `core.bare` is kept in the worktree config. No worktree is added.
+    """
+    init_bare(git_dir)
+    fetch_origin(git_dir, url)
+    default = branch or remote_default_branch(git_dir)
+    set_head(git_dir, default)
+    make_bare_by_worktree_config(git_dir)
+    return default
 
 
 def make_bare_by_worktree_config(git_dir):
@@ -436,6 +451,17 @@ def _release(dest, claimed):
             return
 
 
+@contextlib.contextmanager
+def _building(dest):
+    """`_claim` `dest` for the build run inside, and `_release` it should the build raise."""
+    claimed = _claim(dest)
+    try:
+        yield
+    except BaseException:
+        _release(dest, claimed)
+        raise
+
+
 def clone(url, dest, branch=None, warn=None):
     """Build the layout at `dest` from `url`, returning the worktree path.
 
@@ -444,21 +470,13 @@ def clone(url, dest, branch=None, warn=None):
     `warn` hears when it cannot.
     """
     dest = os.path.abspath(dest)
-    claimed = _claim(dest)
-    try:
+    with _building(dest):
         git_dir = os.path.join(dest, ".git")
-        init_bare(git_dir)
-        fetch_origin(git_dir, url)
-        default = branch or remote_default_branch(git_dir)
-        set_head(git_dir, default)
-        make_bare_by_worktree_config(git_dir)
+        default = clone_bare(git_dir, url, branch)
         path = os.path.join(dest, default)
         add_worktree(git_dir, default, path, start="origin/%s" % default)
         add_plan(dest, warn)
         return path
-    except BaseException:
-        _release(dest, claimed)
-        raise
 
 
 def init(dest, branch=None, warn=None):
@@ -469,8 +487,7 @@ def init(dest, branch=None, warn=None):
     `dest/plan` and `warn` are as for `clone`.
     """
     dest = os.path.abspath(dest)
-    claimed = _claim(dest)
-    try:
+    with _building(dest):
         git_dir = os.path.join(dest, ".git")
         init_bare(git_dir, initial_branch=branch)
         default = branch or local_default_branch(git_dir)
@@ -479,6 +496,3 @@ def init(dest, branch=None, warn=None):
         add_worktree(git_dir, default, path, orphan=True)
         add_plan(dest, warn)
         return path
-    except BaseException:
-        _release(dest, claimed)
-        raise
