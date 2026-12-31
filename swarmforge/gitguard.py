@@ -110,13 +110,14 @@ workspace. Anything else there once it is created -- a gitfile, a directory,
 a symlink, an empty file with a second, writable name -- could, so the guard
 refuses it, printing nothing and exiting 1.
 
-`--project ROOT`, with ROOT the workspace and no `--repo`, says the workspace
-is a project root, which no `.git` marks, so only the caller can tell. It is
-a view as `project_layout` gives it, reported `ro` and read as no
-repository, not even one above it. The guard
+`--project ROOT` says the workspace is part of the project rooted at ROOT,
+which no `.git` marks, so only the caller can tell. Without `--repo`, ROOT is
+the workspace: the project root, a view as `project_layout` gives it,
+reported `ro` and read as no repository, not even one above it. The guard
 emits only `plan/`, read-write at `<target>/plan` with the checkout guard;
 every `<repo>.git` and workspace beneath the view, including those the host
-adds later, is the view's to keep read-only.
+adds later, is the view's to keep read-only. With `--repo`, ROOT is a
+directory above the workspace, and its plan is the one `--plan-at` mounts.
 
 `--plan-at` mounts the plan repository `layout_plan` finds read-write at that
 container path, with the same guard. At the root that is a second place the
@@ -240,13 +241,20 @@ def repo_checkout(workspace, value):
 def project_root(workspace, value, repos):
     """The resolved `--project` root, else a UsageError.
 
-    It must be `workspace` itself, and `repos` empty.
+    It must be `workspace` itself without `repos`, and a directory above it with.
     """
     root = os.path.realpath(value) if value else None
-    if root and not repos and os.path.realpath(workspace) == root:
+    workspace = os.path.realpath(workspace)
+    if repos:
+        holds = root and is_inside(workspace, root)
+        place = "a directory above"
+    else:
+        holds = root == workspace
+        place = "the directory of"
+    if holds:
         return root
-    raise UsageError("--project %s is not the directory of the workspace %s, "
-                     "given without --repo" % (value, workspace))
+    raise UsageError("--project %s is not %s the workspace %s"
+                     % (value, place, workspace))
 
 
 def parse_args(argv):
@@ -1030,7 +1038,9 @@ def build_mounts(workspace, targets, warn=None, worktree_at=None,
     `repos`, as `repo_checkout` gives them, are guarded in place of
     `workspace`, which gets `root_placeholder`.
 
-    `project` is a root `project_root` accepts, whose layout is `project_layout`.
+    `project` is a root `project_root` accepts: the workspace's layout is
+    `project_layout` without `repos`, and with them `plan_at` takes the plan
+    from `project_layout(project)`.
     """
     report = warn or (lambda message: None)
     reported = set()
@@ -1153,7 +1163,8 @@ def build_mounts(workspace, targets, warn=None, worktree_at=None,
         add_plan_mounts(specs, layout.repository,
                         [os.path.join(target, PLAN) for target in targets], warn)
     if plan_at:
-        plan_repo = layout_plan(layout, common, warn)
+        plan_layout = project_layout(project, warn) if project and repos else layout
+        plan_repo = layout_plan(plan_layout, common, warn)
         if plan_repo and plan_at_free(plan_at, list(targets) + list(specs), warn):
             add_plan_mounts(specs, plan_repo, [plan_at], warn)
     return list(specs.values())

@@ -198,6 +198,15 @@ class CommandLine(ProjectWorkspaceCase):
             self.assertEqual((code, out), (2, ""), argv)
             self.assertIn("--project", err)
 
+    def test_a_project_reaches_the_guard_after_a_rw_mode_line(self):
+        code, out, _ = self.main(
+            "--view-mode", "--worktree-at", "/workspace", "--plan-at", PLAN_AT,
+            "--project", self.shop, "--repo", "api=%s/api" % self.ws,
+            "--repo", "web=%s/web" % self.ws)
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines(), ["rw"] + self.mounts(
+            plan_at=PLAN_AT, project=self.shop))
+
 
 class ProjectRoot(ProjectWorkspaceCase):
     def root_mounts(self, plan_at=None):
@@ -259,6 +268,32 @@ class ProjectRoot(ProjectWorkspaceCase):
         self.assert_view_mode_ro()
         shutil.rmtree(self.plan)
         self.assert_view_mode_ro()
+
+
+class PlanAtInAWorkspace(ProjectWorkspaceCase):
+    def plan_at(self, plan_at=PLAN_AT):
+        self.warnings = []
+        return self.mounts(warn=self.warnings.append, plan_at=plan_at, project=self.shop)
+
+    def test_the_projects_plan_is_mounted_with_its_guard(self):
+        self.assertEqual(self.plan_at(), self.mounts() + plan_mounts(self.plan, [PLAN_AT]))
+
+    def test_a_repos_worktree_in_plan_refuses_it(self):
+        nested = self.nest_in_plan()
+        self.assertEqual(self.plan_at(), self.mounts())
+        self.assertIn("%s is a worktree checked out in %s" % (nested, self.plan),
+                      "\n".join(self.warnings))
+
+    def test_a_path_overlapping_another_mount_is_refused(self):
+        for plan_at in ("/workspace/plan", os.path.join(self.shop, "api.git")):
+            with self.subTest(plan_at=plan_at):
+                self.assertEqual(self.plan_at(plan_at), self.mounts())
+                self.assertIn("%s overlaps" % plan_at, "\n".join(self.warnings))
+
+    def test_a_missing_plan_is_reported(self):
+        shutil.rmtree(self.plan)
+        self.assertEqual(self.plan_at(), self.mounts())
+        self.assertIn("%s does not exist" % self.plan, "\n".join(self.warnings))
 
 
 if __name__ == "__main__":
