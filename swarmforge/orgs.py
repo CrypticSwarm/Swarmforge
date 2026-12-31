@@ -145,7 +145,7 @@ def tong_layer_dirs(env, org_root, checkout, workspace):
     The layers are those `swarmforge.tongs.LAYERS` names, filtered as the
     Makefile's launch passes them: user, org and repo only when their
     directory is set and exists, the workspace layer always. `workspace` is
-    the checkout's top level, as the Makefile's `git rev-parse --show-toplevel`.
+    the root `swarmforge.workspace.resolve` gives.
     """
     trusted = (
         ("user", tongs_dir(user_assets_dir(env))),
