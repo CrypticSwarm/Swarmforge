@@ -71,8 +71,12 @@ class LayoutCase(BaseLayoutCase):
         worktree = os.path.join(dest, default)
         self.assertTrue(os.path.isdir(git_dir))
         self.assertTrue(os.path.isdir(worktree))
-        self.assertTrue(self.is_bare(git_dir))
         self.assertFalse(self.is_bare(worktree))
+        self.assert_bare_git_dir(git_dir, default)
+
+    def assert_bare_git_dir(self, git_dir, default):
+        """A bare `git_dir` whose HEAD names `default`, bare by its worktree config."""
+        self.assertTrue(self.is_bare(git_dir))
         self.assertEqual(git(git_dir, "symbolic-ref", "HEAD"),
                          "refs/heads/%s" % default)
         # core.bare moved, not copied: under the extension the shared config makes worktrees bare.
@@ -463,6 +467,62 @@ class Plan(LayoutCase):
                     with self.assertRaises(worktrees.GitError):
                         build(dest)
                 self.assertFalse(os.path.lexists(dest))
+
+
+class BuildProject(LayoutCase):
+    """Members api, on main, and web, on trunk, laid out at `work/`."""
+
+    def setUp(self):
+        super().setUp()
+        self.urls = {"api": self.origin(name="api"),
+                     "web": self.origin(default="trunk", others=(), name="web")}
+        self.dest = self.path("work")
+
+    def build(self, members):
+        with quiet():
+            worktrees.build_project(self.dest, members)
+
+    def test_each_member_is_a_bare_clone_with_no_worktree_beside_plan(self):
+        self.build(sorted(self.urls.items()))
+        self.assertEqual(sorted(os.listdir(self.dest)), ["api.git", "plan", "web.git"])
+        for name, default in (("api", "main"), ("web", "trunk")):
+            with self.subTest(member=name):
+                git_dir = os.path.join(self.dest, name + ".git")
+                self.assert_bare_git_dir(git_dir, default)
+                config = os.path.join(git_dir, "config")
+                self.assertEqual(config_value(config, "gc.worktreePruneExpire"), "never")
+                self.assertEqual(config_value(config, "remote.origin.url"), self.urls[name])
+                self.assertEqual(git(git_dir, "rev-parse", "origin/" + default),
+                                 git(self.urls[name], "rev-parse", default))
+                self.assertEqual(len(worktrees.list_worktrees(git_dir)), 1)
+        plan = os.path.join(self.dest, gitguard.PLAN)
+        self.assertEqual(git(plan, "rev-parse", "--show-toplevel"), plan)
+
+    def test_a_failing_later_member_removes_everything(self):
+        with self.assertRaises(worktrees.GitError):
+            self.build([("api", self.urls["api"]), ("web", self.path("nowhere"))])
+        self.assertFalse(os.path.lexists(self.dest))
+
+    def test_an_existing_destination_is_refused_and_left_alone(self):
+        os.makedirs(self.dest)
+        with self.assertRaisesRegex(worktrees.LayoutError, "already exists"):
+            self.build(sorted(self.urls.items()))
+        self.assertEqual(os.listdir(self.dest), [])
+
+
+class OriginUrl(LayoutCase):
+    def test_the_url_is_read_as_configured_from_any_checkout(self):
+        url = self.origin()
+        self.clone(url, self.path("repo"))
+        for path in (self.path("repo"), self.path("repo", "main")):
+            with self.subTest(path=path):
+                self.assertEqual(worktrees.origin_url(path), url)
+
+    def test_no_origin_or_no_repository_is_none(self):
+        os.makedirs(self.path("plain"))
+        for path in (self.origin(), self.path("plain"), self.path("missing")):
+            with self.subTest(path=path):
+                self.assertIsNone(worktrees.origin_url(path))
 
 
 class WorktreeNames(LayoutCase):
