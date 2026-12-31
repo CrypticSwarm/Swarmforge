@@ -109,6 +109,19 @@ class LayoutCase(unittest.TestCase):
             _drop_plan(dest)
         return path
 
+    def assert_plan_guarded_at(self, specs, plan, container):
+        """`specs` mount `plan` writable at `container`, its config and hooks read-only."""
+        self.assertIn("%s:%s" % (plan, container), specs)
+        for name in ("config", "hooks"):
+            self.assertIn("%s/.git/%s:%s/.git/%s:ro"
+                          % (plan, name, container, name), specs)
+
+
+def plan_mounts(plan, containers):
+    """What the guard adds for `plan` at `containers`: a bind at each, then its checkout guard."""
+    return (["%s:%s" % (plan, container) for container in containers]
+            + gitguard.build_mounts(plan, list(containers)))
+
 
 def _drop_plan(dest):
     """Remove the `plan` repository the build added at `dest`.
