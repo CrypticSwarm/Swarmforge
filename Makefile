@@ -116,7 +116,7 @@ TONGS_LAYER_ARGS = \
 define run_agent_container
 	@docker rm -f "$(1)" >/dev/null 2>&1 || true
 	@set -euo pipefail; \
-	workspace_root="$$(git -C "$(WORKSPACE_DIR)" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$(WORKSPACE_DIR)")"; \
+	workspace_root="$$($(PYTHON) "$(SWARMFORGE_DIR)/bin/workspace" "$(WORKSPACE_DIR)")"; \
 	if [ -f "$(GITCONFIG_FILE)" ]; then \
 		gitconfig_mount=(-v "$(GITCONFIG_FILE)":$(ANVIL_HOME)/.gitconfig:ro); \
 	else \

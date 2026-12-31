@@ -539,6 +539,21 @@ def layout_of(workspace, common, warn):
     return Layout(workspace, plan_repository(workspace, common, warn), True)
 
 
+def discard(message):
+    """A `warn` that drops what it is given."""
+
+
+def layout_with_common_dir(workspace, warn=None):
+    """`(workspace_layout(workspace), its common git dir or None)`.
+
+    Both `common_git_dir` and `layout_of` report to `warn`.
+    """
+    report = warn or discard
+    workspace = os.path.realpath(workspace)
+    common = common_git_dir(workspace, report)
+    return layout_of(workspace, common, report), common
+
+
 def workspace_layout(workspace, warn=None):
     """`workspace`'s view, its writable repository or None, and the view's mode.
 
@@ -547,23 +562,30 @@ def workspace_layout(workspace, warn=None):
     is the whole layout, read-only, and the repository is `plan/` when that
     is a repository of its own.
     """
-    report = warn or (lambda message: None)
-    workspace = os.path.realpath(workspace)
-    return layout_of(workspace, common_git_dir(workspace, report), report)
+    return layout_with_common_dir(workspace, warn)[0]
+
+
+def common_dir_layout(common, warn):
+    """`layout_of` the directory holding `common`, the layout root it may be.
+
+    Read-only when `common` is a clone layout's, so every worktree of that
+    layout finds the same layout root.
+    """
+    return layout_of(os.path.dirname(common), common, warn)
 
 
 def layout_plan(layout, common, warn):
     """The plan repository of the clone layout a workspace is part of, or None.
 
     `layout` is `layout_of` the workspace and `common`, its common git dir. The
-    layout root is the directory holding `common`, so a linked worktree and the
-    root itself find the same `plan/`; at the root, `layout` already answers.
+    layout root is `common_dir_layout`'s, so a linked worktree and the root
+    itself find the same `plan/`; at the root, `layout` already answers.
     Outside a clone layout, or when `plan/` is missing or not a repository of
     its own, the reason goes to `warn`.
     """
     workspace = layout.view
     if common and not layout.view_read_only:
-        layout = layout_of(os.path.dirname(common), common, warn)
+        layout = common_dir_layout(common, warn)
     if not layout.view_read_only:
         warn("%s is not part of a clone layout; there is no plan repository "
              "to mount" % workspace)

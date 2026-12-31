@@ -22,6 +22,7 @@ from swarmforge.tongs.secrets import (
     UnmappedSecretError, find_secret_refs, load_secret_providers,
     secret_provider_command,
 )
+from swarmforge.workspace import resolve as resolve_workspace
 
 
 STATUS_ICONS = {"PASS": "✅", "WARN": "⚠️", "FAIL": "❌", "SKIP": "⏭️"}
@@ -276,8 +277,7 @@ def inspect(checkout, project, harnesses, org=None):
                    "Use setup's optional smoke test to check the project mount on the selected daemon.")
     if not all(tools[name] for name in ("make", "git", "bash")) or not python_ok:
         return report
-    root = probe(["git", "-C", str(project), "rev-parse", "--show-toplevel"])
-    workspace = root.stdout.strip() if root.returncode == 0 else str(project)
+    workspace = resolve_workspace(str(project)).root
     report.workspace = workspace
     report.add("project", "PASS", workspace)
     resolution = org_check(report, project, org)

@@ -20,7 +20,7 @@ import os
 import sys
 import uuid
 
-from swarmforge import orgs, tongs, worktrees
+from swarmforge import orgs, tongs
 from swarmforge.anvil import (
     ApprovalDenied,
     DockerCLI,
@@ -33,6 +33,7 @@ from swarmforge.anvil import (
     run_trapped,
     session_repository,
 )
+from swarmforge.workspace import resolve as resolve_workspace
 
 from .args import configure_no_prompt, configure_org
 
@@ -48,21 +49,13 @@ def configure(parser):
                         help="Arguments for the tong")
 
 
-def top_level(cwd):
-    """`cwd`'s checkout top level, as `git rev-parse --show-toplevel`; else `cwd`."""
-    try:
-        return worktrees.git(cwd, "rev-parse", "--show-toplevel",
-                             capture=True, quiet=True)
-    except worktrees.GitError:
-        return cwd
-
-
 def layer_dirs(cwd, env, checkout, org=None):
     """`(workspace, [(layer, directory), ...])` for a launch from `cwd`.
 
-    The workspace is `cwd`'s top level; the org is resolved as `launch` does.
+    The workspace is the root `swarmforge.workspace` resolves for `cwd`; the
+    org is resolved as `launch` does.
     """
-    workspace = top_level(cwd)
+    workspace = resolve_workspace(cwd).root
     root = orgs.org_root(orgs.resolve(cwd, env, name=org), env)
     return workspace, orgs.tong_layer_dirs(env, root, checkout, workspace)
 
