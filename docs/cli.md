@@ -216,7 +216,7 @@ Each `<repo>.git` is made as `clone` makes `repo/.git`: fetched from the `origin
 It shares no objects with that checkout.
 `plan/` is made as `clone` makes it.
 
-These are refused before anything is made: a `DIR` that exists, a member whose checkout is missing or has no `origin`, and anything [ORG's file would refuse](orgs.md#projects) with the project in it.
+These are refused before anything is made: a `DIR` that exists, a `REPO` whose checkout is missing or has no `origin`, and anything [ORG's file would refuse](orgs.md#projects) with the project in it.
 If a clone fails, `DIR` is removed and the org file is left as it was; it is written last, keeping its comments.
 
 ## Shell completion

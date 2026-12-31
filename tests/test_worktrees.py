@@ -470,7 +470,7 @@ class Plan(LayoutCase):
 
 
 class BuildProject(LayoutCase):
-    """Members api, on main, and web, on trunk, laid out at `work/`."""
+    """Repos api, on main, and web, on trunk, laid out at `work/`."""
 
     def setUp(self):
         super().setUp()
@@ -478,15 +478,15 @@ class BuildProject(LayoutCase):
                      "web": self.origin(default="trunk", others=(), name="web")}
         self.dest = self.path("work")
 
-    def build(self, members):
+    def build(self, repos):
         with quiet():
-            worktrees.build_project(self.dest, members)
+            worktrees.build_project(self.dest, repos)
 
-    def test_each_member_is_a_bare_clone_with_no_worktree_beside_plan(self):
+    def test_each_repo_is_a_bare_clone_with_no_worktree_beside_plan(self):
         self.build(sorted(self.urls.items()))
         self.assertEqual(sorted(os.listdir(self.dest)), ["api.git", "plan", "web.git"])
         for name, default in (("api", "main"), ("web", "trunk")):
-            with self.subTest(member=name):
+            with self.subTest(repo=name):
                 git_dir = os.path.join(self.dest, name + ".git")
                 self.assert_bare_git_dir(git_dir, default)
                 config = os.path.join(git_dir, "config")
@@ -498,7 +498,7 @@ class BuildProject(LayoutCase):
         plan = os.path.join(self.dest, gitguard.PLAN)
         self.assertEqual(git(plan, "rev-parse", "--show-toplevel"), plan)
 
-    def test_a_failing_later_member_removes_everything(self):
+    def test_a_failing_later_repo_removes_everything(self):
         with self.assertRaises(worktrees.GitError):
             self.build([("api", self.urls["api"]), ("web", self.path("nowhere"))])
         self.assertFalse(os.path.lexists(self.dest))

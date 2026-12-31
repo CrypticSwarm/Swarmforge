@@ -103,7 +103,7 @@ swarmforge org repo remove --org acme api  # by name, from anywhere
 ## Projects
 
 A project is a set of the org's repos worked on together, laid out under one root directory.
-`projects` maps a name to that root and its member repos, in order:
+`projects` maps a name to that root and its repos, in order:
 
 ```yaml
 repos:
@@ -112,7 +112,7 @@ repos:
 projects:
   storefront:
     root: ~/code/acme/storefront
-    repos: [api, web]                # or one `- api` line per member
+    repos: [api, web]                # or one `- api` line per repo
 ```
 
 [`swarmforge project new`](cli.md#creating-a-project) lays a project out and adds its entry; you can also add one to the file by hand.

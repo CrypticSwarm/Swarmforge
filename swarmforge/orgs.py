@@ -15,7 +15,7 @@ An org is one YAML file, `$SWARMFORGE_USER_ASSETS_DIR/orgs/<name>.yaml` (or
     projects:                           # repos worked on together
       storefront:
         root: ~/code/acme/storefront    # the project's layout root
-        repos: [api, web]               # members, repos the org lists
+        repos: [api, web]               # its repos, ones the org lists
 
 Every key is optional and any other is refused. A harness accepts the keys its
 spec's `org_settings` declares; one its `removed_org_settings` names is refused
@@ -36,7 +36,7 @@ Makefile does.
 
 `create` writes a new file and never overwrites one. `add_repo` and
 `remove_repo` change one `repos` entry, `add_project` adds one `projects`
-entry, and `add_project_member` and `remove_project_member` change one line of
+entry, and `add_project_repo` and `remove_project_repo` change one line of
 a project's `repos`, keeping every other line of the file as written, since
 these files are edited by hand.
 """
@@ -70,7 +70,7 @@ class OrgError(ValueError):
 
 @dataclasses.dataclass(frozen=True)
 class Project:
-    """One project of an org: its absolute layout root and member repo names, in order."""
+    """One project of an org: its absolute layout root and its repos' names, in order."""
 
     root: str
     repos: tuple
@@ -295,15 +295,15 @@ def _projects(file, projects, repos):
         entry = _map(file, key, entry)
         _require_known(file, key + ": ", entry, PROJECT_KEYS)
         root = _path(file, key + ".root", entry.get("root"))
-        members = entry.get("repos")
-        if not isinstance(members, list) or not members:
+        listed = entry.get("repos")
+        if not isinstance(listed, list) or not listed:
             raise OrgError("%s: %s.repos must be a non-empty list of repo names"
                            % (file, key))
-        for member in members:
-            _require_listed("%s: %s.repos" % (file, key), "repo", repos, member)
-            if members.count(member) > 1:
-                raise OrgError("%s: %s.repos lists %s twice" % (file, key, member))
-        out[name] = Project(root, tuple(members))
+        for repo in listed:
+            _require_listed("%s: %s.repos" % (file, key), "repo", repos, repo)
+            if listed.count(repo) > 1:
+                raise OrgError("%s: %s.repos lists %s twice" % (file, key, repo))
+        out[name] = Project(root, tuple(listed))
     return out
 
 
@@ -643,8 +643,8 @@ def add_project(env, org_name, name, root, repos):
 def check_add_project(env, org_name, name, root, repos):
     """The (file, text) `add_project` would write for project `name`.
 
-    `root` is written as given and need not exist yet; `repos` are the member
-    names, in order, written one per line. Whatever `load_all` would refuse
+    `root` is written as given and need not exist yet; `repos` are the
+    project's repo names, in order, written one per line. Whatever `load_all` would refuse
     with the project in place is refused here, as an OrgError, and nothing
     is written.
     """
@@ -664,57 +664,57 @@ def check_add_project(env, org_name, name, root, repos):
     return edited
 
 
-def add_project_member(env, org_name, project, repo):
-    """Add `repo` to project `project`'s members once `check_add_project_member` allows it."""
-    _replace(*check_add_project_member(env, org_name, project, repo))
+def add_project_repo(env, org_name, project, repo):
+    """Add `repo` to project `project`'s repos once `check_add_project_repo` allows it."""
+    _replace(*check_add_project_repo(env, org_name, project, repo))
 
 
-def check_add_project_member(env, org_name, project, repo):
-    """The (file, text) `add_project_member` would write, `repo` last among the members.
+def check_add_project_repo(env, org_name, project, repo):
+    """The (file, text) `add_project_repo` would write, `repo` last among the project's repos.
 
     Whatever loading would refuse with `repo` in the list is refused here, as
     an OrgError, and nothing is written.
     """
     org, entry, key = _project_entry(env, org_name, project)
-    return _edited_members(org, project, key, entry.repos + (repo,),
-                           lambda lines, block: _add_lines(lines, block, ["- " + _quote(repo)]))
+    return _edited_project_repos(org, project, key, entry.repos + (repo,),
+                                 lambda lines, block: _add_lines(lines, block, ["- " + _quote(repo)]))
 
 
-def remove_project_member(env, org_name, project, repo):
-    """Drop `repo` from project `project`'s members once `check_remove_project_member` allows it.
+def remove_project_repo(env, org_name, project, repo):
+    """Drop `repo` from project `project`'s repos once `check_remove_project_repo` allows it.
 
     Nothing on disk but the org file is touched.
     """
-    _replace(*check_remove_project_member(env, org_name, project, repo))
+    _replace(*check_remove_project_repo(env, org_name, project, repo))
 
 
-def check_remove_project_member(env, org_name, project, repo):
-    """The (file, text) `remove_project_member` would write.
+def check_remove_project_repo(env, org_name, project, repo):
+    """The (file, text) `remove_project_repo` would write.
 
-    A repo that is no member, and the last member, are refused as an
+    A repo the project does not list, and its last repo, are refused as an
     OrgError, and nothing is written.
     """
     org, entry, key = _project_entry(env, org_name, project)
     if repo not in entry.repos:
         raise OrgError("%s: %s does not list %s" % (org.file, key, repo))
     if len(entry.repos) == 1:
-        raise OrgError("%s: %s is the only member of projects.%s, and a project "
-                       "needs at least one" % (org.file, repo, project))
-    return _edited_members(
-        org, project, key, tuple(member for member in entry.repos if member != repo),
+        raise OrgError("%s: %s is the only repo of projects.%s, and a project "
+                       "needs at least one repo" % (org.file, repo, project))
+    return _edited_project_repos(
+        org, project, key, tuple(listed for listed in entry.repos if listed != repo),
         lambda lines, block: _remove_line(lines, block, repo))
 
 
 def _project_entry(env, org_name, project):
-    """(org, its Project `project`, the key of its member list); OrgError when either is unknown."""
+    """(org, its Project `project`, the key of its repo list); OrgError when either is unknown."""
     org = get(env, org_name)
     entry = _require_listed(org.file, "project", org.projects, project)
     return org, entry, "projects.%s.repos" % project
 
 
-def _edited_members(org, project, key, members, edit):
-    """`_edited` on project `project`'s member list `key`, expecting `members` after `edit`."""
-    entry = dataclasses.replace(org.projects[project], repos=members)
+def _edited_project_repos(org, project, key, repos, edit):
+    """`_edited` on project `project`'s repo list `key`, expecting `repos` after `edit`."""
+    entry = dataclasses.replace(org.projects[project], repos=repos)
     expected = dataclasses.replace(org, projects={**org.projects, project: entry})
     return _edited(org, key, edit, expected)
 

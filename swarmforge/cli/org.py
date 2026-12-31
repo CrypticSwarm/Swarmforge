@@ -43,7 +43,7 @@ Print an org's file, settings, repos and projects.
 
 Each repo is printed as NAME  PATH, marked (missing) when PATH does not exist
 and (not a repository) when it is no repository's root or worktree. Each
-project is printed as NAME  ROOT  REPOS, its members comma-joined, marked
+project is printed as NAME  ROOT  REPOS, its repos comma-joined, marked
 (missing) when ROOT does not exist.
 """
 
