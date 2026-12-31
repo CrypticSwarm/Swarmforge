@@ -608,9 +608,11 @@ def check_add_repo(env, org_name, name, root, hint=""):
     and nothing is written; `root` need not exist yet. See `check_new_repo`.
     """
     org = check_new_repo(env, org_name, name, root, hint)
-    entry = "%s: %s" % (name, _quote(root))
-    return _edited(org, lambda lines, block: _add_line(lines, block, entry),
-                   {**org.repos, name: os.path.normpath(root)})
+    entry = ["%s: %s" % (name, _quote(root))]
+    expected = dataclasses.replace(
+        org, repos={**org.repos, name: os.path.normpath(root)})
+    return _edited(org, "repos",
+                   lambda lines, block: _add_lines(lines, block, entry), expected)
 
 
 def remove_repo(env, org_name, repo_name):
@@ -624,10 +626,10 @@ def remove_repo(env, org_name, repo_name):
         if repo_name in entry.repos:
             raise OrgError("%s: projects.%s lists repo %s; drop it there first"
                            % (org.file, project, repo_name))
-    expected = {name: path for name, path in org.repos.items()
-                if name != repo_name}
+    expected = dataclasses.replace(org, repos={
+        name: path for name, path in org.repos.items() if name != repo_name})
     _replace(*_edited(
-        org, lambda lines, block: _remove_line(lines, block, repo_name),
+        org, "repos", lambda lines, block: _remove_line(lines, block, repo_name),
         expected))
 
 
@@ -665,8 +667,7 @@ def create(env, name, root=None, data_dirs=(), repos=()):
         _check_repo(org, listing, repo_name, repo_root, hint)
         org.repos[repo_name] = os.path.normpath(repo_root)
     text = _text(org)
-    if not _loads_as(org, text):
-        raise OrgError("%s: could not write the org safely" % file)
+    _require_loads_as(org, text, "write the org")
     try:
         for settings in org.harnesses.values():
             os.makedirs(settings["data_dir"], exist_ok=True)
@@ -720,19 +721,23 @@ def _indent(line):
     return len(line) - len(line.lstrip(" "))
 
 
-def _repos_block(file, lines):
-    """(start, end, indent) of the top-level `repos:` block, or None.
+_Block = collections.namedtuple("_Block", "key start end indent")
 
-    `lines[start]` is `repos:`, `end` follows its last structural line, and
-    `indent` is its children's, 2 when it has none. An inline value is refused.
+
+def _block(file, lines, key):
+    """The top-level `key:` block of `lines`, as a `_Block`.
+
+    `lines[start]` is `key:`, `end` follows its last structural line, and
+    `indent` is its children's, 2 when it has none; `start` and `end` are None
+    when there is no such block. An inline value is refused.
     """
     for start, line in enumerate(lines):
-        key, sep, rest = line.partition(":")
-        if line[:1] in ("", " ", "#") or not sep or key.strip() != "repos":
+        name, sep, rest = line.partition(":")
+        if line[:1] in ("", " ", "#") or not sep or name.strip() != key:
             continue
         if yamlite.strip_inline_comment(rest).strip():
-            raise OrgError("%s: repos has an inline value; edit the file by hand"
-                           % file)
+            raise OrgError("%s: %s has an inline value; edit the file by hand"
+                           % (file, key))
         end, indent = start + 1, None
         for index in range(start + 1, len(lines)):
             if yamlite.is_comment_or_blank(lines[index]):
@@ -740,36 +745,38 @@ def _repos_block(file, lines):
             if _indent(lines[index]) == 0:
                 break
             end, indent = index + 1, indent or _indent(lines[index])
-        return start, end, indent or 2
-    return None
+        return _Block(key, start, end, indent or 2)
+    return _Block(key, None, None, 2)
 
 
-def _add_line(lines, block, entry):
-    if block is None:
+def _add_lines(lines, block, entry):
+    """Put the lines `entry` after `block`'s children, indented as `block`'s children are.
+
+    A missing block is appended to the file, holding only `entry`.
+    """
+    indented = [" " * block.indent + line for line in entry]
+    if block.start is None:
         if lines[-1]:
             lines.append("")
-        lines[-1:] = ["repos:", "  " + entry, ""]
+        lines[-1:] = [block.key + ":"] + indented + [""]
     else:
-        _, end, indent = block
-        lines.insert(end, " " * indent + entry)
+        lines[block.end:block.end] = indented
 
 
 def _remove_line(lines, block, name):
-    start, end, indent = block
-    for index in range(start + 1, end):
+    for index in range(block.start + 1, block.end):
         line = lines[index]
-        if (_indent(line) == indent and not yamlite.is_comment_or_blank(line)
+        if (_indent(line) == block.indent and not yamlite.is_comment_or_blank(line)
                 and line.partition(":")[0].strip() == name):
             del lines[index]
             return
 
 
-def _edited(org, edit, expected):
-    """`org`'s file after `edit(lines, block)`, keeping every other line.
+def _edited(org, key, edit, expected):
+    """`org`'s file after `edit(lines, block)` on its `key` block, keeping every other line.
 
-    Returns (real path, text) for `_replace`, only when the text loads as `org`
-    with repos `expected`; any other reading is an OrgError. The real path is
-    a symlinked file's target.
+    Returns (real path, text) for `_replace`, once `_require_loads_as` passes
+    it as the Org `expected`. The real path is a symlinked file's target.
     """
     real = os.path.realpath(org.file)
     try:
@@ -777,20 +784,20 @@ def _edited(org, edit, expected):
             lines = handle.read().split("\n")
     except (OSError, ValueError) as exc:
         raise OrgError("%s: %s" % (org.file, exc))
-    edit(lines, _repos_block(org.file, lines))
+    edit(lines, _block(org.file, lines, key))
     text = "\n".join(lines)
-    if not _loads_as(dataclasses.replace(org, repos=expected), text):
-        raise OrgError("%s: could not edit repos safely; edit the file by hand"
-                       % org.file)
+    _require_loads_as(expected, text, "edit " + key, "; edit the file by hand")
     return real, text
 
 
-def _loads_as(org, text):
-    """Whether `text` loads as exactly `org`, checked before any write."""
-    try:
-        return _parse(org.name, org.file, text) == org
-    except OrgError:
-        return False
+def _require_loads_as(org, text, action, hint=""):
+    """Refuse `text` unless it loads as exactly `org`, checked before any write.
+
+    A refusal loading makes is raised as it is; any other reading is an
+    OrgError that could not `action` safely, with `hint` appended.
+    """
+    if _parse(org.name, org.file, text) != org:
+        raise OrgError("%s: could not %s safely%s" % (org.file, action, hint))
 
 
 def _replace(file, text):

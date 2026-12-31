@@ -612,7 +612,7 @@ class AddRepoTests(EditCase):
 
     def test_an_edit_that_misreads_the_file_is_not_written(self):
         file = self.write("acme.yaml", "repos:\n  web: /w\n")
-        with mock.patch.object(orgs, "_add_line", lambda lines, block, entry: None):
+        with mock.patch.object(orgs, "_add_lines", lambda lines, block, entry: None):
             self.assertRefused(lambda: orgs.add_repo(self.env, "acme", self.root),
                                "could not edit repos safely", file)
 
