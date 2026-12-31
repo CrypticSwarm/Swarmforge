@@ -372,6 +372,12 @@ class LinkedWorktree(GuardCase):
             self.worktree)
         self.common = os.path.join(self.repo_path, ".git")
 
+    def test_a_workspace_inside_its_common_dir_anchors_the_dirs_above_it(self):
+        worktrees = os.path.join(self.common, "worktrees")
+        mounts = self.mounts(os.path.join(worktrees, "wt"))
+        anchor = mounts.index("%s:%s" % (worktrees, worktrees))
+        self.assertEqual(mounts[anchor + 1], "%s/wt:/workspace" % worktrees)
+
     def test_common_dir_is_guarded_at_its_own_host_path(self):
         mounts = self.mounts(self.worktree)
         self.assertIn("%s:%s" % (self.common, self.common), mounts)

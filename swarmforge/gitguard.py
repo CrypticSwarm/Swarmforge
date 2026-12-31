@@ -738,6 +738,36 @@ def write_gitdir_record(path, container_checkout, warn):
     return True
 
 
+# The container's mounts: `workspace` at each target, each `outside` at its own path.
+Reach = collections.namedtuple("Reach", "workspace targets outside")
+
+
+def mount_root(reach, host):
+    """The workspace if `host` is below it, else the `outside` dir at or above `host`, or None."""
+    if is_inside(host, reach.workspace):
+        return reach.workspace
+    return next((root for root in reach.outside
+                 if host == root or is_inside(host, root)), None)
+
+
+def mounted_root(reach, host):
+    """The mounted directory at or above `host`, the workspace first, or None."""
+    return reach.workspace if host == reach.workspace else mount_root(reach, host)
+
+
+def container_paths(reach, host):
+    """Every container path at which `reach` makes `host` visible."""
+    root = mounted_root(reach, host)
+    if root is None:
+        return []
+    if root != reach.workspace:
+        return [host]
+    if host == reach.workspace:
+        return list(reach.targets)
+    relative = os.path.relpath(host, reach.workspace)
+    return [os.path.join(target, relative) for target in reach.targets]
+
+
 def ancestors_between(path, root):
     """The directories from `root` down to `path`, both ends excluded."""
     if not is_inside(path, root):
@@ -747,25 +777,27 @@ def ancestors_between(path, root):
             for depth in range(1, len(parts))]
 
 
-def gitdir_records(workspace, common, targets, worktree_at, container_paths,
-                   warn):
-    """(container path, replacement file) for the workspace's own `gitdir`.
+def gitdir_records(reach, checkout, common, worktree_at, warn):
+    """(container path, replacement file) for the own `gitdir` of `checkout`.
 
-    Empty unless the workspace is a linked worktree and `worktree_at` is given.
-    Every refusal precedes the write, so a refused one leaves nothing on the host.
+    `checkout` is the workspace or a directory in it, and its record names its
+    place under `worktree_at`. Empty unless it is a linked worktree of `common`
+    and `worktree_at` is given. Every refusal precedes the write, so a refused
+    one leaves nothing on the host.
     """
     if not worktree_at:
         return []
-    git_dir = linked_worktree_git_dir(workspace, common, warn)
+    git_dir = linked_worktree_git_dir(checkout, common, warn)
     if git_dir is None:
         return []
-    if worktree_at not in targets:
+    if worktree_at not in reach.targets:
         warn(registration_refused(
             "%s is not one of the paths the workspace is mounted at (%s)"
-            % (worktree_at, ", ".join(targets))))
+            % (worktree_at, ", ".join(reach.targets))))
         return []
-    if not spellable(worktree_at):
-        warn(registration_refused("%s %s" % (worktree_at, UNSPELLABLE)))
+    at, = container_paths(reach._replace(targets=(worktree_at,)), checkout)
+    if not spellable(at):
+        warn(registration_refused("%s %s" % (at, UNSPELLABLE)))
         return []
     record = os.path.join(git_dir, "gitdir")
     if os.path.islink(record):
@@ -776,23 +808,22 @@ def gitdir_records(workspace, common, targets, worktree_at, container_paths,
         return []
     if not mountable(record, warn):
         return []
-    destinations = [container for container in container_paths(record)
+    destinations = [container for container in container_paths(reach, record)
                     if mountable(container, warn)]
     if not destinations:
         return []
-    source = gitdir_record_source(workspace, worktree_at)
+    source = gitdir_record_source(checkout, at)
     if not spellable(source):
         warn(registration_refused("%s %s" % (source, UNSPELLABLE)))
         return []
     # TMPDIR may sit in the workspace, where the container could rewrite the
     # source and a host `git clean -fdx` could delete it mid-session.
-    reachable = os.path.realpath(os.path.dirname(source))
-    for root in (workspace, common):
-        if reachable == root or is_inside(reachable, root):
-            warn(registration_refused(
-                "%s is inside %s, which the container mounts" % (source, root)))
-            return []
-    if not write_gitdir_record(source, worktree_at, warn):
+    root = mounted_root(reach, os.path.realpath(os.path.dirname(source)))
+    if root:
+        warn(registration_refused(
+            "%s is inside %s, which the container mounts" % (source, root)))
+        return []
+    if not write_gitdir_record(source, at, warn):
         return []
     return [(container, source) for container in destinations]
 
@@ -876,54 +907,41 @@ def build_mounts(workspace, targets, warn=None, worktree_at=None,
 
     workspace = os.path.realpath(workspace)
     common = common_git_dir(workspace, warn)
-    if common is None:
-        if plan_at:
-            layout_plan(layout_of(workspace, common, warn), common, warn)
-        return []
+    passes = [(workspace, common)] if common else []
 
     # A git dir outside the workspace is mounted at its own path.
-    outside = None if common == workspace or is_inside(common, workspace) \
-        else common
-    if outside:
+    outside = tuple(git_dir for _, git_dir in passes
+                    if git_dir != workspace and not is_inside(git_dir, workspace))
+    for git_dir in outside:
         warn("Detected a git dir outside the workspace; mounting it: %s"
-             % outside)
-
-    def container_paths(host):
-        if host == workspace:
-            return list(targets)
-        if is_inside(host, workspace):
-            relative = os.path.relpath(host, workspace)
-            return [os.path.join(target, relative) for target in targets]
-        if host == outside or is_inside(host, outside):
-            return [host]
-        return []
-
-    def root_of(host):
-        return workspace if is_inside(host, workspace) else outside
+             % git_dir)
+    reach = Reach(workspace, tuple(targets), outside)
 
     layout = layout_of(workspace, common, warn)
     sealed = common if layout.view_read_only else None
     # Quiet: a refused registration is reported only when one is restated.
-    own = linked_worktree_git_dir(workspace, common, lambda message: None)
+    own = {linked_worktree_git_dir(checkout, git_dir, lambda message: None)
+           for checkout, git_dir in passes}
 
     # A directory precedes what hangs off it; the first spec per container wins.
     plan = []
 
     def guard(host, read_only):
-        for ancestor in ancestors_between(host, root_of(host)):
+        for ancestor in ancestors_between(host, mount_root(reach, host)):
             plan.append((ancestor, False))
         plan.append((host, read_only))
 
     # Guarding a git dir is moot if its pointer can be repointed elsewhere.
-    workspace_git = os.path.join(workspace, ".git")
-    if os.path.islink(workspace_git):
-        warn("%s is a symlink; the container can repoint it at a git dir none "
-             "of these mounts cover" % workspace_git)
-    pointers = [workspace_git]
+    pointers = [os.path.join(checkout, ".git") for checkout, _ in passes]
+    for pointer in pointers:
+        if os.path.islink(pointer):
+            warn("%s is a symlink; the container can repoint it at a git dir "
+                 "none of these mounts cover" % pointer)
 
     # Each submodule is a repository in its own right. A queue, not a walk:
     # one sits under a repository's `modules/` or a linked worktree's.
-    pending = [common]
+    commons = [git_dir for _, git_dir in passes]
+    pending = commons[::-1]
     seen = set()
     while pending:
         repository = pending.pop()
@@ -950,7 +968,7 @@ def build_mounts(workspace, targets, warn=None, worktree_at=None,
                 continue
             checked_out = worktree_checkout(worktree)
             # A checkout in the workspace is within the session's reach anyway.
-            guard(worktree, repository == common and worktree != own
+            guard(worktree, repository in commons and worktree not in own
                   and not (checked_out and is_inside(checked_out, workspace)))
             # The extension is the repository's, not the worktree's.
             for path in guarded_paths(worktree, WORKTREE_FILES, (),
@@ -961,7 +979,7 @@ def build_mounts(workspace, targets, warn=None, worktree_at=None,
 
     for pointer in pointers:
         if pointer and os.path.isfile(pointer) and not os.path.islink(pointer) \
-                and container_paths(pointer) and mountable(pointer, warn):
+                and container_paths(reach, pointer) and mountable(pointer, warn):
             guard(pointer, True)
 
     read_only_hosts = {host for host, read_only in plan if read_only}
@@ -971,15 +989,16 @@ def build_mounts(workspace, targets, warn=None, worktree_at=None,
         if read_only_hosts.intersection(ancestors_between(host, os.sep)):
             continue
         read_only = read_only or sealed is not None
-        for container in container_paths(host):
+        for container in container_paths(reach, host):
             if not mountable(container, warn):
                 continue
             spec = "%s:%s:ro" % (host, container) if read_only \
                 else "%s:%s" % (host, container)
             specs.setdefault(container, spec)
-    for container, source in gitdir_records(
-            workspace, common, targets, worktree_at, container_paths, warn):
-        specs.setdefault(container, "%s:%s:ro" % (source, container))
+    for checkout, repo_common in passes:
+        for container, source in gitdir_records(
+                reach, checkout, repo_common, worktree_at, warn):
+            specs.setdefault(container, "%s:%s:ro" % (source, container))
     if sealed and layout.repository:
         add_plan_mounts(specs, layout.repository,
                         [os.path.join(target, PLAN) for target in targets], warn)
