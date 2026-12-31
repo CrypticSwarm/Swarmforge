@@ -1,6 +1,6 @@
 # Grok Build's make interface for the targets harness_rules generates.
 GROK_IMG    ?= grok-build:local
-GROK_CTR    ?= grok-$(PROJECT_NAME)
+GROK_CTR    ?= grok-$(WORKSPACE_NAME)
 $(call refuse_removed_dirs,GROK)
 # The home dir doctor-config reports, mounted below.
 GROK_HOME_PATH = $(DATA_DIR)/home

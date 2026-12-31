@@ -1,6 +1,6 @@
 # Claude Code's make interface for the targets harness_rules generates.
 CLAUDE_IMG  ?= claude-code:local
-CLAUDE_CTR  ?= claude-$(PROJECT_NAME)
+CLAUDE_CTR  ?= claude-$(WORKSPACE_NAME)
 $(call refuse_removed_dirs,CLAUDE)
 # The home dir doctor-config reports, mounted below.
 CLAUDE_HOME_PATH = $(DATA_DIR)/home

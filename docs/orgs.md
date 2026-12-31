@@ -167,8 +167,8 @@ swarmforge org which [PATH]  # the org PATH (default .) gets, and the repo check
 Aliases like these:
 
 ```bash
-alias oca='make -C ~/Swarmforge run_opencode PROJECT_DIR=$(pwd) DATA_DIR=$HOME/.local/share/opencode-acme GITCONFIG_FILE=$HOME/.gitconfig-acme'
-alias cca='make -C ~/Swarmforge run_claude PROJECT_DIR=$(pwd) DATA_DIR=$HOME/.local/share/claude-acme GITCONFIG_FILE=$HOME/.gitconfig-acme'
+alias oca='make -C ~/Swarmforge run_opencode WORKSPACE_DIR=$(pwd) DATA_DIR=$HOME/.local/share/opencode-acme GITCONFIG_FILE=$HOME/.gitconfig-acme'
+alias cca='make -C ~/Swarmforge run_claude WORKSPACE_DIR=$(pwd) DATA_DIR=$HOME/.local/share/claude-acme GITCONFIG_FILE=$HOME/.gitconfig-acme'
 ```
 
 become one file holding the same paths, plus the repos they were run in:

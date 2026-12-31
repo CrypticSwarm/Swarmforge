@@ -90,7 +90,7 @@ swarmforge launch codex --message-file task.md
 swarmforge launch opencode --message='-v is broken; look at the parser'
 ```
 
-`launch HARNESS` runs `make run_HARNESS PROJECT_DIR=$(pwd)` against this checkout's Makefile and exits as make does.
+`launch HARNESS` runs `make run_HARNESS WORKSPACE_DIR=$(pwd)` against this checkout's Makefile and exits as make does.
 It stays make's parent, so closing its terminal ends the session even when it is a tmux window's own command, as `worktree new --harness` runs it.
 When the directory belongs to an [org](orgs.md#which-org-applies), it adds [that org's variables](orgs.md#what-each-key-sets).
 `--no-prompt` adds `NO_PROMPT=1`, so a workspace tong that needs [approval](tongs/approval.md) refuses the launch instead of asking; use it when no one is at the terminal to answer.
@@ -225,9 +225,9 @@ Path completion needs bash 4 or later; under bash 3.2, the macOS default, path a
 
 ## Running a harness from a worktree
 
-The `run_*` harness targets auto-detect the git root from `PROJECT_DIR` and mount it at `/workspace`.
+The `run_*` harness targets auto-detect the git root from `WORKSPACE_DIR` and mount it at `/workspace`.
 For a linked git worktree they also mount the shared git common directory so git operations keep working inside the container.
-So `oc` works from repo roots, subdirectories, and linked worktrees such as `repo/main` with no extra flags, and the other `run_*` targets from the same places with their usual `PROJECT_DIR=$(pwd)`.
+So `oc` works from repo roots, subdirectories, and linked worktrees such as `repo/main` with no extra flags, and the other `run_*` targets from the same places with their usual `WORKSPACE_DIR=$(pwd)`.
 A session launched in a worktree sees that one branch.
 [`swarmforge worktree new --harness`](cli.md#adding-and-closing-worktrees) adds a worktree and launches there in its own tmux window.
 The layout is safe under the [git guard](git-guard.md).

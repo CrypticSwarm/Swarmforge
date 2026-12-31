@@ -4,7 +4,7 @@
                       [-m TEXT | --message-file FILE | --message-copy PATH]
                       [-- MAKE_ARGS...]
 
-Runs `make run_HARNESS PROJECT_DIR=<current directory>` against this
+Runs `make run_HARNESS WORKSPACE_DIR=<current directory>` against this
 checkout's Makefile on this terminal, waiting for it and exiting as it does;
 closing the terminal ends the launch, even run directly as a tmux window's
 command. The org for the directory (`--org`, else SWARMFORGE_ORG,
@@ -79,8 +79,10 @@ def launch_argv(checkout, name, env, org=None, make_args=(), no_prompt=False,
     """
     project = working_directory(env)
     resolution = orgs.resolve(project, env, name=org)
-    variables = {"PROJECT_DIR": project,
-                 **orgs.launch_variables(resolution, name, env)}
+    # Left out for a PROJECT_DIR in make_args, which it would otherwise beat.
+    project_dir_given = any(arg.startswith("PROJECT_DIR=") for arg in make_args)
+    variables = {} if project_dir_given else {"WORKSPACE_DIR": project}
+    variables.update(orgs.launch_variables(resolution, name, env))
     if no_prompt:
         variables["NO_PROMPT"] = "1"
     if plan:

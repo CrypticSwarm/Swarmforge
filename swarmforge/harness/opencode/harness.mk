@@ -1,6 +1,6 @@
 # OpenCode's make interface for the targets harness_rules generates.
 OPENCODE_IMG ?= opencode:local
-OPENCODE_CTR ?= opencode-$(PROJECT_NAME)
+OPENCODE_CTR ?= opencode-$(WORKSPACE_NAME)
 $(call refuse_removed,PROFILE,use OPENCODE_ARGS='--profile NAME',$(USER_ORIGINS))
 OPENCODE_ARGS ?=
 # Optional OpenCode version pin (example: 1.4.14)

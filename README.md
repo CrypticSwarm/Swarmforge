@@ -30,7 +30,7 @@ The manual installation steps remain available:
 bash ./install.sh
 ```
 
-This appends an `oc` alias to your shell rc file that runs [`swarmforge launch opencode`](docs/cli.md#launching-a-harness), which runs `make run_opencode PROJECT_DIR=$(pwd)` against the repo's Makefile with the settings of the directory's org, if it has one.
+This appends an `oc` alias to your shell rc file that runs [`swarmforge launch opencode`](docs/cli.md#launching-a-harness), which runs `make run_opencode WORKSPACE_DIR=$(pwd)` against the repo's Makefile with the settings of the directory's org, if it has one.
 It also links `bin/swarmforge` into `~/.local/bin` so you can run [`swarmforge`](docs/cli.md) by name, replacing a symlink already there but never a regular file, and turns on its [tab completion](docs/cli.md#shell-completion).
 
 2. Build the container images you want:
@@ -49,9 +49,9 @@ is worth it once one build has populated that cache (`-O` keeps the parallel log
 3. Run from your project directory:
 
 - OpenCode: `oc`
-- Claude Code: `make run_claude PROJECT_DIR=$(pwd)`
-- Grok Build: `make run_grok PROJECT_DIR=$(pwd)`
-- Codex CLI: `make run_codex PROJECT_DIR=$(pwd)`
+- Claude Code: `make run_claude WORKSPACE_DIR=$(pwd)`
+- Grok Build: `make run_grok WORKSPACE_DIR=$(pwd)`
+- Codex CLI: `make run_codex WORKSPACE_DIR=$(pwd)`
 - Pass OpenCode overrides as arguments (`oc OPENCODE_ARGS='--profile work' DATA_DIR=...`) or env vars (`DATA_DIR=... oc`).
 - Containers take the host's timezone, which git commit timestamps use; override it per run with `oc TIMEZONE=America/New_York`.
 

@@ -72,9 +72,9 @@ class LaunchCase(LayoutCase):
                         checkout="/sf")
         return code, self.makes[-1] if self.makes else None
 
-    def argv(self, name, project, *variables):
+    def argv(self, name, workspace, *variables):
         return ["make", "-f", "/sf/Makefile", "run_" + name,
-                "PROJECT_DIR=" + project, *variables]
+                "WORKSPACE_DIR=" + workspace, *variables]
 
 
 class ArgvTests(LaunchCase):
@@ -138,12 +138,12 @@ class ArgvTests(LaunchCase):
                                      "OPENCODE_ARGS=--profile mine"])
 
 
-class ProjectDirTests(LaunchCase):
+class WorkspaceDirTests(LaunchCase):
     def test_pwd_is_kept_when_it_names_the_current_directory(self):
         os.symlink(self.repo, self.path("link"))
         os.environ["PWD"] = self.path("link")
         argv = self.launch("opencode")[1]
-        self.assertEqual(argv[4], "PROJECT_DIR=" + self.path("link"))
+        self.assertEqual(argv[4], "WORKSPACE_DIR=" + self.path("link"))
         self.assertIn("OPENCODE_ARGS=--profile work", argv)
 
     def test_a_stale_or_relative_pwd_falls_back_to_getcwd(self):
@@ -151,7 +151,13 @@ class ProjectDirTests(LaunchCase):
             with self.subTest(pwd=pwd):
                 os.environ["PWD"] = pwd
                 self.assertEqual(self.launch("opencode")[1][4],
-                                 "PROJECT_DIR=" + self.repo)
+                                 "WORKSPACE_DIR=" + self.repo)
+
+    def test_a_project_dir_in_the_make_arguments_replaces_it(self):
+        os.chdir(self.tmp)
+        os.environ["PWD"] = self.tmp
+        self.assertEqual(self.launch("codex", "--", "PROJECT_DIR=/other")[1], [
+            "make", "-f", "/sf/Makefile", "run_codex", "PROJECT_DIR=/other"])
 
 
 class OpeningMessageTests(LaunchCase):

@@ -129,8 +129,8 @@ An [org file](orgs.md) sets the data dirs and git identity per org and is picked
 Without one, define multiple aliases that point at the same Swarmforge checkout but use different storage roots and git identities (for example: work keys vs personal keys):
 
 ```bash
-alias ocd='make -C PATH_TO_SWARMFORGE run_opencode PROJECT_DIR=$(pwd) DATA_DIR=$HOME/.local/share/opencode-work GITCONFIG_FILE=$HOME/.gitconfig-agent'
-alias ccd='make -C PATH_TO_SWARMFORGE run_claude PROJECT_DIR=$(pwd) DATA_DIR=$HOME/.local/share/claude-work GITCONFIG_FILE=$HOME/.gitconfig-agent'
+alias ocd='make -C PATH_TO_SWARMFORGE run_opencode WORKSPACE_DIR=$(pwd) DATA_DIR=$HOME/.local/share/opencode-work GITCONFIG_FILE=$HOME/.gitconfig-agent'
+alias ccd='make -C PATH_TO_SWARMFORGE run_claude WORKSPACE_DIR=$(pwd) DATA_DIR=$HOME/.local/share/claude-work GITCONFIG_FILE=$HOME/.gitconfig-agent'
 ```
 
 - `GITCONFIG_FILE` points at an agent-specific git config instead of `~/.gitconfig`.

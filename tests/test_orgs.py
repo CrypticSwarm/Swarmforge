@@ -464,7 +464,7 @@ class MakefileLayerDefaults(unittest.TestCase):
     def test_the_workspace_layer_is_passed_the_python_tongs_dir(self):
         with open(MAKEFILE, encoding="utf-8") as handle:
             self.assertIn('--workspace-tongs "%s"'
-                          % orgs.tongs_dir(orgs.assets_dir("$$workspace_dir")),
+                          % orgs.tongs_dir(orgs.assets_dir("$$workspace_root")),
                           handle.read())
 
 
