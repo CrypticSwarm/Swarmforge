@@ -219,6 +219,24 @@ It shares no objects with that checkout.
 These are refused before anything is made: a `DIR` that exists, a member whose checkout is missing or has no `origin`, and anything [ORG's file would refuse](orgs.md#projects) with the project in it.
 If a clone fails, `DIR` is removed and the org file is left as it was; it is written last, keeping its comments.
 
+### Changing a project's members
+
+```bash
+swarmforge project member add lib                                  # in the project
+swarmforge project member remove web --project storefront --org acme
+```
+
+`project member add|remove [--project NAME --org ORG] REPO` changes the members of the project whose root, `ROOT`, holds the current directory, or of the one `--project NAME --org ORG` names.
+
+`add` clones `REPO` into `ROOT/REPO.git` as `project new` clones a member, adds it to the project's `repos`, and prints that path; no workspace is touched.
+An existing `ROOT/REPO.git` is refused, and if the clone fails it is removed and the org file is left as it was.
+
+`remove` drops `REPO` from the project's `repos` and prints `ROOT/REPO.git`, which it leaves on disk.
+It is refused while any workspace in the project still has a worktree of `REPO`, and the refusal names each one.
+A project keeps at least one member, so removing its last member is refused too.
+
+Both edit the member list in place, keeping the org file's comments; a list written in flow style, such as `repos: [api, web]`, is refused, to be edited by hand.
+
 ## Shell completion
 
 ```bash
@@ -242,6 +260,7 @@ Some values complete from what is on disk, read at each TAB:
 - `tmux open --org ORG REPO...`: the repos ORG lists; without `--org`, directories.
 - `org repo remove --org ORG NAME`: the repos ORG lists; without `--org`, which NAME needs, nothing.
 - `project new --org ORG REPO...`: the repos ORG lists.
+- `project member add|remove`: ORG's projects for `--project`; for `REPO`, the org's repos the project lacks (`add`) or its members (`remove`), in the project named or holding the current directory.
 - `run TONG`: the runnable tongs `swarmforge run` lists, from the same layers and `--org`.
 
 These only read files and run read-only git; where they cannot answer, such as outside a layout or for an unknown org, nothing is offered.

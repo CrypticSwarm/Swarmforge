@@ -48,9 +48,9 @@ def org_names(parsed):
     return sorted(filter(orgs.valid_name, orgs.org_files(orgs.orgs_dir())))
 
 
-def org_repos(name):
-    """The repos org `name` lists, reading only its own file."""
-    return list(orgs.load_one(os.environ, name).repos)
+def org_repos(name, field="repos"):
+    """The names under org `name`'s `field`, its repos by default, reading only its own file."""
+    return list(getattr(orgs.load_one(os.environ, name), field))
 
 
 @contextlib.contextmanager
@@ -63,9 +63,23 @@ def listing_made(path, made, org_name):
                             % (path, made, org_name, exc)) from None
 
 
-def listed_repos(parsed):
-    """A completer of the repos the `--org` given lists; none without --org."""
-    return org_repos(parsed.org) if parsed.org else []
+def held_by(org_name):
+    """(cwd, its Resolution) with `org_name`, not SWARMFORGE_ORG, picking the org."""
+    cwd = os.getcwd()
+    unpicked = {key: value for key, value in os.environ.items()
+                if key != orgs.ORG_ENV}
+    return cwd, orgs.resolve(cwd, unpicked, name=org_name)
+
+
+def unheld(resolution, path, held):
+    """Why nothing applies to `path`: no `held`, of the org `resolution` gives or else any org, holds it."""
+    return "no %s of %s holds %s" % (
+        held, resolution.org.name if resolution else "any org", path)
+
+
+def listed_repos(parsed, field="repos"):
+    """A completer of the `org_repos` of the `--org` given; none without --org."""
+    return org_repos(parsed.org, field) if parsed.org else []
 
 
 def configure_org(parser, help_prefix):

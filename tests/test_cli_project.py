@@ -20,35 +20,55 @@ from org_fixtures import OrgCase
 from swarmforge import cli, orgs, worktrees
 
 
-class NewTests(OrgCase):
+class ProjectCase(OrgCase):
+    """A checkout cloned from a local remote per `UPSTREAMS` entry, name to
+    `origin` arguments; `main` runs `project COMMAND...`, and `self.acme`
+    is the org file subclasses write."""
+
+    COMMAND = ()
+    UPSTREAMS = {}
+
+    def setUp(self):
+        super().setUp()
+        self.upstreams = {name: self.origin(name=name + "-upstream", **arguments)
+                          for name, arguments in self.UPSTREAMS.items()}
+        for name, upstream in self.upstreams.items():
+            git(self.tmp, "clone", "-q", upstream, self.path(name))
+        self.out = io.StringIO()
+        self.err = io.StringIO()
+
+    def main(self, *argv):
+        with quiet():
+            return cli.main(["project", *self.COMMAND, *argv], out=self.out, err=self.err)
+
+    def org_text(self):
+        with open(self.acme, encoding="utf-8") as handle:
+            return handle.read()
+
+    def assertRefused(self, argv, message):
+        """`main(*argv)` fails with `message` on stderr, leaving the org file as `self.text`."""
+        self.err = io.StringIO()
+        self.assertEqual(self.main(*argv), 1)
+        self.assertRegex(self.err.getvalue(), message)
+        self.assertEqual(self.org_text(), self.text)
+
+
+class NewTests(ProjectCase):
     """Org acme lists checkouts api (of main) and web (of trunk), cloned from
     local remotes, lone, which has no origin, and absent, which is missing;
     run from the scratch dir."""
 
+    COMMAND = ("new",)
+    UPSTREAMS = {"api": {}, "web": {"default": "trunk", "others": ()}}
+
     def setUp(self):
         super().setUp()
-        self.upstreams = {
-            "api": self.origin(name="api-upstream"),
-            "web": self.origin(default="trunk", others=(), name="web-upstream"),
-        }
-        for name, upstream in self.upstreams.items():
-            git(self.tmp, "clone", "-q", upstream, self.path(name))
         git(self.tmp, "init", "-q", self.path("lone"))
         self.text = ("# acme's repos\nrepos:\n  api: %s\n  web: %s\n  lone: %s\n"
                      "  absent: %s\n" % (self.path("api"), self.path("web"),
                                          self.path("lone"), self.path("absent")))
         self.acme = self.write("acme.yaml", self.text)
         self.chdir(self.tmp)
-        self.out = io.StringIO()
-        self.err = io.StringIO()
-
-    def main(self, *argv):
-        with quiet():
-            return cli.main(["project", "new"] + list(argv), out=self.out, err=self.err)
-
-    def org_text(self):
-        with open(self.acme, encoding="utf-8") as handle:
-            return handle.read()
 
     def test_lays_out_the_members_and_plan_then_lists_the_project(self):
         dest = self.path("shop")
@@ -94,10 +114,7 @@ class NewTests(OrgCase):
         ]
         for argv, name, message in cases:
             with self.subTest(argv=argv):
-                self.err = io.StringIO()
-                self.assertEqual(self.main(name, *argv), 1)
-                self.assertRegex(self.err.getvalue(), message)
-                self.assertEqual(self.org_text(), self.text)
+                self.assertRefused([name, *argv], message)
                 self.assertEqual(os.listdir(self.path("taken")), [])
                 for path in (self.path("shop"), self.path("x"), self.path("api", "sub"),
                              self.path("target")):
@@ -126,6 +143,93 @@ class NewTests(OrgCase):
                 self.assertEqual(self.main(*argv), 2)
                 self.assertIn("usage: swarmforge project new", self.err.getvalue())
         self.assertFalse(os.path.lexists(self.path("shop")))
+
+
+class MemberTests(ProjectCase):
+    """Org acme lists checkouts api, web and lib of local remotes, and project
+    shop of members api and web, laid out at shop/; run from inside it."""
+
+    COMMAND = ("member",)
+    UPSTREAMS = dict.fromkeys(("api", "web", "lib"), {})
+
+    def setUp(self):
+        super().setUp()
+        self.shop = self.path("shop")
+        with quiet():
+            worktrees.build_project(self.shop, [(name, self.upstreams[name])
+                                                for name in ("api", "web")])
+        self.text = ("repos:\n  api: %s\n  web: %s\n  lib: %s\n"
+                     "projects:   # together\n  shop:\n    root: %s\n"
+                     "    repos:\n      - api\n      - web\n") % (
+            self.path("api"), self.path("web"), self.path("lib"), self.shop)
+        self.acme = self.write("acme.yaml", self.text)
+        self.chdir(self.shop)
+
+    def members(self):
+        return orgs.load("acme", self.acme).projects["shop"].repos
+
+    def assertAdded(self, *argv):
+        git_dir = os.path.join(self.shop, "lib.git")
+        self.assertEqual(self.main(*argv), 0, self.err.getvalue())
+        self.assertEqual(self.out.getvalue(), git_dir + "\n")
+        self.assertEqual(git(git_dir, "rev-parse", "--is-bare-repository"), "true")
+        self.assertEqual(worktrees.origin_url(git_dir), self.upstreams["lib"])
+        self.assertEqual(self.members(), ("api", "web", "lib"))
+
+    def test_add_from_inside_the_project_clones_the_member_bare_and_lists_it(self):
+        self.assertAdded("add", "lib")
+
+    def test_add_by_project_and_org_works_from_anywhere(self):
+        self.chdir(self.tmp)
+        self.assertAdded("add", "--project", "shop", "--org", "acme", "lib")
+
+    def test_add_refusals_make_nothing_and_leave_the_org_file(self):
+        os.makedirs(self.path("elsewhere"))
+        self.chdir(self.path("elsewhere"))
+        self.assertRefused(["add", "lib"], r"no project root of any org holds %s"
+                           % self.path("elsewhere"))
+        self.assertRefused(["add", "--project", "shop", "lib"],
+                           r"give --org ORG to name project shop")
+        self.assertRefused(["add", "--project", "shop", "--org", "acme", "web"],
+                           r"projects\.shop\.repos lists web twice")
+        git(self.path("lib"), "remote", "set-url", "origin", self.path("gone"))
+        self.assertRefused(["add", "--project", "shop", "--org", "acme", "lib"],
+                           r"lib\.git fetch origin exited \d+")
+        self.assertFalse(os.path.lexists(os.path.join(self.shop, "lib.git")))
+        os.makedirs(os.path.join(self.shop, "lib.git"))
+        self.assertRefused(["add", "--project", "shop", "--org", "acme", "lib"],
+                           r"lib\.git already exists")
+        self.assertEqual(os.listdir(os.path.join(self.shop, "lib.git")), [])
+
+    def test_a_listing_that_fails_after_the_clone_keeps_the_git_dir(self):
+        git_dir = os.path.join(self.shop, "lib.git")
+        with mock.patch.object(orgs, "_replace",
+                               side_effect=orgs.OrgError("acme.yaml: busy")):
+            self.assertEqual(self.main("add", "lib"), 1)
+        self.assertEqual(self.err.getvalue(), "swarmforge: %s was cloned but not "
+                         "listed in org acme: acme.yaml: busy\n" % git_dir)
+        self.assertTrue(os.path.isdir(git_dir))
+        self.assertEqual(self.org_text(), self.text)
+
+    def test_remove_drops_the_member_and_prints_its_git_dir_left_on_disk(self):
+        git_dir = os.path.join(self.shop, "web.git")
+        self.assertEqual(self.main("remove", "web"), 0, self.err.getvalue())
+        self.assertEqual(self.out.getvalue(), git_dir + "\n")
+        self.assertTrue(os.path.isdir(git_dir))
+        self.assertEqual(self.members(), ("api",))
+
+    def test_remove_is_refused_while_a_workspace_has_a_worktree_of_the_member(self):
+        git_dir = os.path.join(self.shop, "web.git")
+        for workspace in ("v2", "v3"):
+            git(git_dir, "worktree", "add", "-q", "-b", workspace,
+                os.path.join(self.shop, workspace, "web"), "origin/main")
+        self.assertRefused(["remove", "web"],
+                           r"%s: workspaces with a worktree of web: v2, v3$" % self.shop)
+
+    def test_a_missing_git_dir_does_not_block_removal(self):
+        os.rename(os.path.join(self.shop, "web.git"), self.path("moved.git"))
+        self.assertEqual(self.main("remove", "web"), 0, self.err.getvalue())
+        self.assertEqual(self.members(), ("api",))
 
 
 if __name__ == "__main__":

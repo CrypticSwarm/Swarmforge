@@ -23,6 +23,8 @@ the same layout, one from a remote and one empty, and a third opens it:
     swarmforge org show NAME
     swarmforge org which [PATH]
     swarmforge project new NAME --org ORG [--path DIR] REPO...
+    swarmforge project member add [--project NAME --org ORG] REPO
+    swarmforge project member remove [--project NAME --org ORG] REPO
     swarmforge completion {bash,zsh}
     swarmforge --version
 

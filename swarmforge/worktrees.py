@@ -17,6 +17,9 @@ out:
       <name>.git/  one per member, bare, made as `clone` makes `PATH/.git`
       plan/        a repository of its own, empty
 
+`add_member` clones one more member into it later, and `member_workspaces`
+finds the directories holding a member's worktrees.
+
 `core.bare` lives in each bare repository's `config.worktree` rather than its
 `config` because the anvil's git guard (`swarmforge.gitguard`) plants a
 read-only `commondir` in every git dir it mounts, and git ignores `core.bare`
@@ -523,5 +526,39 @@ def build_project(dest, members):
     dest = os.path.abspath(dest)
     with _building(dest):
         for name, url in members:
-            clone_bare(os.path.join(dest, name + ".git"), url)
+            clone_bare(member_git_dir(dest, name), url)
         add_plan(dest)
+
+
+def member_git_dir(root, name):
+    """The bare repository of member `name` in the project laid out at `root`."""
+    return os.path.join(root, name + ".git")
+
+
+def add_member(root, name, url):
+    """Clone member `name` into the project at `root` from `url`; return its git dir.
+
+    It is made as `build_project` makes one. A missing `root` or an existing
+    git dir is refused, and a failing clone removes the git dir again.
+    """
+    root = os.path.abspath(root)
+    if not os.path.isdir(root):
+        raise LayoutError("%s is not a directory" % root)
+    git_dir = member_git_dir(root, name)
+    with _building(git_dir):
+        clone_bare(git_dir, url)
+    return git_dir
+
+
+def member_workspaces(root, name):
+    """The workspaces of the project at `root` with a worktree of member `name`, sorted.
+
+    Each is a registered worktree's parent directory relative to `root`,
+    whether or not its checkout still exists; none without the member's git dir.
+    """
+    git_dir = member_git_dir(root, name)
+    if not os.path.isdir(git_dir):
+        return []
+    real_root = os.path.realpath(root)
+    return sorted({os.path.relpath(os.path.dirname(os.path.realpath(entry.path)), real_root)
+                   for entry in list_worktrees(git_dir)[1:]})
