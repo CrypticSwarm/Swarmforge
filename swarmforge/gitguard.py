@@ -506,7 +506,7 @@ def plan_repository(workspace, common, warn):
     follows a `commondir` or `gitdir:` file, which would land the guard on
     the read-only `.git` or another repository. Anything else at that path is
     reported, once per call, naming a default branch checked out at or under
-    it.
+    it. `common` is the layout's common git dir, or None for one without.
     """
     plan = os.path.join(workspace, PLAN)
     if not os.path.lexists(plan):
@@ -517,11 +517,11 @@ def plan_repository(workspace, common, warn):
     if real and os.path.isdir(own) and resolved == own \
             and git_dir_of(plan) == own:
         return plan
-    if real and os.path.isfile(own) and resolved == common:
+    if real and common and os.path.isfile(own) and resolved == common:
         reason = "is a linked worktree of %s" % common
     else:
         reason = "is not a repository of its own"
-    default = git_output(common, "symbolic-ref", "--short", "HEAD") or ""
+    default = common and git_output(common, "symbolic-ref", "--short", "HEAD") or ""
     if default == PLAN or default.startswith(PLAN + "/"):
         reason += " (a default branch named %s is checked out at %s)" % (
             default, os.path.join(workspace, default))

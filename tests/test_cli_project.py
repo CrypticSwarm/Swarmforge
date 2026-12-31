@@ -155,9 +155,8 @@ class RepoTests(ProjectCase):
     def setUp(self):
         super().setUp()
         self.shop = self.path("shop")
-        with quiet():
-            worktrees.build_project(self.shop, [(name, self.upstreams[name])
-                                                for name in ("api", "web")])
+        self.lay_out_project(self.shop, {name: self.upstreams[name]
+                                         for name in ("api", "web")})
         self.text = ("repos:\n  api: %s\n  web: %s\n  lib: %s\n"
                      "projects:   # together\n  shop:\n    root: %s\n"
                      "    repos:\n      - api\n      - web\n") % (
@@ -219,10 +218,8 @@ class RepoTests(ProjectCase):
         self.assertEqual(self.project_repos(), ("api",))
 
     def test_remove_is_refused_while_a_workspace_has_a_worktree_of_the_repo(self):
-        git_dir = os.path.join(self.shop, "web.git")
         for workspace in ("v2", "v3"):
-            git(git_dir, "worktree", "add", "-q", "-b", workspace,
-                os.path.join(self.shop, workspace, "web"), "origin/main")
+            self.add_workspace(self.shop, workspace, ("web",))
         self.assertRefused(["remove", "web"],
                            r"%s: workspaces with a worktree of web: v2, v3$" % self.shop)
 

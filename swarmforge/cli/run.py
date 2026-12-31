@@ -33,6 +33,7 @@ from swarmforge.anvil import (
     run_trapped,
     session_repository,
 )
+from swarmforge.workspace import Kind
 from swarmforge.workspace import resolve as resolve_workspace
 
 from .args import configure_no_prompt, configure_org
@@ -53,11 +54,12 @@ def layer_dirs(cwd, env, checkout, org=None):
     """`(workspace, [(layer, directory), ...])` for a launch from `cwd`.
 
     The workspace is the root `swarmforge.workspace` resolves for `cwd`; the
-    org is resolved as `launch` does.
+    org is resolved as `launch` does. A project workspace is never a tong layer.
     """
-    workspace = resolve_workspace(cwd).root
+    resolved = resolve_workspace(cwd, env, org)
+    layer = None if resolved.kind is Kind.PROJECT_WORKSPACE else resolved.root
     root = orgs.org_root(orgs.resolve(cwd, env, name=org), env)
-    return workspace, orgs.tong_layer_dirs(env, root, checkout, workspace)
+    return resolved.root, orgs.tong_layer_dirs(env, root, checkout, layer)
 
 
 def _runnable_names(parsed):
@@ -94,7 +96,7 @@ def run(options):
         tongs.warn(error)
     if errors:
         return 1
-    _, missing, _ = session_repository(workspace, warn=tongs.warn)
+    _, missing, _ = session_repository(workspace, env, options.org, warn=tongs.warn)
     _, left_out = leave_out_unsourced_tongs(selected, missing)
     if left_out:
         tongs.warn(missing)
@@ -119,7 +121,7 @@ def run(options):
     return run_trapped(lambda teardown_guard: exit_status(run_tong(
         options.tong, entry["definition"], options.args, docker=DockerCLI(),
         resolver=make_secret_resolver(providers), workspace=workspace,
-        cwd=cwd, volume_scope=volume_scope,
+        org=options.org, cwd=cwd, volume_scope=volume_scope,
         tty=sys.stdin.isatty() and sys.stdout.isatty(),
         launch_id=uuid.uuid4().hex, teardown_guard=teardown_guard,
     )))

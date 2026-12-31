@@ -28,6 +28,7 @@ from swarmforge import tongs
 
 from anvil_fixtures import ANVIL_ARGV
 from git_fixtures import LayoutCase
+from org_fixtures import OrgCase
 
 
 # The subprocess tests below drive the shim the Makefile launches.
@@ -660,6 +661,18 @@ class CloneRootWithoutPlanLaunchTests(LayoutCase):
             self.assertIn("tongs: bad: ", err.getvalue())
             self.assertNotIn("not started", err.getvalue())
             self.assertNotIn("Traceback", err.getvalue())
+
+
+class UnresolvedWorkspaceLaunchTests(OrgCase):
+    def test_a_refused_workspace_stops_the_launch_before_the_orchestrator(self):
+        self.write("acme.yaml", "bogus: key\n")
+        err = io.StringIO()
+        with mock.patch.object(launcher.cli, "run_with_tongs") as run, \
+                contextlib.redirect_stderr(err):
+            rc = launcher.main(["--workspace", self.tmp, "--no-prompt", "--"] + ANVIL_ARGV)
+        self.assertEqual(rc, 1)
+        run.assert_not_called()
+        self.assertIn("acme.yaml: unknown key bogus", err.getvalue())
 
 
 _TERMINATION_SIGNALS = (signal.SIGHUP, signal.SIGTERM)

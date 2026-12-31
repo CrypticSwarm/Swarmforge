@@ -32,7 +32,7 @@ from swarmforge import tongs
 from swarmforge.harness.spec import OPENING_MESSAGE_FILE_ENV
 
 from anvil_fixtures import ANVIL_ARGV, _merged
-from git_fixtures import LayoutCase
+from org_fixtures import OrgCase
 
 
 class UnsupportedTongReasonsTests(unittest.TestCase):
@@ -1863,7 +1863,7 @@ class WorktreeTongMountTests(_TongMounts, unittest.TestCase):
 BACKFILL = "`mkdir plan && git -C plan init`"
 
 
-class CloneRootTongMountTests(_TongMounts, LayoutCase):
+class CloneRootTongMountTests(_TongMounts, OrgCase):
     """At a clone root a tong's `workspace` is the `plan` repository, never the view."""
 
     def setUp(self):
@@ -1902,7 +1902,7 @@ class CloneRootTongMountTests(_TongMounts, LayoutCase):
         self.assertIn("%s=%s" % (tongs.WORKSPACE_HOST_ENV, self.plan), started)
 
     def test_without_plan_the_reason_is_the_backfill(self):
-        _, missing, _ = launcher.orchestrate.session_repository(self.workspace)
+        _, missing, _ = launcher.orchestrate.session_repository(self.workspace, self.env)
         self.assertIn(self.workspace, missing)
         self.assertIn(BACKFILL, missing)
 
@@ -1910,7 +1910,7 @@ class CloneRootTongMountTests(_TongMounts, LayoutCase):
         os.makedirs(self.plan)
         warnings = []
         source, missing, _ = launcher.orchestrate.session_repository(
-            self.workspace, warn=warnings.append)
+            self.workspace, self.env, warn=warnings.append)
         self.assertIsNone(source)
         self.assertIn(self.plan, missing)
         self.assertNotIn(BACKFILL, missing)
@@ -1951,6 +1951,32 @@ class CloneRootTongMountTests(_TongMounts, LayoutCase):
         self.assertNotIn(BACKFILL, str(caught.exception))
         self.assertIn(self.plan, str(caught.exception))
         self.assertEqual(warn.call_args_list, [])
+
+
+class ProjectTongMountTests(_TongMounts, OrgCase):
+    """In a project a tong's `workspace` is `plan` at the root, and nothing in a workspace."""
+
+    def setUp(self):
+        super().setUp()
+        self.workspace = self.path("shop")
+        self.write_project(self.workspace, {"api": self.origin(name="api")})
+        self.plan = os.path.join(self.workspace, "plan")
+
+    def test_at_the_root_the_mount_is_plan_and_no_layout_root_is_handed_on(self):
+        self.assertIn("%s:/src" % self.plan, self._mounted(["workspace:/src"]))
+        self.assertEqual(launcher.orchestrate.session_repository(self.workspace, self.env),
+                         (self.plan, None, None))
+
+    def test_at_a_root_without_plan_the_reason_is_the_backfill(self):
+        os.rename(self.plan, self.path("moved"))
+        source, missing, _ = launcher.orchestrate.session_repository(self.workspace, self.env)
+        self.assertIsNone(source)
+        self.assertIn(BACKFILL, missing)
+
+    def test_in_a_workspace_tongs_mounting_it_are_left_out(self):
+        ws = self.add_workspace(self.workspace, "ws", ("api",))
+        self.assertEqual(launcher.orchestrate.session_repository(ws, self.env), (
+            None, "%s is a project workspace, so no tong can mount the workspace" % ws, None))
 
 
 RUN_TOOL = {"lifecycle": "run", "image": "tool", "entrypoint": ["/bin/tool"],

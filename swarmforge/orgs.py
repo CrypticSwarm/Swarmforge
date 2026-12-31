@@ -146,8 +146,8 @@ def tong_layer_dirs(env, org_root, checkout, workspace):
 
     The layers are those `swarmforge.tongs.LAYERS` names, filtered as the
     Makefile's launch passes them: user, org and repo only when their
-    directory is set and exists, the workspace layer always. `workspace` is
-    the root `swarmforge.workspace.resolve` gives.
+    directory is set and exists, the workspace layer unless `workspace` is
+    None. `workspace` is the root `swarmforge.workspace.resolve` gives.
     """
     trusted = (
         ("user", tongs_dir(user_assets_dir(env))),
@@ -156,6 +156,8 @@ def tong_layer_dirs(env, org_root, checkout, workspace):
     )
     present = [(layer, directory) for layer, directory in trusted
                if directory and os.path.exists(directory)]
+    if workspace is None:
+        return present
     return present + [("workspace", tongs_dir(assets_dir(workspace)))]
 
 
@@ -471,6 +473,17 @@ def _within(path, directory):
     return os.path.commonpath([path, directory]) == directory
 
 
+def project_holding(listing, path):
+    """(org, project name, real root) of the project in `listing` whose real root holds `path`'s, or None."""
+    real = os.path.realpath(path)
+    for org in listing:
+        for name, entry in org.projects.items():
+            root = os.path.realpath(entry.root)
+            if _within(real, root):
+                return org, name, root
+    return None
+
+
 def _innermost(candidates, cwd):
     """The longest checkout or project root holding `cwd`, and the Resolutions claiming it."""
     real = os.path.realpath(cwd)
@@ -480,10 +493,10 @@ def _innermost(candidates, cwd):
             for checkout in _checkouts(path):
                 if _within(real, checkout):
                     claims[checkout].append(Resolution(org, repo, checkout))
-        for project, entry in org.projects.items():
-            root = os.path.realpath(entry.root)
-            if _within(real, root):
-                claims[root].append(Resolution(org, None, None, project))
+    held = project_holding(candidates.values(), real)
+    if held:
+        org, project, root = held
+        claims[root].append(Resolution(org, None, None, project))
     if not claims:
         return None, []
     checkout = max(claims, key=len)
@@ -493,7 +506,7 @@ def _innermost(candidates, cwd):
 def resolve(cwd, env, name=None):
     """The org for a command run in `cwd`, as a Resolution, or None.
 
-    `name`, else `SWARMFORGE_ORG` in `env`, picks the org outright; an unknown
+    `picked_name(name, env)` picks the org outright; an unknown
     name is an OrgError. Otherwise `cwd` belongs to the org with a repo
     checkout or project root holding it: a repo's checkouts are its listed
     path and, when that path is a repository root, the worktrees git lists for
@@ -505,7 +518,7 @@ def resolve(cwd, env, name=None):
     is run or read.
     """
     known = load_all(orgs_dir(env))
-    name = name or env.get(ORG_ENV)
+    name = picked_name(name, env)
     if name:
         _require_org(env, known, name)
     candidates = {name: known[name]} if name else known
@@ -521,6 +534,11 @@ def resolve(cwd, env, name=None):
     return Resolution(known[name], None) if name else None
 
 
+def picked_name(name, env):
+    """The org picked outright: `name`, else a non-empty `SWARMFORGE_ORG` in `env`, else None."""
+    return name or env.get(ORG_ENV) or None
+
+
 def picked_by(name, env):
     """What picks the org outright, as `resolve` reads `name` and `env`.
 
@@ -529,7 +547,7 @@ def picked_by(name, env):
     """
     if name:
         return "picked by --org"
-    return "picked by " + ORG_ENV if env.get(ORG_ENV) else None
+    return "picked by " + ORG_ENV if picked_name(None, env) else None
 
 
 def check_new_repo(env, org_name, name, root, hint=""):

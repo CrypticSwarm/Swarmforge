@@ -9,7 +9,7 @@ from unittest import mock
 
 from git_fixtures import LayoutCase, git
 from harness_fixtures import ORG_VARIABLES, write_file
-from org_fixtures import LAYER_ENV
+from org_fixtures import LAYER_ENV, OrgCase
 from tongs_fixtures import RUN_TONG, SHARED_TONG, write_tong
 
 from swarmforge import anvil, cli, orgs, tongs
@@ -277,6 +277,14 @@ class WorkspaceTests(RunCase):
         self.repo_layer("pulumi", RUN_TONG)
         self.assertEqual(self.swarmforge("pulumi"), 0)
         self.assertEqual(self.calls[-1][1]["workspace"], outside)
+
+
+class ProjectWorkspaceTests(OrgCase):
+    def test_a_project_workspace_is_no_tong_layer(self):
+        self.write_project(self.path("shop"), {"api": self.origin(name="api")})
+        ws = self.add_workspace(self.path("shop"), "ws", ("api",))
+        workspace, layers = run_command.layer_dirs(ws, self.env, self.path("sf"))
+        self.assertEqual((workspace, dict(layers).get(tongs.WORKSPACE)), (ws, None))
 
 
 class ExitTests(RunCase):

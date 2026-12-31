@@ -154,9 +154,9 @@ def clone_layout(path):
     well: worktrees go beside it, at the root.
     """
     repository = worktrees.find_repository(path)
-    if resolve_workspace(path).kind in (Kind.CLONE_ROOT, Kind.CLONE_WORKTREE):
+    if resolve_workspace(path, os.environ).kind in (Kind.CLONE_ROOT, Kind.CLONE_WORKTREE):
         return repository
-    outer = resolve_workspace(os.path.dirname(repository.root))
+    outer = resolve_workspace(os.path.dirname(repository.root), os.environ)
     if outer.kind is Kind.CLONE_ROOT and \
             outer.repository == os.path.realpath(repository.root):
         raise worktrees.LayoutError(

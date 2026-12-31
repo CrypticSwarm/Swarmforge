@@ -22,6 +22,7 @@ from swarmforge.tongs.secrets import (
     UnmappedSecretError, find_secret_refs, load_secret_providers,
     secret_provider_command,
 )
+from swarmforge.workspace import WorkspaceError, launchable
 from swarmforge.workspace import resolve as resolve_workspace
 
 
@@ -277,18 +278,22 @@ def inspect(checkout, project, harnesses, org=None):
                    "Use setup's optional smoke test to check the project mount on the selected daemon.")
     if not all(tools[name] for name in ("make", "git", "bash")) or not python_ok:
         return report
-    workspace = resolve_workspace(str(project)).root
-    report.workspace = workspace
-    report.add("project", "PASS", workspace)
+    try:
+        report.workspace = launchable(resolve_workspace(str(project), os.environ, org)).root
+        report.add("project", "PASS", report.workspace)
+    except WorkspaceError as exc:
+        report.add("project", "FAIL", str(exc),
+                   "Choose a --project directory a session can be launched in.")
     resolution = org_check(report, project, org)
     for harness in harnesses:
         _inspect_harness(report, checkout, project, harness, daemon_ok, resolution)
     checked_layers = set()
-    for settings in report.settings.values():
-        layers = tuple(settings[key] for key in ("user_assets", "org_assets", "repo_tongs"))
-        if layers not in checked_layers:
-            tong_checks(report, settings, workspace)
-            checked_layers.add(layers)
+    if report.workspace:
+        for settings in report.settings.values():
+            layers = tuple(settings[key] for key in ("user_assets", "org_assets", "repo_tongs"))
+            if layers not in checked_layers:
+                tong_checks(report, settings, report.workspace)
+                checked_layers.add(layers)
     return report
 
 

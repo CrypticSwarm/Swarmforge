@@ -2,22 +2,22 @@
 
 Usage: workspace DIR
 
-Prints `resolve(DIR).root`, which the Makefile mounts at `/workspace`.
+Prints `launchable(resolve(DIR, os.environ)).root`, which the Makefile mounts at `/workspace`.
 
-`resolve` reads git and the filesystem only, never an org file, so a launch
-still resolves when an org file does not load. Its `Workspace` holds:
+`resolve` loads every org file, since only they name projects. Its `Workspace` holds:
 
   * `kind`, a `Kind`.
   * `root`, the directory mounted at `/workspace`: git's top level for the
     checkout or worktree holding the directory, symlinks resolved as git
     reports it; anywhere git finds no work tree -- outside git, at a clone
     root, in a directory of a clone layout that no worktree holds -- the
-    directory as given.
+    directory as given; in a project, its root or workspace, symlinks resolved.
   * `read_only`, whether `root` is mounted read-only, as `gitguard.layout_of`
-    decides.
+    decides, or at a project root.
   * `repository`, the session's writable repository: `root` itself, except at
-    a clone root, where it is what `gitguard.plan_repository` gives.
-  * `repos`, a project workspace's repos: always empty.
+    a clone or project root, where it is what `gitguard.plan_repository` gives,
+    and in a project workspace, which has none.
+  * `repos`, a project workspace's repos as (name, path, worktree git dir); else empty.
 
 A clone worktree is any workspace whose common git dir's
 `gitguard.common_dir_layout` is a clone root.
@@ -25,9 +25,10 @@ A clone worktree is any workspace whose common git dir's
 
 import collections
 import enum
+import os
 import sys
 
-from swarmforge import gitguard, worktrees
+from swarmforge import gitguard, orgs, worktrees
 
 
 class Kind(enum.Enum):
@@ -39,8 +40,14 @@ class Kind(enum.Enum):
     PROJECT_WORKSPACE = "project workspace"
 
 
+PROJECT_KINDS = (Kind.PROJECT_ROOT, Kind.PROJECT_WORKSPACE)
+
 Workspace = collections.namedtuple(
     "Workspace", "kind root read_only repository repos")
+
+
+class WorkspaceError(worktrees.LayoutError):
+    """No session can work on a directory; str(exc) says why."""
 
 
 def _top_level(directory):
@@ -61,22 +68,109 @@ def _kind(common):
     return Kind.CHECKOUT
 
 
-def resolve(directory, warn=None):
+def _repo_git_dir(root, directory, name):
+    """`gitguard.linked_worktree_git_dir` of `<directory>/<name>` in the project at `root`'s repo `name`, or None.
+
+    It adds that the `.git` is a regular file, not a symlink, and that the
+    worktree's `gitdir` record points back at it.
+    """
+    pointer = os.path.join(directory, name, ".git")
+    if os.path.islink(pointer) or not os.path.isfile(pointer):
+        return None
+    git_dir = gitguard.linked_worktree_git_dir(
+        os.path.dirname(pointer), worktrees.project_git_dir(root, name), gitguard.discard)
+    if git_dir and gitguard.worktree_checkout_pointer(git_dir) == pointer:
+        return git_dir
+    return None
+
+
+def _in_project(real, root, project, warn):
+    """The `Workspace` for real path `real` under `project`'s real `root`; None to leave it to git.
+
+    By the first component below `root`: none is the project root; `plan` is
+    left to git once `gitguard.plan_repository` accepts it, else refused; a
+    `<repo>.git` is refused. Elsewhere the workspace is the outermost
+    directory holding a worktree `_repo_git_dir` accepts, so nothing written
+    inside one makes a smaller one; its repos are those, in the project's
+    order, the rest going to `warn`. A directory holding none is refused.
+    """
+    parts = os.path.relpath(real, root).split(os.sep)
+    if parts == [os.curdir]:
+        return Workspace(Kind.PROJECT_ROOT, root, True,
+                         gitguard.plan_repository(root, None, warn), ())
+    if parts[0] == gitguard.PLAN:
+        if gitguard.plan_repository(root, None, warn):
+            return None
+        raise WorkspaceError("%s is not a repository of its own" % os.path.join(root, gitguard.PLAN))
+    top = os.path.join(root, parts[0])
+    if top in {worktrees.project_git_dir(root, name) for name in project.repos}:
+        raise WorkspaceError("%s is in a repo's git dir %s, not in a workspace" % (real, top))
+    for depth in range(1, len(parts) + 1):
+        directory = os.path.join(root, *parts[:depth])
+        found = [(name, _repo_git_dir(root, directory, name)) for name in project.repos]
+        if not any(git_dir for _, git_dir in found):
+            continue
+        for name, git_dir in found:
+            if git_dir is None:
+                warn("%s is not a worktree of %s, so it is left out" % (
+                    os.path.join(directory, name), worktrees.project_git_dir(root, name)))
+        return Workspace(Kind.PROJECT_WORKSPACE, directory, False, None, tuple(
+            (name, os.path.join(directory, name), git_dir)
+            for name, git_dir in found if git_dir))
+    raise WorkspaceError("%s is in no workspace of the project at %s: no directory "
+                         "on the way holds a worktree of its repos %s"
+                         % (real, root, ", ".join(project.repos)))
+
+
+def resolve(directory, env, org=None, warn=None):
     """The `Workspace` a launch from `directory` works on.
 
-    `warn` gets what `gitguard.layout_with_common_dir` reports for the root.
+    Every org file in `env`'s orgs dir is loaded, and one that does not load
+    is a WorkspaceError. A directory under the root of a project of any org
+    is resolved by `_in_project`, and refused when `org` and `env` pick
+    another org, as `orgs.resolve` reads them. `warn` gets what
+    `_in_project` and `gitguard.layout_with_common_dir` report.
     """
+    report = warn or gitguard.discard
+    try:
+        known = orgs.load_all(orgs.orgs_dir(env))
+    except orgs.OrgError as exc:
+        raise WorkspaceError(str(exc)) from None
+    held = orgs.project_holding(known.values(), directory)
+    if held:
+        owner, name, root = held
+        picked = orgs.picked_name(org, env)
+        if picked and picked != owner.name:
+            raise WorkspaceError("%s is in project %s of org %s, not of org %s, %s" % (
+                directory, name, owner.name, picked, orgs.picked_by(org, env)))
+        resolved = _in_project(os.path.realpath(directory), root,
+                               owner.projects[name], report)
+        if resolved:
+            return resolved
     root = _top_level(directory)
-    layout, common = gitguard.layout_with_common_dir(root, warn)
+    layout, common = gitguard.layout_with_common_dir(root, report)
     if layout.view_read_only:
         return Workspace(Kind.CLONE_ROOT, root, True, layout.repository, ())
     return Workspace(_kind(common), root, False, root, ())
 
 
-def main(argv, out=sys.stdout, err=sys.stderr):
-    """Print the root of the workspace for the one directory in `argv`."""
+def launchable(resolved):
+    """`resolved`, unless it is in `PROJECT_KINDS`, where no session is launched: a WorkspaceError."""
+    if resolved.kind in PROJECT_KINDS:
+        raise WorkspaceError("%s is a %s; launching a session in a project is not "
+                             "supported" % (resolved.root, resolved.kind.value))
+    return resolved
+
+
+def main(argv, out=sys.stdout, err=sys.stderr, env=None):
+    """Print the `launchable` root of the workspace for the one directory in `argv`, resolved with `env`, os.environ by default."""
     if len(argv) != 1 or not argv[0].strip():
         err.write("usage: workspace <directory>\n")
         return 2
-    out.write("%s\n" % resolve(argv[0]).root)
+    try:
+        resolved = launchable(resolve(argv[0], os.environ if env is None else env))
+    except WorkspaceError as exc:
+        err.write("workspace: %s\n" % exc)
+        return 1
+    out.write("%s\n" % resolved.root)
     return 0
