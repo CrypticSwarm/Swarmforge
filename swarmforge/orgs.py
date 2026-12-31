@@ -35,8 +35,9 @@ It also states where each tong layer's directory defaults to, as the
 Makefile does.
 
 `create` writes a new file and never overwrites one. `add_repo` and
-`remove_repo` change one `repos` entry and keep every other line of the file
-as written, since these files are edited by hand.
+`remove_repo` change one `repos` entry, and `add_project` adds one `projects`
+entry, keeping every other line of the file as written, since these files are
+edited by hand.
 """
 
 import collections
@@ -631,6 +632,35 @@ def remove_repo(env, org_name, repo_name):
     _replace(*_edited(
         org, "repos", lambda lines, block: _remove_line(lines, block, repo_name),
         expected))
+
+
+def add_project(env, org_name, name, root, repos):
+    """Add project `name` to org `org_name` once `check_add_project` allows it."""
+    _replace(*check_add_project(env, org_name, name, root, repos))
+
+
+def check_add_project(env, org_name, name, root, repos):
+    """The (file, text) `add_project` would write for project `name`.
+
+    `root` is written as given and need not exist yet; `repos` are the member
+    names, in order, written one per line. Whatever `load_all` would refuse
+    with the project in place is refused here, as an OrgError, and nothing
+    is written.
+    """
+    known = load_all(orgs_dir(env))
+    org = _require_org(env, known, org_name)
+    _require_name(org.file, "project name", name)
+    key = "projects." + name
+    if name in org.projects:
+        raise OrgError("%s: %s already exists" % (org.file, key))
+    project = Project(_path(org.file, key + ".root", root), tuple(repos))
+    expected = dataclasses.replace(org, projects={**org.projects, name: project})
+    entry = ([name + ":", "  root: " + _quote(root), "  repos:"]
+             + ["    - " + _quote(repo) for repo in repos])
+    edited = _edited(org, "projects",
+                     lambda lines, block: _add_lines(lines, block, entry), expected)
+    _refuse_overlaps({**known, org_name: expected}.values())
+    return edited
 
 
 def create(env, name, root=None, data_dirs=(), repos=()):

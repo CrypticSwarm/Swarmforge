@@ -658,6 +658,103 @@ class RemoveRepoTests(EditCase):
                            file)
 
 
+class AddProjectTests(EditCase):
+    """acme lists `api` and `web` and has project `site`; other lists `svc` and project `docs`."""
+
+    def setUp(self):
+        super().setUp()
+        git(self.root, "worktree", "add", "-q", self.path("wts", "api-wt"), "topic")
+        self.acme = self.write("acme.yaml", (
+            "repos:\n  api: %s\n  web: /w\n"
+            "projects:   # worked on together\n"
+            "    site:\n"
+            "        root: /s   # the site\n"
+            "        repos: [web]\n"
+            "    # trailing\n"
+            "root: /r\n") % self.root)
+        self.other = self.write("other.yaml", (
+            "repos:\n  svc: %s\nprojects:\n  docs:\n    root: %s\n    repos: [svc]\n"
+        ) % (self.path("svc"), self.path("docs")))
+
+    def test_the_entry_goes_after_the_block_keeping_every_other_line(self):
+        before = self.read(self.acme)
+        shop = self.path("shop")
+        file, text = orgs.check_add_project(self.env, "acme", "shop", shop, ["web", "api"])
+        self.assertEqual((file, self.read(self.acme)), (self.acme, before))
+        orgs.add_project(self.env, "acme", "shop", shop, ["web", "api"])
+        self.assertEqual(self.read(self.acme), text)
+        self.assertEqual(text, before.replace("    # trailing\n", (
+            "    shop:\n"
+            '      root: "%s"\n'
+            "      repos:\n"
+            '        - "web"\n'
+            '        - "api"\n'
+            "    # trailing\n") % shop))
+        self.assertEqual(orgs.get(self.env, "acme").projects["shop"],
+                         orgs.Project(shop, ("web", "api")))
+        self.assertFalse(os.path.exists(shop))
+
+    def test_a_missing_block_is_appended(self):
+        file = self.write("solo.yaml", "# solo\nrepos:\n  one: /o   # first\n")
+        orgs.add_project(self.env, "solo", "pair", "/p/", ["one"])
+        self.assertEqual(self.read(file), (
+            "# solo\nrepos:\n  one: /o   # first\n"
+            'projects:\n  pair:\n    root: "/p/"\n    repos:\n      - "one"\n'))
+        self.assertEqual(orgs.load("solo", file).projects,
+                         {"pair": orgs.Project("/p", ("one",))})
+
+    def test_a_member_named_like_another_scalar_loads_as_its_name(self):
+        file = self.write("solo.yaml", "repos:\n  2024: /y\n  true: /t\n")
+        orgs.add_project(self.env, "solo", "pair", "/p", ["2024", "true"])
+        self.assertIn('      - "2024"\n      - "true"\n', self.read(file))
+        self.assertEqual(orgs.load("solo", file).projects["pair"].repos,
+                         ("2024", "true"))
+
+    def test_a_root_overlapping_a_project_root_in_the_same_org_is_refused(self):
+        self.write("acme.yaml", self.read(self.acme).replace("/s ", self.path("s") + " "))
+        message = re.escape("%s: projects.site.root %s overlaps projects.shop.root %s in %s"
+                            % (self.acme, self.path("s"), self.path("s", "in"), self.acme))
+        self.assertRefused(
+            lambda: orgs.add_project(self.env, "acme", "shop", self.path("s", "in"), ["api"]),
+            message, self.acme, self.other)
+
+    def test_refusals_leave_every_file_unchanged(self):
+        acme, other = re.escape(self.acme), re.escape(self.other)
+        overlap = r"^%s: projects\.shop\.root %s overlaps "
+        cases = [
+            (dict(org_name="nope"), r"no org 'nope' \(known: acme, other\)"),
+            (dict(name="a.b"), r"acme\.yaml: project name 'a\.b' must be"),
+            (dict(name="web"), r"acme\.yaml: projects\.web is also a repo's name"),
+            (dict(name="site"), r"acme\.yaml: projects\.site already exists"),
+            (dict(repos=["api", "nope"]),
+             r"acme\.yaml: projects\.shop\.repos: no repo 'nope' \(known: api, web\)"),
+            (dict(repos=["api", "api"]), r"projects\.shop\.repos lists api twice"),
+            (dict(repos=[]), r"projects\.shop\.repos must be a non-empty list"),
+            (dict(root="shop"), r"projects\.shop\.root must be absolute or start with ~"),
+            (dict(root=self.path("wts")), (overlap + "checkout %s of repos\\.api in %s$") % (
+                acme, re.escape(self.path("wts")),
+                re.escape(self.path("wts", "api-wt")), acme)),
+            (dict(root=self.path("api", "sub")), (overlap + "checkout %s of repos\\.api in %s$") % (
+                acme, re.escape(self.path("api", "sub")), re.escape(self.root), acme)),
+            (dict(root=self.path("svc", "in")), (overlap + "checkout %s of repos\\.svc in %s$") % (
+                acme, re.escape(self.path("svc", "in")), re.escape(self.path("svc")), other)),
+            (dict(root=self.path("docs", "sub")), (overlap + "projects\\.docs\\.root %s in %s$") % (
+                acme, re.escape(self.path("docs", "sub")), re.escape(self.path("docs")), other)),
+        ]
+        for arguments, message in cases:
+            arguments = dict({"org_name": "acme", "name": "shop",
+                              "root": self.path("shop"), "repos": ["api"]}, **arguments)
+            with self.subTest(**arguments):
+                self.assertRefused(lambda: orgs.add_project(self.env, **arguments),
+                                   message, self.acme, self.other)
+
+    def test_an_inline_projects_value_is_refused(self):
+        file = self.write("acme.yaml", "repos:\n  web: /w\nprojects: ~   # none yet\n")
+        self.assertRefused(
+            lambda: orgs.add_project(self.env, "acme", "shop", "/p", ["web"]),
+            "projects has an inline value; edit the file by hand", file)
+
+
 class CreateTests(EditCase):
     """`HOME` is a scratch directory, so data dirs land inside the test's tree."""
 
