@@ -92,7 +92,7 @@ swarmforge launch opencode --message='-v is broken; look at the parser'
 
 `launch HARNESS` runs `make run_HARNESS WORKSPACE_DIR=$(pwd)` against this checkout's Makefile and exits as make does.
 It stays make's parent, so closing its terminal ends the session even when it is a tmux window's own command, as `worktree new --harness` runs it.
-When the directory belongs to an [org](orgs.md#which-org-applies), it adds [that org's variables](orgs.md#what-each-key-sets).
+When the directory belongs to an [org](orgs.md#which-org-applies), it adds [that org's variables](orgs.md#what-each-key-sets), and `--org NAME` adds `SWARMFORGE_ORG=NAME`.
 `--no-prompt` adds `NO_PROMPT=1`, so a workspace tong that needs [approval](tongs/approval.md) refuses the launch instead of asking; use it when no one is at the terminal to answer.
 `--plan` adds `MOUNT_PLAN=1`, which mounts the `plan/` repository of the `clone` or `init` layout the directory belongs to at `/plan`, read-write, with the [git guard](git-guard.md) any checkout gets.
 When there is no plan repository to mount, the launch says why and goes ahead without `/plan`.
