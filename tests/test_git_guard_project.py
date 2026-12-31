@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
-"""Unit tests for swarmforge.gitguard in a project workspace: `--repo`, repeated.
+"""Unit tests for swarmforge.gitguard in a project: `--repo`, repeated, and `--project`.
 
 Run: python3 tests/test_git_guard_project.py
 """
 
 import io
 import os
+import shutil
 import subprocess
 import unittest
 from unittest import mock
 
-from git_fixtures import GIT_ENV, at_or_below, destination, git, source
+from git_fixtures import GIT_ENV, at_or_below, destination, git, plan_mounts, source
 from org_fixtures import OrgCase
 
 from swarmforge import gitguard
 
 REPOS = ("api", "web")
+TARGETS = ("/a", "/b")
+PLAN_AT = "/plan"
 
 
 class ProjectWorkspaceCase(OrgCase):
@@ -27,11 +30,17 @@ class ProjectWorkspaceCase(OrgCase):
             self.shop, {name: self.origin(name=name) for name in REPOS})
         self.ws = self.add_workspace(self.shop, "ws", REPOS)
         self.other = self.add_workspace(self.shop, "other", REPOS)
+        self.plan = os.path.join(self.shop, gitguard.PLAN)
 
-    def mounts(self, repos=REPOS, warn=None, targets=("/workspace",)):
+    def mounts(self, repos=REPOS, warn=None, targets=("/workspace",), **options):
         return gitguard.build_mounts(
             self.ws, list(targets), warn=warn, worktree_at="/workspace",
-            repos=[os.path.join(self.ws, name) for name in repos])
+            repos=[os.path.join(self.ws, name) for name in repos], **options)
+
+    def nest_in_plan(self):
+        """A worktree of web checked out at plan/nested."""
+        self.add_workspace(self.shop, os.path.join(gitguard.PLAN, "nested"), ("web",))
+        return os.path.join(self.plan, "nested", "web")
 
     def main(self, *argv):
         out, err = io.StringIO(), io.StringIO()
@@ -179,6 +188,77 @@ class CommandLine(ProjectWorkspaceCase):
             self.assertEqual(out, "")
             self.assertIn("--repo", err)
         self.assertEqual(self.main("--repo")[0], 2)
+
+    def test_a_project_that_is_not_the_root_or_above_the_workspace_is_refused(self):
+        for argv in (("--project", self.shop),
+                     ("--project", self.ws, "--repo", "api=%s/api" % self.ws),
+                     ("--project", "", "--repo", "api=%s/api" % self.ws),
+                     ("--project",)):
+            code, out, err = self.main("--view-mode", *argv)
+            self.assertEqual((code, out), (2, ""), argv)
+            self.assertIn("--project", err)
+
+
+class ProjectRoot(ProjectWorkspaceCase):
+    def root_mounts(self, plan_at=None):
+        self.warnings = []
+        return gitguard.build_mounts(self.shop, list(TARGETS), warn=self.warnings.append,
+                                     plan_at=plan_at, project=self.shop)
+
+    def test_only_plan_is_mounted_writable_with_the_checkout_guard(self):
+        containers = [target + "/plan" for target in TARGETS]
+        mounts = self.root_mounts()
+        self.assertEqual(mounts, plan_mounts(self.plan, containers))
+        for container in containers:
+            self.assert_plan_guarded_at(mounts, self.plan, container)
+        self.assertEqual(self.warnings, [])
+
+    def test_a_repository_above_the_root_is_not_read(self):
+        before = self.root_mounts()
+        git(os.path.dirname(self.shop), "init", "-q")
+        self.assertEqual(self.root_mounts(), before)
+
+    def test_without_plan_nothing_is_mounted(self):
+        shutil.rmtree(self.plan)
+        self.assertEqual(self.root_mounts(), [])
+
+    def assert_not_its_own_repository(self):
+        self.assertEqual(self.root_mounts(PLAN_AT), [])
+        self.assertIn("%s is not a repository of its own" % self.plan,
+                      "\n".join(self.warnings))
+
+    def test_a_plain_plan_directory_leaves_nothing_mounted(self):
+        shutil.rmtree(self.plan)
+        os.makedirs(os.path.join(self.plan, "notes"))
+        self.assert_not_its_own_repository()
+
+    def test_a_plan_that_is_a_repos_worktree_leaves_nothing_mounted(self):
+        shutil.rmtree(self.plan)
+        git(os.path.join(self.shop, "api.git"), "worktree", "add", "-q", "-b",
+            "planned", self.plan, "origin/main")
+        self.assert_not_its_own_repository()
+
+    def test_a_repos_worktree_in_plan_leaves_nothing_mounted(self):
+        nested = self.nest_in_plan()
+        self.assertEqual(self.root_mounts(PLAN_AT), [])
+        self.assertIn("%s is a worktree checked out in %s" % (nested, self.plan),
+                      "\n".join(self.warnings))
+
+    def test_plan_at_mounts_plan_there_too(self):
+        without = self.root_mounts()
+        self.assertEqual(self.root_mounts(PLAN_AT), without + plan_mounts(self.plan, [PLAN_AT]))
+
+    def assert_view_mode_ro(self):
+        argv = ["--workspace", self.shop, "--target", TARGETS[0], "--target", TARGETS[1],
+                "--project", self.shop, "--view-mode"]
+        out = io.StringIO()
+        self.assertEqual(gitguard.main(argv, out=out, err=io.StringIO()), 0)
+        self.assertEqual(out.getvalue().splitlines(), ["ro"] + self.root_mounts())
+
+    def test_the_view_mode_is_ro_with_or_without_plan(self):
+        self.assert_view_mode_ro()
+        shutil.rmtree(self.plan)
+        self.assert_view_mode_ro()
 
 
 if __name__ == "__main__":

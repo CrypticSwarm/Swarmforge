@@ -519,7 +519,7 @@ def build_project(dest, repos):
 
 def project_git_dir(root, name):
     """The bare repository of repo `name` in the project laid out at `root`."""
-    return os.path.join(root, name + ".git")
+    return os.path.join(root, name + gitguard.REPO_GIT_SUFFIX)
 
 
 def clone_into_project(root, name, url):

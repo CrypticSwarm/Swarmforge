@@ -55,6 +55,9 @@ The guard creates an empty `.git` file there on the host and mounts it read-only
 Git refuses it with `invalid gitfile format` and stops looking, so `git status` at the workspace root fails while each repo, which has its own `.git`, works as usual.
 Anything else already at `<workspace>/.git`, such as a `gitdir:` file, a directory, a symlink, or a hard link to a file the session can write, could still steer host git, so git-guard refuses it and exits non-zero with no mounts until it is removed.
 
+`git-guard --project ROOT` says the workspace is the root of a project, which no `.git` marks, so only the caller can say so.
+`ROOT` is guarded as a clone root is: the view is the whole project, every `<repo>.git` and workspace included, no repository above `ROOT` is read, and `ROOT/plan/` is its repository, also left out when a worktree of a project `<repo>.git` is checked out inside it.
+
 Anywhere else, the rest of the session's own git dirs stays writable, so committing, branching, fetching, and `git worktree add` work as usual.
 Commands that write config do not, by design: `git config --local`, `git remote add`, `git submodule update --init`, and `git sparse-checkout` fail with `could not write config file ...: Device or resource busy`, and hook installers like `pre-commit install` or husky fail on the read-only `.git/hooks`.
 `git worktree repair` and `git worktree move` fail the same way on the read-only registration above, which `status`, `commit` and `worktree list` never write.

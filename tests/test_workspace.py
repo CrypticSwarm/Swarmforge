@@ -189,6 +189,12 @@ class ProjectRoot(InProject):
         with self.assertRaisesRegex(WorkspaceError, r"plan is not a repository of its own"):
             self.resolve(self.directory("shop", "plan", "notes"))
 
+    def test_a_repos_worktree_in_plan_leaves_the_root_no_repository(self):
+        self.add_workspace(self.shop, os.path.join("plan", "nested"), ("api",))
+        warnings = []
+        self.assertIsNone(self.resolve(self.shop, warnings.append).repository)
+        self.assertIn("is a worktree checked out in", "\n".join(warnings))
+
     def test_a_repos_git_dir_is_refused(self):
         with self.assertRaisesRegex(WorkspaceError, r"in a repo's git dir"):
             self.resolve(os.path.join(self.shop, "web.git", "refs"))
