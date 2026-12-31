@@ -28,6 +28,7 @@ from swarmforge import tongs
 from swarmforge import gitguard
 from swarmforge import harness as harnesses
 from swarmforge.harness.spec import provided
+from swarmforge.workspace import resolve as resolve_workspace
 
 from .docker import DockerError
 from .errors import OrchestrationError
@@ -73,10 +74,10 @@ def _workspace_git_dir_specs(defn, workspace, warn=None):
 def session_repository(workspace, warn=None):
     """`(source, missing, root)` for the tongs of a session at `workspace`.
 
-    `source` is the host directory a tong's `workspace` mount binds: the
-    session's repository from `gitguard.workspace_layout`, which is
-    `workspace` itself anywhere but a clone root. `root` is None, or at a
-    clone root the layout's root. `missing` is None, or at a
+    `source` is the host directory a tong's `workspace` mount binds:
+    `workspace` itself anywhere but a clone root, and there the repository
+    `swarmforge.workspace.resolve` gives. `root` is None, or at a clone root
+    the layout's root with its symlinks resolved. `missing` is None, or at a
     clone root with no repository, why no tong can mount one: with the
     command that adds `plan` when there is none, else naming the `plan` that
     is not a repository of its own. `warn` gets the guard's reports only
@@ -85,21 +86,22 @@ def session_repository(workspace, warn=None):
     if not workspace:
         return workspace, None, None
     reports = []
-    layout = gitguard.workspace_layout(workspace, reports.append)
-    if not layout.view_read_only:
+    resolved = resolve_workspace(workspace, reports.append)
+    if not resolved.read_only:
         return workspace, None, None
-    if layout.repository:
-        return layout.repository, None, layout.view
+    root = os.path.realpath(resolved.root)
+    if resolved.repository:
+        return resolved.repository, None, root
     for report in reports if warn else ():
         warn(report)
-    plan = os.path.join(layout.view, gitguard.PLAN)
+    plan = os.path.join(root, gitguard.PLAN)
     if os.path.lexists(plan):
         return None, ("%s is not a repository of its own, so no tong can "
-                      "mount the workspace" % plan), layout.view
+                      "mount the workspace" % plan), root
     return None, (
         "%s has no %s repository, so no tong can mount the workspace; add "
         "one there with `mkdir %s && git -C %s init`"
-        % (layout.view, gitguard.PLAN, gitguard.PLAN, gitguard.PLAN)), layout.view
+        % (root, gitguard.PLAN, gitguard.PLAN, gitguard.PLAN)), root
 
 
 def _needs_missing_repository(defn, missing):
