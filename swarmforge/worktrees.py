@@ -59,28 +59,15 @@ class LayoutError(ValueError):
     """The destination cannot hold the layout; str(exc) names the path."""
 
 
-# `-C` does not override these: a hook's build would land in the caller's repo.
-REPO_ENVIRONMENT = (
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_COMMON_DIR",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_NAMESPACE",
-)
-
-
 def git(cwd, *args, capture=False, quiet=False):
     """Run git in `cwd` through `command.run`, its stdout stripped if captured.
 
-    `REPO_ENVIRONMENT` is dropped from the environment git is handed, so `cwd`
-    alone decides which repository the command lands in.
+    Git is handed `gitguard.git_environment`, so `cwd` alone decides which
+    repository the command lands in.
     """
-    environment = {key: value for key, value in os.environ.items()
-                   if key not in REPO_ENVIRONMENT}
     output = command.run(["git", "-C", cwd] + list(args), GitError,
-                         capture=capture, quiet=quiet, env=environment)
+                         capture=capture, quiet=quiet,
+                         env=gitguard.git_environment())
     return output.strip() if capture else None
 
 
