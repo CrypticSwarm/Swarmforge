@@ -7,9 +7,11 @@ import re
 import sys
 import time
 
-from swarmforge import command, gitguard, harness, names, orgs, tmux, worktrees
+from swarmforge import command, harness, names, orgs, tmux, worktrees
 from swarmforge.anvil import DockerCLI, discard_opening_message_copy
 from swarmforge.privatefile import user_temp_dir_env
+from swarmforge.workspace import Kind
+from swarmforge.workspace import resolve as resolve_workspace
 
 from .args import (
     configure_no_prompt,
@@ -147,14 +149,15 @@ def configure(parser):
 def clone_layout(path):
     """The Repository holding `path`, refused unless `clone` or `init` built it.
 
-    The layout's `plan/` repository is refused as well: worktrees go beside
-    it, at the root.
+    It is built that way where `swarmforge.workspace.resolve` gives a clone
+    root or a clone worktree. The layout's `plan/` repository is refused as
+    well: worktrees go beside it, at the root.
     """
     repository = worktrees.find_repository(path)
-    if gitguard.workspace_layout(repository.root).view_read_only:
+    if resolve_workspace(path).kind in (Kind.CLONE_ROOT, Kind.CLONE_WORKTREE):
         return repository
-    outer = gitguard.workspace_layout(os.path.dirname(repository.root))
-    if outer.view_read_only and \
+    outer = resolve_workspace(os.path.dirname(repository.root))
+    if outer.kind is Kind.CLONE_ROOT and \
             outer.repository == os.path.realpath(repository.root):
         raise worktrees.LayoutError(
             "%s is the layout's own repository, not a worktree; run this "
