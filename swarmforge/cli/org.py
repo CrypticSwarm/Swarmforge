@@ -5,7 +5,7 @@ import os
 
 from swarmforge import orgs
 
-from .args import DIRECTORIES, nonempty, org_names, org_repos
+from .args import DIRECTORIES, listed_repos, nonempty, org_names
 
 ADD_DESCRIPTION = """\
 List the repository holding PATH in org ORG, and print `NAME: ROOT`.
@@ -115,7 +115,7 @@ def configure(parser):
                          help="org to edit (required with NAME)").completer = org_names
     remover.add_argument("name", metavar="NAME", nargs="?", type=nonempty,
                          help="repo to drop (default: the one holding .)"
-                         ).completer = _removable_repos
+                         ).completer = listed_repos
 
 
 def repo_add(options):
@@ -138,11 +138,6 @@ def _unheld(org_name, path, projects=False):
     """
     held = "repo checkout or project root" if projects else "repo checkout"
     return "no %s of %s holds %s" % (held, org_name or "any org", path)
-
-
-def _removable_repos(parsed):
-    """A completer of the repos --org lists; none without --org, which NAME needs."""
-    return org_repos(parsed.org) if parsed.org else []
 
 
 def repo_remove(options):

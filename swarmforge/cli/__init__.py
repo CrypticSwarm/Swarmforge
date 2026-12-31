@@ -22,6 +22,7 @@ the same layout, one from a remote and one empty, and a third opens it:
     swarmforge org list
     swarmforge org show NAME
     swarmforge org which [PATH]
+    swarmforge project new NAME --org ORG [--path DIR] REPO...
     swarmforge completion {bash,zsh}
     swarmforge --version
 
@@ -39,6 +40,7 @@ One module per concern:
     setup   interactive setup actions
     launch  the `launch` subcommand
     org     the `org` subcommand: creating, inspecting and editing org files
+    project  the `project` subcommand: laying out an org's repos to work on together
     tmux    the `tmux` subcommand and its actions
     worktree  the `worktree` subcommand: worktrees in their own windows, added and removed
     completion  the `completion` subcommand's shell script, and the candidates it asks for

@@ -115,7 +115,7 @@ projects:
     repos: [api, web]                # or one `- api` line per member
 ```
 
-No command writes `projects`; add it to the file by hand.
+[`swarmforge project new`](cli.md#creating-a-project) lays a project out and adds its entry; you can also add one to the file by hand.
 A file is refused for:
 
 - a project name that breaks the repo-name rule, or that is also a repo's name in that org;

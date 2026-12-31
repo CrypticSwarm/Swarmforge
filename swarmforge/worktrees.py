@@ -10,18 +10,25 @@
 Further branches are sibling directories from `git worktree add`, sharing the
 objects and refs in `PATH/.git`.
 
-`core.bare` lives in `PATH/.git/config.worktree` rather than `PATH/.git/config`
-because the anvil's git guard (`swarmforge.gitguard`) plants a read-only
-`commondir` in every git dir it mounts, and git ignores `core.bare` in a git
-dir holding one -- a guarded `PATH/.git` would read as a checkout of `PATH/`.
-Git reads `config.worktree` after that decision.
+`build_project` lays several repositories out under one root, none checked
+out:
 
-`gc.worktreePruneExpire` is `never` in `PATH/.git/config`, so `git gc` keeps
-a worktree whose checkout it cannot find, however old. Inside an anvil the
-layout's other worktrees are host paths the container lacks, so they read as
-prunable, and an automatic `gc` would drop their registration on the host once
-it was old enough. The anvil mounts that config read-only, so a session cannot
-turn the setting off.
+    PATH/
+      <name>.git/  one per member, bare, made as `clone` makes `PATH/.git`
+      plan/        a repository of its own, empty
+
+`core.bare` lives in each bare repository's `config.worktree` rather than its
+`config` because the anvil's git guard (`swarmforge.gitguard`) plants a
+read-only `commondir` in every git dir it mounts, and git ignores `core.bare`
+in a git dir holding one -- a guarded `PATH/.git` would read as a checkout of
+`PATH/`. Git reads `config.worktree` after that decision.
+
+`gc.worktreePruneExpire` is `never` in each bare repository's config, so
+`git gc` keeps a worktree whose checkout it cannot find, however old. Inside
+an anvil the layout's other worktrees are host paths the container lacks, so
+they read as prunable, and an automatic `gc` would drop their registration on
+the host once it was old enough. The anvil mounts that config read-only, so a
+session cannot turn the setting off.
 
 `git clone --bare` is not what builds the clone: it records no
 `remote.origin.fetch` refspec, so a later `git fetch` updates nothing, and it
@@ -36,6 +43,7 @@ or not.
 """
 
 import collections
+import contextlib
 import os
 import re
 import shutil
@@ -233,6 +241,20 @@ def set_head(git_dir, branch):
     git(git_dir, "symbolic-ref", "HEAD", "refs/heads/%s" % branch)
 
 
+def clone_bare(git_dir, url, branch=None):
+    """Create `git_dir` as a bare repository fetched from `url`; return its default branch.
+
+    That is `branch`, or else origin's default, and HEAD names it.
+    `core.bare` is kept in the worktree config. No worktree is added.
+    """
+    init_bare(git_dir)
+    fetch_origin(git_dir, url)
+    default = branch or remote_default_branch(git_dir)
+    set_head(git_dir, default)
+    make_bare_by_worktree_config(git_dir)
+    return default
+
+
 def make_bare_by_worktree_config(git_dir):
     """Move `core.bare` into `git_dir`'s worktree config, keeping it bare.
 
@@ -370,23 +392,32 @@ def ref_names(git_dir, field, *patterns):
     return [name for name, _, symref in lines if not symref]
 
 
-def _succeeds(cwd, *args):
-    """Whether git `args` exits 0 in `cwd`; a git that cannot run is a GitError."""
+def _probe(cwd, *args):
+    """Git `args`' stripped stdout in `cwd`, or None when it exits non-zero; a git that cannot run is a GitError."""
     try:
-        git(cwd, *args, capture=True, quiet=True)
+        return git(cwd, *args, capture=True, quiet=True)
     except GitError as exc:
         if exc.returncode is None:
             raise
-        return False
-    return True
+        return None
+
+
+def _succeeds(cwd, *args):
+    """Whether git `args` exits 0 in `cwd`; see `_probe`."""
+    return _probe(cwd, *args) is not None
+
+
+def origin_url(path):
+    """The `remote.origin.url` the repository holding `path` sets, as written; None without one or a repository."""
+    return _probe(path, "config", "--local", "--get", "remote.origin.url") or None
 
 
 def add_plan(dest, warn=None):
     """Create `dest/plan` as a repository of its own beside the layout.
 
-    A session launched at `dest` writes only there. Called once the default
-    branch's worktree is added to a `dest` that started empty, so anything
-    already at that path is the worktree or holds it, however the filesystem
+    A session launched at `dest` writes only there. Called once the rest of
+    the layout is in a `dest` that started empty, so anything already at that
+    path is a worktree of the layout or holds it, however the filesystem
     folds case; then nothing is created and `warn`, if given, is told why.
     """
     plan = os.path.join(dest, gitguard.PLAN)
@@ -436,6 +467,17 @@ def _release(dest, claimed):
             return
 
 
+@contextlib.contextmanager
+def _building(dest):
+    """`_claim` `dest` for the build run inside, and `_release` it should the build raise."""
+    claimed = _claim(dest)
+    try:
+        yield
+    except BaseException:
+        _release(dest, claimed)
+        raise
+
+
 def clone(url, dest, branch=None, warn=None):
     """Build the layout at `dest` from `url`, returning the worktree path.
 
@@ -444,21 +486,13 @@ def clone(url, dest, branch=None, warn=None):
     `warn` hears when it cannot.
     """
     dest = os.path.abspath(dest)
-    claimed = _claim(dest)
-    try:
+    with _building(dest):
         git_dir = os.path.join(dest, ".git")
-        init_bare(git_dir)
-        fetch_origin(git_dir, url)
-        default = branch or remote_default_branch(git_dir)
-        set_head(git_dir, default)
-        make_bare_by_worktree_config(git_dir)
+        default = clone_bare(git_dir, url, branch)
         path = os.path.join(dest, default)
         add_worktree(git_dir, default, path, start="origin/%s" % default)
         add_plan(dest, warn)
         return path
-    except BaseException:
-        _release(dest, claimed)
-        raise
 
 
 def init(dest, branch=None, warn=None):
@@ -469,8 +503,7 @@ def init(dest, branch=None, warn=None):
     `dest/plan` and `warn` are as for `clone`.
     """
     dest = os.path.abspath(dest)
-    claimed = _claim(dest)
-    try:
+    with _building(dest):
         git_dir = os.path.join(dest, ".git")
         init_bare(git_dir, initial_branch=branch)
         default = branch or local_default_branch(git_dir)
@@ -479,6 +512,16 @@ def init(dest, branch=None, warn=None):
         add_worktree(git_dir, default, path, orphan=True)
         add_plan(dest, warn)
         return path
-    except BaseException:
-        _release(dest, claimed)
-        raise
+
+
+def build_project(dest, members):
+    """Build the project layout at `dest`, one `<name>.git` per (name, url) in `members`.
+
+    Each is made by `clone_bare` and none is checked out; `add_plan` adds
+    `dest/plan`. A failure anywhere removes everything this made.
+    """
+    dest = os.path.abspath(dest)
+    with _building(dest):
+        for name, url in members:
+            clone_bare(os.path.join(dest, name + ".git"), url)
+        add_plan(dest)
