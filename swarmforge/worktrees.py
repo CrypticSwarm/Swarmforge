@@ -14,8 +14,11 @@ objects and refs in `PATH/.git`.
 out:
 
     PATH/
-      <name>.git/  one per member, bare, made as `clone` makes `PATH/.git`
+      <name>.git/  one per repo, bare, made as `clone` makes `PATH/.git`
       plan/        a repository of its own, empty
+
+`clone_into_project` clones one more repo into it later, and
+`workspaces_with_repo` finds the directories holding a repo's worktrees.
 
 `core.bare` lives in each bare repository's `config.worktree` rather than its
 `config` because the anvil's git guard (`swarmforge.gitguard`) plants a
@@ -501,14 +504,48 @@ def init(dest, branch=None, warn=None):
         return path
 
 
-def build_project(dest, members):
-    """Build the project layout at `dest`, one `<name>.git` per (name, url) in `members`.
+def build_project(dest, repos):
+    """Build the project layout at `dest`, one `<name>.git` per (name, url) in `repos`.
 
     Each is made by `clone_bare` and none is checked out; `add_plan` adds
     `dest/plan`. A failure anywhere removes everything this made.
     """
     dest = os.path.abspath(dest)
     with _building(dest):
-        for name, url in members:
-            clone_bare(os.path.join(dest, name + ".git"), url)
+        for name, url in repos:
+            clone_bare(project_git_dir(dest, name), url)
         add_plan(dest)
+
+
+def project_git_dir(root, name):
+    """The bare repository of repo `name` in the project laid out at `root`."""
+    return os.path.join(root, name + ".git")
+
+
+def clone_into_project(root, name, url):
+    """Clone repo `name` into the project at `root` from `url`; return its git dir.
+
+    It is made as `build_project` makes one. A missing `root` or an existing
+    git dir is refused, and a failing clone removes the git dir again.
+    """
+    root = os.path.abspath(root)
+    if not os.path.isdir(root):
+        raise LayoutError("%s is not a directory" % root)
+    git_dir = project_git_dir(root, name)
+    with _building(git_dir):
+        clone_bare(git_dir, url)
+    return git_dir
+
+
+def workspaces_with_repo(root, name):
+    """The workspaces of the project at `root` with a worktree of repo `name`, sorted.
+
+    Each is a registered worktree's parent directory relative to `root`,
+    whether or not its checkout still exists; none without the repo's git dir.
+    """
+    git_dir = project_git_dir(root, name)
+    if not os.path.isdir(git_dir):
+        return []
+    real_root = os.path.realpath(root)
+    return sorted({os.path.relpath(os.path.dirname(os.path.realpath(entry.path)), real_root)
+                   for entry in list_worktrees(git_dir)[1:]})

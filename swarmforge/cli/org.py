@@ -5,7 +5,9 @@ import os
 
 from swarmforge import orgs
 
-from .args import DIRECTORIES, listed_repos, nonempty, org_names
+from .args import DIRECTORIES, held_by, listed_repos, nonempty, org_names, unheld
+
+CHECKOUT_OR_ROOT = "repo checkout or project root"
 
 ADD_DESCRIPTION = """\
 List the repository holding PATH in org ORG, and print `NAME: ROOT`.
@@ -43,7 +45,7 @@ Print an org's file, settings, repos and projects.
 
 Each repo is printed as NAME  PATH, marked (missing) when PATH does not exist
 and (not a repository) when it is no repository's root or worktree. Each
-project is printed as NAME  ROOT  REPOS, its members comma-joined, marked
+project is printed as NAME  ROOT  REPOS, its repos comma-joined, marked
 (missing) when ROOT does not exist.
 """
 
@@ -131,15 +133,6 @@ def create(options):
     return 0
 
 
-def _unheld(org_name, path, projects=False):
-    """Why nothing applies to `path`, in org `org_name` or else in any org.
-
-    That is no repo checkout, nor with `projects` any project root, holding it.
-    """
-    held = "repo checkout or project root" if projects else "repo checkout"
-    return "no %s of %s holds %s" % (held, org_name or "any org", path)
-
-
 def repo_remove(options):
     if options.name:
         if not options.org:
@@ -147,13 +140,9 @@ def repo_remove(options):
                                 % options.name)
         orgs.remove_repo(os.environ, options.org, options.name)
         return 0
-    cwd = os.getcwd()
-    unpicked = {key: value for key, value in os.environ.items()
-                if key != orgs.ORG_ENV}
-    resolution = orgs.resolve(cwd, unpicked, name=options.org)
+    cwd, resolution = held_by(options.org)
     if resolution is None or resolution.repo is None:
-        raise orgs.OrgError(_unheld(
-            None if resolution is None else resolution.org.name, cwd))
+        raise orgs.OrgError(unheld(resolution, cwd, "repo checkout"))
     org, name = resolution.org, resolution.repo
     orgs.remove_repo(os.environ, org.name, name)
     print("%s: %s" % (name, org.repos[name]))
@@ -212,7 +201,7 @@ def which(options):
     path = os.path.abspath(options.path)
     resolution = orgs.resolve(path, os.environ)
     if resolution is None:
-        reason = (_unheld(None, path, projects=True) if orgs.load_all(orgs.orgs_dir())
+        reason = (unheld(None, path, CHECKOUT_OR_ROOT) if orgs.load_all(orgs.orgs_dir())
                   else "no orgs are defined in " + orgs.orgs_dir())
         print("org: - (%s)" % reason)
         return 0
@@ -225,7 +214,7 @@ def which(options):
         print("root: " + org.projects[resolution.project].root)
         return 0
     if resolution.repo is None:
-        print("repo: - (%s)" % _unheld(org.name, path, projects=True))
+        print("repo: - (%s)" % unheld(resolution, path, CHECKOUT_OR_ROOT))
         return 0
     print("repo: " + resolution.repo)
     print("path: " + org.repos[resolution.repo])

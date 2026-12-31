@@ -43,7 +43,7 @@ class LoadTests(OrgCase):
             repos={"api": "/home/me/code/api", "infra": "/src/acme-infra"},
         )})
 
-    def test_projects_load_with_flow_or_block_member_lists(self):
+    def test_projects_load_with_flow_or_block_repo_lists(self):
         self.write("acme.yaml", (
             "repos:\n  api: /a\n  web: /w\n"
             "projects:\n"
@@ -703,7 +703,7 @@ class AddProjectTests(EditCase):
         self.assertEqual(orgs.load("solo", file).projects,
                          {"pair": orgs.Project("/p", ("one",))})
 
-    def test_a_member_named_like_another_scalar_loads_as_its_name(self):
+    def test_a_repo_named_like_another_scalar_loads_as_its_name(self):
         file = self.write("solo.yaml", "repos:\n  2024: /y\n  true: /t\n")
         orgs.add_project(self.env, "solo", "pair", "/p", ["2024", "true"])
         self.assertIn('      - "2024"\n      - "true"\n', self.read(file))
@@ -755,13 +755,13 @@ class AddProjectTests(EditCase):
             "projects has an inline value; edit the file by hand", file)
 
 
-class ProjectMemberTests(EditCase):
+class ProjectRepoTests(EditCase):
     """acme has projects shop (api, lib), site (a flow list) and solo (web alone)."""
 
     TEXT = ("repos:\n  api: /a\n  web: /w\n  lib: /l\n"
             "projects:   # together\n"
             "  shop:\n"
-            "    repos:   # members\n"
+            "    repos:   # its own\n"
             '      - "api"   # first\n'
             "      - lib\n"
             "      # more to come\n"
@@ -773,25 +773,25 @@ class ProjectMemberTests(EditCase):
         super().setUp()
         self.acme = self.write("acme.yaml", self.TEXT)
 
-    def members(self, project):
+    def project_repos(self, project):
         return orgs.get(self.env, "acme").projects[project].repos
 
-    def test_add_puts_the_member_last_keeping_every_other_line(self):
-        file, text = orgs.check_add_project_member(self.env, "acme", "shop", "web")
+    def test_add_puts_the_repo_last_keeping_every_other_line(self):
+        file, text = orgs.check_add_project_repo(self.env, "acme", "shop", "web")
         self.assertEqual((file, self.read(self.acme)), (self.acme, self.TEXT))
-        orgs.add_project_member(self.env, "acme", "shop", "web")
+        orgs.add_project_repo(self.env, "acme", "shop", "web")
         self.assertEqual(self.read(self.acme), text)
         self.assertEqual(text, self.TEXT.replace("      - lib\n", '      - lib\n      - "web"\n'))
-        self.assertEqual(self.members("shop"), ("api", "lib", "web"))
+        self.assertEqual(self.project_repos("shop"), ("api", "lib", "web"))
 
-    def test_remove_drops_the_members_line_alone(self):
-        orgs.remove_project_member(self.env, "acme", "shop", "api")
+    def test_remove_drops_the_repos_line_alone(self):
+        orgs.remove_project_repo(self.env, "acme", "shop", "api")
         self.assertEqual(self.read(self.acme),
                          self.TEXT.replace('      - "api"   # first\n', ""))
-        self.assertEqual(self.members("shop"), ("lib",))
+        self.assertEqual(self.project_repos("shop"), ("lib",))
 
     def test_refusals_leave_the_file_unchanged(self):
-        add, remove = orgs.add_project_member, orgs.remove_project_member
+        add, remove = orgs.add_project_repo, orgs.remove_project_repo
         flow = r"acme\.yaml: projects\.site\.repos has an inline value; edit the file by hand"
         cases = [
             (add, "nope", "shop", "web", r"no org 'nope'"),
@@ -802,7 +802,7 @@ class ProjectMemberTests(EditCase):
             (add, "acme", "shop", "api", r"acme\.yaml: projects\.shop\.repos lists api twice"),
             (remove, "acme", "shop", "web", r"acme\.yaml: projects\.shop\.repos does not list web"),
             (remove, "acme", "solo", "web",
-             r"acme\.yaml: web is the only member of projects\.solo, and a project needs at least one"),
+             r"acme\.yaml: web is the only repo of projects\.solo, and a project needs at least one repo"),
             (add, "acme", "site", "api", flow),
             (remove, "acme", "site", "web", flow),
         ]
