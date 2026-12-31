@@ -225,7 +225,7 @@ Path completion needs bash 4 or later; under bash 3.2, the macOS default, path a
 
 ## Running a harness from a worktree
 
-The `run_*` harness targets auto-detect the git root from `WORKSPACE_DIR` and mount it at `/workspace`.
+The `run_*` harness targets ask `bin/workspace` for the workspace root of `WORKSPACE_DIR` and mount it at `/workspace`: git's top level in a checkout or worktree, and `WORKSPACE_DIR` itself outside git and at a clone root.
 For a linked git worktree they also mount the shared git common directory so git operations keep working inside the container.
 So `oc` works from repo roots, subdirectories, and linked worktrees such as `repo/main` with no extra flags, and the other `run_*` targets from the same places with their usual `WORKSPACE_DIR=$(pwd)`.
 A session launched in a worktree sees that one branch.

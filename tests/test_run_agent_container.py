@@ -42,13 +42,13 @@ from git_fixtures import at_or_below, destination, init_layout, source  # noqa: 
 
 DOCKER_STUB = "#!/bin/sh\nexit 0\n"
 
-# Stands in for PYTHON except for the guard, name and zone helpers; GIT_GUARD_OUTPUT fakes the guard.
+# Stands in for PYTHON except for the guard, workspace, name and zone helpers; GIT_GUARD_OUTPUT fakes the guard.
 CAPTURE_STUB = """#!/bin/sh
 case "$1" in
   */bin/git-guard)
     if [ -n "${GIT_GUARD_OUTPUT+set}" ]; then printf '%s\\n' "$GIT_GUARD_OUTPUT"; exit 0; fi
     exec "$PYTHON_REAL" "$@" ;;
-  */bin/project-name|*/bin/host-timezone) exec "$PYTHON_REAL" "$@" ;;
+  */bin/workspace|*/bin/project-name|*/bin/host-timezone) exec "$PYTHON_REAL" "$@" ;;
 esac
 : > "$CAPTURE_FILE"
 for arg in "$@"; do printf '%s\\0' "$arg" >> "$CAPTURE_FILE"; done
