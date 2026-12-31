@@ -11,6 +11,7 @@ completer only reads, running nothing but read-only git.
 """
 
 import argparse
+import contextlib
 import os
 import sys
 
@@ -50,6 +51,21 @@ def org_names(parsed):
 def org_repos(name):
     """The repos org `name` lists, reading only its own file."""
     return list(orgs.load_one(os.environ, name).repos)
+
+
+@contextlib.contextmanager
+def listing_made(path, made, org_name):
+    """Re-raise an OrgError raised inside as `path` having been `made` but not listed in org `org_name`."""
+    try:
+        yield
+    except orgs.OrgError as exc:
+        raise orgs.OrgError("%s was %s but not listed in org %s: %s"
+                            % (path, made, org_name, exc)) from None
+
+
+def listed_repos(parsed):
+    """A completer of the repos the `--org` given lists; none without --org."""
+    return org_repos(parsed.org) if parsed.org else []
 
 
 def configure_org(parser, help_prefix):

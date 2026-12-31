@@ -18,7 +18,7 @@ import sys
 from swarmforge import __version__, command, orgs, worktrees
 from swarmforge.anvil import DockerError
 
-from . import clone, completion, doctor, init, launch, org, run, setup, tmux, worktree
+from . import clone, completion, doctor, init, launch, org, project, run, setup, tmux, worktree
 
 COMMANDS = {
     "clone": clone,
@@ -26,6 +26,7 @@ COMMANDS = {
     "init": init,
     "launch": launch,
     "org": org,
+    "project": project,
     "run": run,
     "doctor": doctor,
     "setup": setup,

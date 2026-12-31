@@ -77,6 +77,7 @@ class CompleteTests(DiskCase):
             (["wo"], (WORDS, ["worktree"])),
             (["worktree", ""], (WORDS, ["new", "close"])),
             (["org", "repo", ""], (WORDS, ["add", "remove"])),
+            (["project", ""], (WORDS, ["new"])),
             (["tmux", "o"], (WORDS, ["open"])),
             (["bogus", ""], (WORDS, [])),
             (["org", "bogus", "-"], (WORDS, [])),
@@ -236,7 +237,8 @@ class OrgValueTests(DiskCase):
             ["org", "show", ""], ["launch", "--org", ""], ["doctor", "--org", ""],
             ["clone", "--org", ""],
             ["run", "--org", ""], ["org", "repo", "add", "--org", ""],
-            ["org", "repo", "remove", "--org", ""], ["tmux", "open", "--org", ""])]
+            ["org", "repo", "remove", "--org", ""], ["tmux", "open", "--org", ""],
+            ["project", "new", "shop", "--org", ""])]
             + [(["org", "show", "c"], ["corp"]), (["run", "--org=a"], ["--org=acme"])])
 
     def test_a_broken_org_file_still_names_its_org_but_an_invalid_name_none(self):
@@ -261,6 +263,14 @@ class OrgValueTests(DiskCase):
             (["org", "repo", "remove", ""], []),
         ])
 
+    def test_project_new_offers_the_repos_of_org_for_each_repo_and_without_it_none(self):
+        self.words([
+            (["project", "new", "shop", "--org", "acme", ""], ["api", "web"]),
+            (["project", "new", "shop", "--org=acme", "api", "w"], ["web"]),
+            (["project", "new", "--org", "corp", "shop", "l"], ["lib"]),
+            (["project", "new", "shop", ""], []),
+        ])
+
     def test_run_offers_the_runnable_tongs_of_the_layers_run_lists(self):
         self.words([
             (["run", ""], ["pulumi", "terraform"]),
@@ -273,6 +283,7 @@ class OrgValueTests(DiskCase):
         for words in (["tmux", "open", "--org", "nope", ""],
                       ["tmux", "open", "--org", "broken", ""],
                       ["org", "repo", "remove", "--org", "nope", ""],
+                      ["project", "new", "shop", "--org", "nope", ""],
                       ["run", "--org", "nope", ""]):
             with self.subTest(words=words):
                 self.silent(*words)

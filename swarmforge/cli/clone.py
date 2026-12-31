@@ -15,7 +15,7 @@ import os
 
 from swarmforge import orgs, worktrees
 
-from .args import DIRECTORIES, nonempty, note, org_names
+from .args import DIRECTORIES, listing_made, nonempty, note, org_names
 
 
 def configure(parser):
@@ -44,10 +44,7 @@ def run(options):
     worktree = worktrees.clone(options.url, dest, branch=options.branch,
                                warn=note)
     if options.org:
-        try:
+        with listing_made(root, "cloned", options.org):
             orgs.add_repo(os.environ, options.org, root, name=name)
-        except orgs.OrgError as exc:
-            raise orgs.OrgError("%s was cloned but not listed in org %s: %s"
-                                % (root, options.org, exc)) from None
     print(worktree)
     return 0

@@ -1,7 +1,7 @@
 # swarmforge CLI
 
 `swarmforge`, the command [`install.sh`](../README.md) puts on your `PATH`, checks
-setup, creates git repos laid out for worktrees, opens them in tmux, adds and closes worktrees, launches harnesses, and runs tool tongs.
+setup, creates git repos laid out for worktrees, opens them in tmux, adds and closes worktrees, lays out projects of an org's repos, launches harnesses, and runs tool tongs.
 `swarmforge --version` prints the version and the short commit of the checkout it runs from, such as `swarmforge 0.1.0 (abc1234)`, with `-dirty` after the commit when tracked files have uncommitted changes.
 
 - `swarmforge doctor` reports readiness without changing the host; add `--json` for structured output.
@@ -39,7 +39,7 @@ Add a branch from inside it with `git worktree add -b feature ../feature`, which
 Removing one is `git worktree remove ../feature`.
 [`swarmforge worktree new` and `close`](cli.md#adding-and-closing-worktrees) do both with a tmux window for each worktree.
 
-`clone` and `init` set `gc.worktreePruneExpire` to `never` in `repo/.git/config`, so `git gc` keeps a worktree whose checkout it cannot find, however old.
+`clone` and `init` set `gc.worktreePruneExpire` to `never` in `repo/.git/config`, and [`project new`](cli.md#creating-a-project) in each `<repo>.git/config`, so `git gc` keeps a worktree whose checkout it cannot find, however old.
 In a session, the layout's other worktrees are host paths the container lacks, so they read as `prunable` (see [Git repos and worktrees](git-guard.md)), and without the setting an automatic `gc` there would drop their registration on the host after three months.
 That config is read-only in the session, so the session cannot change the setting.
 For a layout made before, set it on the host in `repo/`:
@@ -196,6 +196,29 @@ It is removed on every way out except those that [skip teardown](tongs/README.md
 `swarmforge org repo add --org ORG [PATH] [--name NAME]` and `swarmforge org repo remove [--org ORG] [NAME]` change the repos an [org](orgs.md#repos) lists; both default to the repo holding the current directory.
 `swarmforge org list`, `swarmforge org show NAME`, and `swarmforge org which [PATH]` print what the org files hold and which org a directory gets; see [Checking it](orgs.md#checking-it).
 
+## Creating a project
+
+```bash
+swarmforge project new storefront --org acme api web               # -> ./storefront
+swarmforge project new storefront --org acme --path ~/code/acme/storefront api web
+```
+
+`project new NAME --org ORG [--path DIR] REPO...` lays out a [project](orgs.md#projects) of ORG's repos at `DIR`, by default `./NAME`, lists it under ORG's `projects`, and prints `DIR`:
+
+```
+storefront/
+  api.git/   a bare repository of api
+  web.git/   a bare repository of web
+  plan/      a separate repository, empty
+```
+
+Each `<repo>.git` is made as `clone` makes `repo/.git`: fetched from the `origin` of the checkout ORG lists for that repo, with HEAD at the remote's default branch.
+It shares no objects with that checkout.
+`plan/` is made as `clone` makes it.
+
+These are refused before anything is made: a `DIR` that exists, a member whose checkout is missing or has no `origin`, and anything [ORG's file would refuse](orgs.md#projects) with the project in it.
+If a clone fails, `DIR` is removed and the org file is left as it was; it is written last, keeping its comments.
+
 ## Shell completion
 
 ```bash
@@ -218,6 +241,7 @@ Some values complete from what is on disk, read at each TAB:
 - `--org` and `org show NAME`: the org names, from the org files' names, so an org whose file does not load is still offered.
 - `tmux open --org ORG REPO...`: the repos ORG lists; without `--org`, directories.
 - `org repo remove --org ORG NAME`: the repos ORG lists; without `--org`, which NAME needs, nothing.
+- `project new --org ORG REPO...`: the repos ORG lists.
 - `run TONG`: the runnable tongs `swarmforge run` lists, from the same layers and `--org`.
 
 These only read files and run read-only git; where they cannot answer, such as outside a layout or for an unknown org, nothing is offered.
