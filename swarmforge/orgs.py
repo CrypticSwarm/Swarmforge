@@ -11,12 +11,22 @@ An org is one YAML file, `$SWARMFORGE_USER_ASSETS_DIR/orgs/<name>.yaml` (or
         args: --profile work
     repos:                              # name: repository root
       api: ~/code/acme/api
+      web: ~/code/acme/web
+    projects:                           # repos worked on together
+      storefront:
+        root: ~/code/acme/storefront    # the project's layout root
+        repos: [api, web]               # members, repos the org lists
 
 Every key is optional and any other is refused. A harness accepts the keys its
 spec's `org_settings` declares; one its `removed_org_settings` names is refused
-with that key's hint. `data_dir`, like `root`, `gitconfig` and every repo, is
-a path: `~` expands and a relative path is refused. Paths need not exist.
-Every other harness setting is a string, passed verbatim.
+with that key's hint. `data_dir`, like `root`, `gitconfig`, every repo and
+every project root, is a path: `~` expands and a relative path is refused.
+Paths need not exist. Every other harness setting is a string, passed verbatim.
+
+A project's name follows the repo-name rule and is no repo's name in its org.
+Its root may not overlap, at, under or over, any repo checkout (as `resolve`
+reads them) or other project root, in its org or any other, so no directory
+is claimed by both a project and a checkout, or by two projects.
 
 Only the user layer and the listed repos are read, never the workspace: a
 repository that could name its org would be handed that org's trusted tongs.
@@ -43,7 +53,8 @@ ORG_ASSETS_ENV = "SWARMFORGE_ORG_ASSETS_DIR"
 REPO_TONGS_ENV = "SWARMFORGE_REPO_TONGS_DIR"
 ORG_ENV = "SWARMFORGE_ORG"
 
-KEYS = ("root", "gitconfig", "harnesses", "repos")
+KEYS = ("root", "gitconfig", "harnesses", "repos", "projects")
+PROJECT_KEYS = ("root", "repos")
 PATH_VARIABLES = {"root": "SWARMFORGE_ORG_CONFIG_ROOT", "gitconfig": "GITCONFIG_FILE"}
 PATH_SETTINGS = frozenset({"data_dir"})
 
@@ -56,6 +67,14 @@ class OrgError(ValueError):
 
 
 @dataclasses.dataclass(frozen=True)
+class Project:
+    """One project of an org: its absolute layout root and member repo names, in order."""
+
+    root: str
+    repos: tuple
+
+
+@dataclasses.dataclass(frozen=True)
 class Org:
     """One loaded org; paths absolute, absent keys None or empty."""
 
@@ -65,10 +84,11 @@ class Org:
     gitconfig: str = None
     harnesses: dict = dataclasses.field(default_factory=dict)
     repos: dict = dataclasses.field(default_factory=dict)
+    projects: dict = dataclasses.field(default_factory=dict)
 
 
-Resolution = collections.namedtuple("Resolution", "org repo checkout",
-                                    defaults=(None,))
+Resolution = collections.namedtuple("Resolution", "org repo checkout project",
+                                    defaults=(None, None))
 
 
 def valid_name(text):
@@ -255,6 +275,36 @@ def _repos(file, repos):
     return out
 
 
+def _require_known(file, prefix, data, known):
+    """Refuse a key of `data` outside `known`; `prefix` leads the key's label."""
+    unknown = sorted(set(data) - set(known))
+    if unknown:
+        raise OrgError("%s: %sunknown key %s (known: %s)"
+                       % (file, prefix, ", ".join(unknown), ", ".join(known)))
+
+
+def _projects(file, projects, repos):
+    out = {}
+    for name, entry in _map(file, "projects", projects).items():
+        key = "projects." + name
+        _require_name(file, "project name", name)
+        if name in repos:
+            raise OrgError("%s: %s is also a repo's name" % (file, key))
+        entry = _map(file, key, entry)
+        _require_known(file, key + ": ", entry, PROJECT_KEYS)
+        root = _path(file, key + ".root", entry.get("root"))
+        members = entry.get("repos")
+        if not isinstance(members, list) or not members:
+            raise OrgError("%s: %s.repos must be a non-empty list of repo names"
+                           % (file, key))
+        for member in members:
+            _require_listed("%s: %s.repos" % (file, key), "repo", repos, member)
+            if members.count(member) > 1:
+                raise OrgError("%s: %s.repos lists %s twice" % (file, key, member))
+        out[name] = Project(root, tuple(members))
+    return out
+
+
 def load(name, file):
     """The org `name`, as `file` defines it; OrgError if invalid."""
     _require_name(file, "org name", name)
@@ -271,26 +321,29 @@ def _parse(name, file, text):
         data = yamlite.parse_document(text, unique=True)
     except ValueError as exc:
         raise OrgError("%s: %s" % (file, exc))
-    unknown = sorted(set(data) - set(KEYS))
-    if unknown:
-        raise OrgError("%s: unknown key %s (known: %s)"
-                       % (file, ", ".join(unknown), ", ".join(KEYS)))
+    _require_known(file, "", data, KEYS)
     paths = {key: _path(file, key, data[key])
              for key in ("root", "gitconfig") if key in data}
     harnesses = {
         name: _harness_settings(file, name, settings)
         for name, settings in _map(file, "harnesses", data.get("harnesses")).items()
     }
-    return Org(name, file, harnesses=harnesses,
-               repos=_repos(file, data.get("repos")), **paths)
+    repos = _repos(file, data.get("repos"))
+    return Org(name, file, harnesses=harnesses, repos=repos,
+               projects=_projects(file, data.get("projects"), repos), **paths)
+
+
+def _require_listed(where, kind, known, name):
+    """`known[name]`; else an OrgError at `where` listing the `kind` names `known` has."""
+    if not isinstance(name, str) or name not in known:
+        raise OrgError("%s: no %s %r (known: %s)"
+                       % (where, kind, name, ", ".join(known) or "none"))
+    return known[name]
 
 
 def _require_org(env, known, name):
     """The org `name` among `known`; OrgError listing the known ones."""
-    if name not in known:
-        raise OrgError("%s: no org %r (known: %s)"
-                       % (orgs_dir(env), name, ", ".join(known) or "none"))
-    return known[name]
+    return _require_listed(orgs_dir(env), "org", known, name)
 
 
 def get(env, name):
@@ -299,7 +352,12 @@ def get(env, name):
 
 
 def load_one(env, name):
-    """The org `name` as `get` finds it, reading no other org's file."""
+    """The org `name` as `get` finds it, reading no other org's file.
+
+    A project root overlapping a checkout or another project root, which
+    `load_all` refuses across every org, goes unchecked here, even within
+    this one.
+    """
     return load(name, _require_org(env, org_files(orgs_dir(env)), name))
 
 
@@ -325,8 +383,60 @@ def org_files(directory):
 
 
 def load_all(directory):
-    """Every org `org_files` finds in `directory`, by name; one invalid file fails the whole load."""
-    return {name: load(name, path) for name, path in org_files(directory).items()}
+    """Every org `org_files` finds in `directory`, by name; one invalid file fails the whole load.
+
+    Beyond what `load` refuses, a project root overlapping a repo checkout
+    or another project root, in any of the orgs, fails it too.
+    """
+    loaded = {name: load(name, path) for name, path in org_files(directory).items()}
+    _refuse_overlaps(loaded.values())
+    return loaded
+
+
+def _overlaps(path, other):
+    return _within(path, other) or _within(other, path)
+
+
+def _project_overlapping(listing, paths, skip=None):
+    """The first project root in `listing` overlapping one of `paths`, or None.
+
+    It is given as (org, project name, root, path), `root` and `path` real
+    paths, one at or under the other. `skip`, an (org file, project name)
+    pair, is passed over.
+    """
+    for org in listing:
+        for name, project in org.projects.items():
+            root = os.path.realpath(project.root)
+            if (org.file, name) == skip:
+                continue
+            for path in paths:
+                if _overlaps(root, path):
+                    return org, name, root, path
+    return None
+
+
+def _refuse_overlaps(listing):
+    """Refuse a project root in `listing` overlapping another or a repo checkout.
+
+    The OrgError names both real paths.
+    """
+    listing = list(listing)
+    if not any(org.projects for org in listing):
+        return
+    for org in listing:
+        for name, project in org.projects.items():
+            clash = _project_overlapping(
+                listing, [os.path.realpath(project.root)], (org.file, name))
+            if clash:
+                other, other_name, other_root, root = clash
+                raise OrgError("%s: projects.%s.root %s overlaps projects.%s.root %s in %s"
+                               % (org.file, name, root, other_name, other_root, other.file))
+        for repo, path in org.repos.items():
+            clash = _project_overlapping(listing, _checkouts(path))
+            if clash:
+                other, other_name, root, checkout = clash
+                raise OrgError("%s: projects.%s.root %s overlaps checkout %s of repos.%s in %s"
+                               % (other.file, other_name, root, checkout, repo, org.file))
 
 
 def _repository_checkouts(path):
@@ -360,14 +470,18 @@ def _within(path, directory):
 
 
 def _innermost(candidates, cwd):
-    """The longest checkout holding `cwd`, and the (org, repo) pairs claiming it."""
+    """The longest checkout or project root holding `cwd`, and the Resolutions claiming it."""
     real = os.path.realpath(cwd)
     claims = collections.defaultdict(list)
     for org in candidates.values():
         for repo, path in org.repos.items():
             for checkout in _checkouts(path):
                 if _within(real, checkout):
-                    claims[checkout].append((org, repo))
+                    claims[checkout].append(Resolution(org, repo, checkout))
+        for project, entry in org.projects.items():
+            root = os.path.realpath(entry.root)
+            if _within(real, root):
+                claims[root].append(Resolution(org, None, None, project))
     if not claims:
         return None, []
     checkout = max(claims, key=len)
@@ -379,12 +493,14 @@ def resolve(cwd, env, name=None):
 
     `name`, else `SWARMFORGE_ORG` in `env`, picks the org outright; an unknown
     name is an OrgError. Otherwise `cwd` belongs to the org with a repo
-    checkout holding it: a repo's checkouts are its listed path and, when that
-    path is a repository root, the worktrees git lists for it. The innermost
-    checkout wins, and one claimed by more than one repo is an OrgError. `repo` names
-    the repo whose checkout holds `cwd`, also for an org picked by name, and
-    `checkout` that checkout's real path; both are None when none does. Only
-    paths are compared; nothing in `cwd` is run or read.
+    checkout or project root holding it: a repo's checkouts are its listed
+    path and, when that path is a repository root, the worktrees git lists for
+    it. The innermost checkout wins, and one claimed by more than one repo is
+    an OrgError. `repo` names the repo whose checkout holds `cwd`, and `checkout`
+    that checkout's real path; `project` names the project whose root holds
+    it instead. Each is set also for an org picked by name, and None when
+    nothing of that org holds `cwd`. Only paths are compared; nothing in `cwd`
+    is run or read.
     """
     known = load_all(orgs_dir(env))
     name = name or env.get(ORG_ENV)
@@ -396,10 +512,10 @@ def resolve(cwd, env, name=None):
     checkout, claims = _innermost(candidates, cwd)
     if len(claims) > 1:
         raise OrgError("%s is a checkout of more than one repo: %s" % (
-            checkout, ", ".join("repos.%s in %s" % (repo, org.file)
-                                for org, repo in claims)))
+            checkout, ", ".join("repos.%s in %s" % (claim.repo, claim.org.file)
+                                for claim in claims)))
     if claims:
-        return Resolution(*claims[0], checkout)
+        return claims[0]
     return Resolution(known[name], None) if name else None
 
 
@@ -428,16 +544,21 @@ def check_new_repo(env, org_name, name, root, hint=""):
 def _check_repo(org, listing, name, root, hint):
     """Refuse listing `root` as repo `name` in `org`, beside the orgs `listing`.
 
-    `name` must be valid and free in `org`, and no repo listed in `listing`
-    may have checkouts overlapping `root`'s, as `resolve` reads them. A `root`
-    that does not exist yet also refuses any listed path at or under it,
-    since that path's checkouts can only appear once `root` does.
-    `hint` is appended to an invalid name's error. OrgError otherwise.
+    `name` must be valid and no repo's or project's name in `org`, and no
+    repo listed in `listing` may have checkouts overlapping `root`'s, as
+    `resolve` reads them, nor any project root there overlap one of `root`'s
+    checkouts. A `root` that does not exist yet also refuses any listed path
+    at or under it, since that path's checkouts can only appear once `root`
+    does. `hint` is appended to the error for an invalid name or one a
+    project uses. OrgError otherwise.
     """
     _require_name(org.file, "repo name", name, hint)
     if name in org.repos:
         raise OrgError("%s: repos.%s is already %s"
                        % (org.file, name, org.repos[name]))
+    if name in org.projects:
+        raise OrgError("%s: projects.%s already uses the name %s%s"
+                       % (org.file, name, name, hint))
     checkouts = _checkouts(root)
     unborn = os.path.realpath(root) if not os.path.lexists(root) else None
     for other in listing:
@@ -446,6 +567,11 @@ def _check_repo(org, listing, name, root, hint):
                     unborn and _within(os.path.realpath(path), unborn)):
                 raise OrgError("%s: repos.%s already lists a checkout of %s"
                                % (other.file, repo, root))
+    clash = _project_overlapping(listing, checkouts)
+    if clash:
+        other, project, project_root, checkout = clash
+        raise OrgError("%s: projects.%s.root %s overlaps checkout %s of %s"
+                       % (other.file, project, project_root, checkout, root))
 
 
 def add_repo(env, org_name, path, name=None):
@@ -488,11 +614,16 @@ def check_add_repo(env, org_name, name, root, hint=""):
 
 
 def remove_repo(env, org_name, repo_name):
-    """Drop repo `repo_name` from org `org_name`; the checkout is not touched."""
+    """Drop repo `repo_name` from org `org_name`; the checkout is not touched.
+
+    Refused while a project of the org lists the repo.
+    """
     org = get(env, org_name)
-    if repo_name not in org.repos:
-        raise OrgError("%s: no repo %r (known: %s)" % (
-            org.file, repo_name, ", ".join(org.repos) or "none"))
+    _require_listed(org.file, "repo", org.repos, repo_name)
+    for project, entry in org.projects.items():
+        if repo_name in entry.repos:
+            raise OrgError("%s: projects.%s lists repo %s; drop it there first"
+                           % (org.file, project, repo_name))
     expected = {name: path for name, path in org.repos.items()
                 if name != repo_name}
     _replace(*_edited(
