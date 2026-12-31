@@ -70,13 +70,13 @@ class NewTests(ProjectCase):
         self.acme = self.write("acme.yaml", self.text)
         self.chdir(self.tmp)
 
-    def test_lays_out_the_members_and_plan_then_lists_the_project(self):
+    def test_lays_out_the_repos_and_plan_then_lists_the_project(self):
         dest = self.path("shop")
         self.assertEqual(self.main("shop", "--org", "acme", "api", "web"), 0, self.err.getvalue())
         self.assertEqual(self.out.getvalue(), dest + "\n")
         self.assertEqual(sorted(os.listdir(dest)), ["api.git", "plan", "web.git"])
         for name, upstream in self.upstreams.items():
-            with self.subTest(member=name):
+            with self.subTest(repo=name):
                 self.assertEqual(worktrees.origin_url(os.path.join(dest, name + ".git")),
                                  upstream)
         self.assertEqual(orgs.load("acme", self.acme).projects,

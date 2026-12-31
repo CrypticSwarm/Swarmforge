@@ -103,7 +103,7 @@ swarmforge org repo remove --org acme api  # by name, from anywhere
 ## Projects
 
 A project is a set of the org's repos worked on together, laid out under one root directory.
-`projects` maps a name to that root and its member repos, in order:
+`projects` maps a name to that root and its repos, in order:
 
 ```yaml
 repos:

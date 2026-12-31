@@ -14,7 +14,7 @@ objects and refs in `PATH/.git`.
 out:
 
     PATH/
-      <name>.git/  one per member, bare, made as `clone` makes `PATH/.git`
+      <name>.git/  one per repo, bare, made as `clone` makes `PATH/.git`
       plan/        a repository of its own, empty
 
 `add_member` clones one more member into it later, and `member_workspaces`
@@ -517,15 +517,15 @@ def init(dest, branch=None, warn=None):
         return path
 
 
-def build_project(dest, members):
-    """Build the project layout at `dest`, one `<name>.git` per (name, url) in `members`.
+def build_project(dest, repos):
+    """Build the project layout at `dest`, one `<name>.git` per (name, url) in `repos`.
 
     Each is made by `clone_bare` and none is checked out; `add_plan` adds
     `dest/plan`. A failure anywhere removes everything this made.
     """
     dest = os.path.abspath(dest)
     with _building(dest):
-        for name, url in members:
+        for name, url in repos:
             clone_bare(member_git_dir(dest, name), url)
         add_plan(dest)
 

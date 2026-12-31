@@ -144,7 +144,7 @@ class InspectTests(OrgCase):
                          "file: %s\nroot: -\ngitconfig: -\nrepos: -\nprojects: -\n"
                          % self.path("assets", "orgs", "bare.yaml"))
 
-    def test_show_lists_projects_with_their_members_and_marks_a_missing_root(self):
+    def test_show_lists_projects_with_their_repos_and_marks_a_missing_root(self):
         os.makedirs(self.path("shop"))
         file = self.write("acme.yaml", (
             "repos:\n  api: /a\n  web: /w\nprojects:\n"

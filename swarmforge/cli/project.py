@@ -15,7 +15,7 @@ Lay out project NAME of org ORG at DIR, list it in ORG, and print DIR.
 DIR defaults to ./NAME. Each REPO, one ORG lists, is cloned bare into
 DIR/REPO.git from the origin of ORG's checkout of it, and DIR/plan is created
 as an empty repository of its own; nothing is checked out. An existing DIR, a
-member whose checkout is missing or has no origin, and anything ORG's file
+REPO whose checkout is missing or has no origin, and anything ORG's file
 would refuse with the project in place are refused before anything is made.
 A failing clone removes DIR and leaves the org file as it was.
 """
@@ -85,7 +85,7 @@ def configure(parser):
     new.add_argument("--path", metavar="DIR", type=nonempty,
                      help="directory to create (default: ./NAME)").completer = DIRECTORIES
     new.add_argument("repos", metavar="REPO", nargs="+", type=nonempty,
-                     help="member repo, one the org lists").completer = listed_repos
+                     help="repo of the project, one the org lists").completer = listed_repos
     member = actions.add_parser("member", help="Add or remove a project's member repos.")
     member_actions = member.add_subparsers(dest="member_action", metavar="ACTION",
                                            required=True)
@@ -104,7 +104,7 @@ def configure(parser):
                             help="member repo").completer = completer
 
 
-def _member_url(org, repo):
+def _repo_url(org, repo):
     """The origin URL of `org`'s checkout of its repo `repo`; OrgError when it has none."""
     checkout = org.repos[repo]
     url = worktrees.origin_url(checkout)
@@ -124,8 +124,7 @@ def new_action(options):
     orgs.check_add_project(os.environ, options.org, options.name, root,
                            options.repos)
     org = orgs.get(os.environ, options.org)
-    members = [(repo, _member_url(org, repo)) for repo in options.repos]
-    worktrees.build_project(dest, members)
+    worktrees.build_project(dest, [(repo, _repo_url(org, repo)) for repo in options.repos])
     with listing_made(root, "created", options.org):
         orgs.add_project(os.environ, options.org, options.name, root,
                          options.repos)
@@ -136,11 +135,11 @@ def new_action(options):
 def member_add(options):
     """Check the org edit, clone the member, then list it, in that order."""
     org, project = _target(options)
-    orgs.check_add_project_member(os.environ, org.name, project, options.repo)
+    orgs.check_add_project_repo(os.environ, org.name, project, options.repo)
     git_dir = worktrees.add_member(org.projects[project].root, options.repo,
-                                   _member_url(org, options.repo))
+                                   _repo_url(org, options.repo))
     with listing_made(git_dir, "cloned", org.name):
-        orgs.add_project_member(os.environ, org.name, project, options.repo)
+        orgs.add_project_repo(os.environ, org.name, project, options.repo)
     print(git_dir)
     return 0
 
@@ -148,13 +147,13 @@ def member_add(options):
 def member_remove(options):
     """Check the org edit, refuse while a workspace has the member, then drop it."""
     org, project = _target(options)
-    orgs.check_remove_project_member(os.environ, org.name, project, options.repo)
+    orgs.check_remove_project_repo(os.environ, org.name, project, options.repo)
     root = org.projects[project].root
     held = worktrees.member_workspaces(root, options.repo)
     if held:
         raise orgs.OrgError("%s: workspaces with a worktree of %s: %s"
                             % (root, options.repo, ", ".join(held)))
-    orgs.remove_project_member(os.environ, org.name, project, options.repo)
+    orgs.remove_project_repo(os.environ, org.name, project, options.repo)
     print(worktrees.member_git_dir(root, options.repo))
     return 0
 
