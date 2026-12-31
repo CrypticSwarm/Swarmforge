@@ -19,7 +19,20 @@ Git still finds the worktree root by walking up from the working directory, so `
 `git worktree list` names that worktree by its host path and calls it `prunable`, and a harness that resolves its project root from the record — folder trust, in particular, is usually keyed on it — answers with a directory the container does not have.
 A read-only mount over the record spells the checkout the way the session reaches it, `/workspace` or `/repos/<slug>`, so those answers match the directory the agent starts in.
 The host's record is neither written nor moved: `git worktree list` and `git worktree prune` read it on the host, where a container path reads as a worktree that has gone away.
-Only the workspace's own record is restated; the repository's other linked worktrees still read `prunable` inside the container, and a `git worktree prune` there — including one an automatic `gc` reaches — unlinks their registration files on the host until the read-only mounts stop it partway.
+Only the workspace's own record is restated, so the repository's other linked worktrees read `prunable` inside the container.
+
+Every linked worktree's git dir under the repository's `.git/worktrees/` is mounted read-only, except the session's own and those of worktrees checked out inside the workspace, whose files the session can reach anyway.
+In a session at the main checkout, that is every worktree checked out elsewhere.
+Writable, those git dirs would let a session corrupt a sibling's `HEAD` or `index`, and let `git worktree prune`, which an automatic `gc` runs, unlink a sibling's registration on the host.
+`.git/worktrees/` itself stays writable, so `git worktree add` works in the container.
+Nothing below a read-only git dir is mounted again, including a submodule initialized inside a sibling worktree, since a writable mount there would reopen it.
+Commands that write a sibling's git dir fail in the container.
+`git worktree prune` reports failing to delete a sibling, and `git gc` stops at expiring a sibling's reflog, before it reaches the prune.
+`git worktree lock`, `unlock`, `move` and `remove` fail on a sibling, as does `repair` when a sibling's record needs fixing.
+`git branch -m` on a branch checked out in a sibling renames the ref and then fails to update that sibling's `HEAD`, which is left naming the old branch on the host until the branch is renamed back.
+The guard covers the worktrees registered at launch: one the host adds mid-session, with `swarmforge worktree new` or by spawning a session, stays writable and prunable.
+In a linked-worktree session, the main checkout's own `HEAD` and `index` sit in the writable common dir and stay writable; a `clone` or `init` layout has a bare common dir, so there is no main checkout to expose.
+A submodule's own linked worktrees are not covered by this and stay writable.
 
 A session launched at the root of a `swarmforge clone` or `init` layout, `repo/` itself rather than a worktree under it, gets a read-only view of the layout and one repository of its own.
 The guard recognizes the layout by `core.bare` in `repo/.git/config.worktree`.
@@ -34,7 +47,7 @@ In the code repository, `git commit` fails because the bare root has no work tre
 That is by design: any writable path into `repo/` would let the session plant what the host's git later obeys, such as a worktree's `.git` pointer aimed at a git dir with its own config, so those commands run in a shell on the host.
 Running git inside a worktree from the root session fails too, because each worktree's `.git` names its git dir by host path, which the container does not mount.
 
-Anywhere else, the rest of the git dir stays writable, so committing, branching, fetching, and `git worktree add` work as usual.
+Anywhere else, the rest of the session's own git dirs stays writable, so committing, branching, fetching, and `git worktree add` work as usual.
 Commands that write config do not, by design: `git config --local`, `git remote add`, `git submodule update --init`, and `git sparse-checkout` fail with `could not write config file ...: Device or resource busy`, and hook installers like `pre-commit install` or husky fail on the read-only `.git/hooks`.
 `git worktree repair` and `git worktree move` fail the same way on the read-only registration above, which `status`, `commit` and `worktree list` never write.
 Branch tracking is the sharp edge: `git push -u` and `git switch <remote-branch>` exit 0 and still report "set up to track", but the tracking config is silently not recorded — git treats that write failing as non-fatal. Use `git push origin HEAD:<branch>` and `git switch -c <name> --no-track origin/<branch>`, and set a repo up on the host when it needs to stick.

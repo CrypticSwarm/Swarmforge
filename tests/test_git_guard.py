@@ -327,16 +327,6 @@ class SubmoduleInsideAWorktree(GuardCase):
         self.module_dir = os.path.join(
             self.super_repo, ".git", "worktrees", "superwt", "modules", "sub")
 
-    def test_its_git_dir_is_guarded_from_the_main_checkout(self):
-        self.assertTrue(os.path.isdir(self.module_dir))
-        mounts = self.mounts(self.super_repo)
-        for name in ("config", "hooks", "commondir"):
-            self.assertIn(
-                "%s/%s:/workspace/.git/worktrees/superwt/modules/sub/%s:ro"
-                % (self.module_dir, name, name),
-                mounts,
-            )
-
     def test_its_git_dir_is_guarded_from_the_worktree(self):
         # From this side the common git dir is bound at its own host path.
         mounts = self.mounts(self.worktree)
@@ -384,13 +374,12 @@ class LinkedWorktree(GuardCase):
 
     def test_per_worktree_commondir_is_read_only(self):
         # It names where config and hooks live for that worktree.
-        for workspace in (self.worktree, self.repo_path):
-            mounts = self.mounts(workspace)
-            self.assertTrue(
-                any("/worktrees/wt/commondir" in spec and spec.endswith(":ro")
-                    for spec in mounts),
-                mounts,
-            )
+        mounts = self.mounts(self.worktree)
+        self.assertTrue(
+            any("/worktrees/wt/commondir" in spec and spec.endswith(":ro")
+                for spec in mounts),
+            mounts,
+        )
 
     def test_a_worktree_inside_the_workspace_has_its_pointer_guarded(self):
         # The pointer sits in a directory the user works in.
@@ -422,6 +411,90 @@ class LinkedWorktree(GuardCase):
         self.mounts(self.worktree)
         with open(pointer) as handle:
             self.assertEqual(handle.read(), before)
+
+
+class SiblingWorktrees(GuardCase):
+    """Admin dirs under `<common>/worktrees/` outside the session's reach are read-only."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo_path = self.repo()
+        self.worktrees = os.path.join(self.repo_path, ".git", "worktrees")
+        self.worktree = os.path.join(self.tmp, "wt")
+        for branch, checkout in (("topic", self.worktree),
+                                 ("other", os.path.join(self.tmp, "other"))):
+            git(self.repo_path, "worktree", "add", "-q", "-b", branch, checkout)
+
+    def sessions(self, workspace=None):
+        """The workspace's mounts as the anvil and as a tong get them."""
+        workspace = workspace or self.worktree
+        return [
+            gitguard.build_mounts(workspace, ["/workspace"],
+                                  worktree_at="/workspace"),
+            self.mounts(workspace),
+        ]
+
+    def from_source(self, mounts, host):
+        return [spec for spec in mounts if spec.split(":")[0] == host]
+
+    def test_a_siblings_admin_dir_is_read_only_and_its_own_is_not(self):
+        sibling = os.path.join(self.worktrees, "other")
+        own = os.path.join(self.worktrees, "wt")
+        for mounts in self.sessions():
+            self.assertIn("%s:%s:ro" % (sibling, sibling), mounts)
+            self.assertIn("%s:%s" % (own, own), mounts)
+            self.assertNotIn("%s:%s:ro" % (own, own), mounts)
+
+    def test_the_worktrees_dir_itself_stays_writable(self):
+        # `git worktree add` writes a new admin dir there.
+        for mounts in self.sessions() + [self.mounts(self.repo_path)]:
+            binds = self.from_source(mounts, self.worktrees)
+            self.assertTrue(binds, mounts)
+            self.assertFalse([spec for spec in binds if spec.endswith(":ro")])
+
+    def test_a_main_checkout_has_every_admin_dir_read_only(self):
+        mounts = self.mounts(self.repo_path)
+        for name in ("wt", "other"):
+            self.assertIn("%s/%s:/workspace/.git/worktrees/%s:ro"
+                          % (self.worktrees, name, name), mounts)
+
+    def test_nothing_under_a_sibling_is_mounted(self):
+        # A submodule git dir inside it would otherwise get writable binds.
+        inner = self.repo("inner")
+        git(self.repo_path, "-c", "protocol.file.allow=always", "submodule",
+            "add", "-q", inner, "sub")
+        git(self.repo_path, "commit", "-q", "-m", "add submodule")
+        third = os.path.join(self.tmp, "third")
+        git(self.repo_path, "worktree", "add", "-q", "-b", "third", third)
+        git(third, "-c", "protocol.file.allow=always", "submodule", "update",
+            "--init", "-q")
+        sibling = os.path.join(self.worktrees, "third")
+        self.assertTrue(os.path.isdir(os.path.join(sibling, "modules", "sub")))
+        for mounts in self.sessions() + [self.mounts(self.repo_path)]:
+            self.assertTrue(
+                [spec for spec in self.from_source(mounts, sibling)
+                 if spec.endswith(":ro")], mounts)
+            self.assertEqual(
+                [spec for spec in mounts
+                 if gitguard.is_inside(spec.split(":")[0], sibling)], [])
+
+    def test_a_worktree_checked_out_in_the_workspace_keeps_its_admin_dir(self):
+        # Its files are within the session's reach already.
+        nested = ((self.repo_path, os.path.join(self.repo_path, ".claude", "feat")),
+                  (self.worktree, os.path.join(self.worktree, "nested")))
+        for workspace, checkout in nested:
+            git(workspace, "worktree", "add", "-q", "-b",
+                os.path.basename(checkout), checkout)
+        for workspace, checkout in nested:
+            admin = os.path.join(self.worktrees, os.path.basename(checkout))
+            for mounts in self.sessions(workspace):
+                binds = self.from_source(mounts, admin)
+                self.assertTrue(binds, mounts)
+                self.assertFalse([spec for spec in binds if spec.endswith(":ro")])
+                commondir = self.from_source(
+                    mounts, os.path.join(admin, "commondir"))
+                self.assertTrue(commondir, mounts)
+                self.assertTrue(all(spec.endswith(":ro") for spec in commondir))
 
 
 class WorktreeRegistration(GuardCase):
@@ -730,11 +803,8 @@ class WorktreeConfig(GuardCase):
         git(repo, "config", "extensions.worktreeConfig", "true")
         worktree = os.path.join(self.tmp, "wt")
         git(repo, "worktree", "add", "-q", "-b", "topic", worktree)
-        expected = "%s/.git/worktrees/wt/config.worktree:" \
-            "/workspace/.git/worktrees/wt/config.worktree:ro" % repo
-        self.assertIn(expected, self.mounts(repo))
-        self.assertIn(expected.replace("/workspace/.git", "%s/.git" % repo),
-                      self.mounts(worktree))
+        config = os.path.join(repo, ".git", "worktrees", "wt", "config.worktree")
+        self.assertIn("%s:%s:ro" % (config, config), self.mounts(worktree))
 
     def test_every_value_git_calls_true_enables_the_guard(self):
         # git reads a boolean as the bool words or a nonzero integer; reading
