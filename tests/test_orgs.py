@@ -461,12 +461,6 @@ class MakefileLayerDefaults(unittest.TestCase):
                     '$(if $(and $(strip $(%s)),$(wildcard %s)),%s "%s",)'
                     % (variable, directory, flag, directory), args)
 
-    def test_the_workspace_layer_is_passed_the_python_tongs_dir(self):
-        with open(MAKEFILE, encoding="utf-8") as handle:
-            self.assertIn('--workspace-tongs "%s"'
-                          % orgs.tongs_dir(orgs.assets_dir("$$workspace_root")),
-                          handle.read())
-
 
 class EditCase(OrgCase):
     """An `api` repository with a subdirectory, and helpers for org file text."""

@@ -77,7 +77,7 @@ literal dollar signs in variable values require Make escaping (`$$`).
 | Config layers | Config directory paths are reported; absent optional org/repo layers warn when a path is set |
 | Shared assets | Shared skills and commands directories exist and are readable |
 | Git | The mounted `GITCONFIG_FILE` contains `user.name` and `user.email`; values are not printed |
-| Environment file | An existing `ENV_FILE` is a readable file; contents are not printed |
+| Environment file | An existing `ENV_FILE` is a readable file, or [not read](reference/environment.md#running-a-session) where it defaults in a project workspace; contents are not printed |
 | Tongs | Effective layered definitions match the existing schema; skipped definitions fail and workspace approval is left to launch and `swarmforge run` |
 | Secret providers | Referenced provider commands are mapped and their executables are available; commands are never executed |
 

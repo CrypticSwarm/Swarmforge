@@ -13,7 +13,7 @@ else the org listing the repo) adds the make variables
 so the run target resolves its workspace with the same org.
 `--no-prompt` adds `NO_PROMPT=1`, so an
 unapproved workspace tong refuses the launch instead of asking. `--plan`
-adds `MOUNT_PLAN=1`, mounting the clone layout's plan repository at `/plan`
+adds `MOUNT_PLAN=1`, mounting the clone layout's or project's plan repository at `/plan`
 when there is one. `-m` or `--message-file` gives the harness an opening
 prompt: the text is written to a new private copy, and only its path goes
 to make, as OPENING_MESSAGE_FILE.

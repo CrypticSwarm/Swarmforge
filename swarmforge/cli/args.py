@@ -101,7 +101,7 @@ def configure_plan(parser):
     """Register `--plan`, which mounts the layout's plan repository at /plan."""
     parser.add_argument(
         "--plan", action="store_true",
-        help="Mount the clone layout's plan repository at /plan, if it has one")
+        help="Mount the clone layout's or project's plan repository at /plan, if it has one")
 
 
 def configure_opening_message(parser):

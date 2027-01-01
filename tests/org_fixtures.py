@@ -33,21 +33,34 @@ class OrgCase(LayoutCase):
         return file
 
     def lay_out_project(self, root, upstreams):
-        """Build the project layout at `root`, one bare clone per (repo, upstream) in `upstreams`."""
-        with quiet():
-            worktrees.build_project(root, list(upstreams.items()))
+        lay_out_project(root, upstreams)
 
     def write_project(self, root, upstreams):
-        """`lay_out_project`, then write org acme listing each repo at its upstream and project shop at `root`."""
-        self.lay_out_project(root, upstreams)
-        self.write("acme.yaml", "repos:\n%sprojects:\n  shop:\n    root: %s\n    repos: [%s]\n" % (
+        write_project(orgs.orgs_dir(self.env), root, upstreams)
+
+    def add_workspace(self, root, workspace, repos):
+        return add_workspace(root, workspace, repos)
+
+
+def lay_out_project(root, upstreams):
+    """Build the project layout at `root`, one bare clone per (repo, upstream) in `upstreams`."""
+    with quiet():
+        worktrees.build_project(root, list(upstreams.items()))
+
+
+def write_project(orgs_dir, root, upstreams):
+    """`lay_out_project`, then write `orgs_dir`'s org acme listing each repo at its upstream and project shop at `root`."""
+    lay_out_project(root, upstreams)
+    with open(os.path.join(orgs_dir, "acme.yaml"), "w", encoding="utf-8") as handle:
+        handle.write("repos:\n%sprojects:\n  shop:\n    root: %s\n    repos: [%s]\n" % (
             "".join("  %s: %s\n" % item for item in upstreams.items()), root,
             ", ".join(upstreams)))
 
-    def add_workspace(self, root, workspace, repos):
-        """`<root>/<workspace>` holding a worktree of each of `repos`, on a branch named for its last component."""
-        for repo in repos:
-            git(worktrees.project_git_dir(root, repo), "worktree", "add", "-q", "-b",
-                os.path.basename(workspace), os.path.join(root, workspace, repo),
-                "origin/main")
-        return os.path.join(root, workspace)
+
+def add_workspace(root, workspace, repos):
+    """`<root>/<workspace>` holding a worktree of each of `repos` at `origin/main`, on a branch named for its last component."""
+    for repo in repos:
+        git(worktrees.project_git_dir(root, repo), "worktree", "add", "-q", "-b",
+            os.path.basename(workspace), os.path.join(root, workspace, repo),
+            "origin/main")
+    return os.path.join(root, workspace)

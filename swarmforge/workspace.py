@@ -2,7 +2,20 @@
 
 Usage: workspace DIR
 
-Prints `launchable(resolve(DIR, os.environ)).root`, which the Makefile mounts at `/workspace`.
+Prints what the Makefile launches DIR with, from `resolve(DIR, os.environ)`,
+one `KEY=VALUE` line each, VALUE running to the end of the line:
+
+  * `root=`, the root it mounts at `/workspace`;
+  * in a `PROJECT_KINDS` kind, `project=` the project's root, for git-guard's `--project`;
+  * anywhere in a project, its `plan/` checkout included, `slug=`
+    `<org>-<project>`, the path under `/repos` every session of the project
+    starts in;
+  * `tongs=`, the workspace tong layer's directory, unless `tong_layer` gives None;
+  * in a project workspace, `repo=NAME=PATH` per repo, in order.
+
+In a project workspace it also says on stderr which repos `resolve` left out
+and that neither workspace tongs nor a default `ENV_FILE` are read. Elsewhere
+git-guard reports the layout, so nothing but a refusal is printed here.
 
 `resolve` loads every org file, since only they name projects. Its `Workspace` holds:
 
@@ -19,6 +32,8 @@ Prints `launchable(resolve(DIR, os.environ)).root`, which the Makefile mounts at
     project root, `gitguard.project_layout`'s, and in a project workspace,
     which has none.
   * `repos`, a project workspace's repos as (name, path, worktree git dir); else empty.
+  * `project`, anywhere under a project's root, (org name, project name,
+    real root); else None.
 
 A clone worktree is any workspace whose common git dir's
 `gitguard.common_dir_layout` is a clone root.
@@ -41,10 +56,11 @@ class Kind(enum.Enum):
     PROJECT_WORKSPACE = "project workspace"
 
 
+# Resolved from the org file alone, as no `.git` marks them.
 PROJECT_KINDS = (Kind.PROJECT_ROOT, Kind.PROJECT_WORKSPACE)
 
 Workspace = collections.namedtuple(
-    "Workspace", "kind root read_only repository repos")
+    "Workspace", "kind root read_only repository repos project", defaults=(None,))
 
 
 class WorkspaceError(worktrees.LayoutError):
@@ -139,40 +155,61 @@ def resolve(directory, env, org=None, warn=None):
     except orgs.OrgError as exc:
         raise WorkspaceError(str(exc)) from None
     held = orgs.project_holding(known.values(), directory)
+    project = None
     if held:
         owner, name, root = held
         picked = orgs.picked_name(org, env)
         if picked and picked != owner.name:
             raise WorkspaceError("%s is in project %s of org %s, not of org %s, %s" % (
                 directory, name, owner.name, picked, orgs.picked_by(org, env)))
+        project = (owner.name, name, root)
         resolved = _in_project(os.path.realpath(directory), root,
                                owner.projects[name], report)
         if resolved:
-            return resolved
+            return resolved._replace(project=project)
     root = _top_level(directory)
     layout, common = gitguard.layout_with_common_dir(root, report)
     if layout.view_read_only:
-        return Workspace(Kind.CLONE_ROOT, root, True, layout.repository, ())
-    return Workspace(_kind(common), root, False, root, ())
+        return Workspace(Kind.CLONE_ROOT, root, True, layout.repository, (), project)
+    return Workspace(_kind(common), root, False, root, (), project)
 
 
-def launchable(resolved):
-    """`resolved`, unless it is in `PROJECT_KINDS`, where no session is launched: a WorkspaceError."""
-    if resolved.kind in PROJECT_KINDS:
-        raise WorkspaceError("%s is a %s; launching a session in a project is not "
-                             "supported" % (resolved.root, resolved.kind.value))
-    return resolved
+def tong_layer(resolved):
+    """The root whose `.swarmforge/tongs` is `resolved`'s workspace tong layer, or None.
+
+    That is `resolved.root`, except in a project workspace: its root is
+    written by agents and tracked by no repository, so it is no layer, and
+    its repos' own layers are left out with it. Callers read no defaulted
+    `ENV_FILE` where this is None.
+    """
+    return None if resolved.kind is Kind.PROJECT_WORKSPACE else resolved.root
 
 
 def main(argv, out=sys.stdout, err=sys.stderr, env=None):
-    """Print the `launchable` root of the workspace for the one directory in `argv`, resolved with `env`, os.environ by default."""
+    """Print the lines the module docstring lists for the one directory in `argv`, resolved with `env`, os.environ by default."""
     if len(argv) != 1 or not argv[0].strip():
         err.write("usage: workspace <directory>\n")
         return 2
+    reports = []
     try:
-        resolved = launchable(resolve(argv[0], os.environ if env is None else env))
+        resolved = resolve(argv[0], os.environ if env is None else env,
+                           warn=reports.append)
     except WorkspaceError as exc:
         err.write("workspace: %s\n" % exc)
         return 1
-    out.write("%s\n" % resolved.root)
+    lines = ["root=" + resolved.root]
+    if resolved.project:
+        org, name, root = resolved.project
+        if resolved.kind in PROJECT_KINDS:
+            lines.append("project=" + root)
+        lines.append("slug=%s-%s" % (org, name))
+    layer = tong_layer(resolved)
+    if layer:
+        lines.append("tongs=" + orgs.tongs_dir(orgs.assets_dir(layer)))
+    lines += ["repo=%s=%s" % (repo, path) for repo, path, _ in resolved.repos]
+    if resolved.kind is Kind.PROJECT_WORKSPACE:
+        reports.append("%s is a project workspace, so no .swarmforge/tongs of it or "
+                       "its repos, and no default ENV_FILE, is read" % resolved.root)
+        err.writelines(report + "\n" for report in reports)
+    out.writelines(line + "\n" for line in lines)
     return 0

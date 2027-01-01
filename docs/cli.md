@@ -94,7 +94,7 @@ swarmforge launch opencode --message='-v is broken; look at the parser'
 It stays make's parent, so closing its terminal ends the session even when it is a tmux window's own command, as `worktree new --harness` runs it.
 When the directory belongs to an [org](orgs.md#which-org-applies), it adds [that org's variables](orgs.md#what-each-key-sets), and `--org NAME` adds `SWARMFORGE_ORG=NAME`.
 `--no-prompt` adds `NO_PROMPT=1`, so a workspace tong that needs [approval](tongs/approval.md) refuses the launch instead of asking; use it when no one is at the terminal to answer.
-`--plan` adds `MOUNT_PLAN=1`, which mounts the `plan/` repository of the `clone` or `init` layout the directory belongs to at `/plan`, read-write, with the [git guard](git-guard.md) any checkout gets.
+`--plan` adds `MOUNT_PLAN=1`, which mounts the `plan/` repository of the `clone` or `init` layout or the [project](cli.md#launching-in-a-project) the directory belongs to at `/plan`, read-write, with the [git guard](git-guard.md) any checkout gets.
 When there is no plan repository to mount, the launch says why and goes ahead without `/plan`.
 Tongs never mount `/plan`, so in a worktree session no tong signs or pushes what you commit there; push it from the host.
 `-m TEXT` or `--message-file FILE` starts the harness with that text as its opening prompt; a message starting with `-` needs the `=` form, `--message=-...`.
@@ -270,7 +270,7 @@ Path completion needs bash 4 or later; under bash 3.2, the macOS default, path a
 ## Running a harness from a worktree
 
 The `run_*` harness targets ask `bin/workspace` for the workspace root of `WORKSPACE_DIR` and mount it at `/workspace`: git's top level in a checkout or worktree, and `WORKSPACE_DIR` itself outside git and at a clone root.
-At a [project](orgs.md#projects) root of any org, and anywhere under it but its `plan/` checkout, `bin/workspace` refuses, so no session is launched in a project.
+In a [project](orgs.md#projects), the root is the project root or the workspace holding `WORKSPACE_DIR`, as in [Launching in a project](cli.md#launching-in-a-project).
 For a linked git worktree they also mount the shared git common directory so git operations keep working inside the container.
 So `oc` works from repo roots, subdirectories, and linked worktrees such as `repo/main` with no extra flags, and the other `run_*` targets from the same places with their usual `WORKSPACE_DIR=$(pwd)`.
 A session launched in a worktree sees that one branch.
@@ -298,3 +298,19 @@ git -C plan remote add origin URL
 ```
 
 Without `plan/` as a repository of its own, the session starts with nothing writable, and the launcher says why and leaves out every tong that mounts `workspace`; `swarmforge run` refuses to run one there.
+
+## Launching in a project
+
+A launch anywhere in a [project](orgs.md#projects) works on the whole project root or on one whole workspace, never on a single repo.
+It takes the project's org; one that `--org` or `SWARMFORGE_ORG` picks otherwise is refused, and so is a launch inside a `<repo>.git` or in a directory under the root that no workspace holds.
+Harnesses that start in `/repos/<slug>` start in `/repos/<org>-<project>` in every session of the project, one in `plan/` included, unless `SWARMFORGE_REPO_SLUG` names another.
+
+At the project root, the session is like one at a [clone root](cli.md#launching-at-a-clone-root): the [git guard](git-guard.md) keeps the root read-only, and `plan/` is the one writable repository, which tongs that mount `workspace` mount.
+A launch in `plan/` itself is a session in that checkout.
+
+In a workspace, even from deep in one of its repos, the session mounts the workspace, with each repo's worktree writable and guarded as the [git guard](git-guard.md) guards a linked worktree, so `git status`, `commit` and `switch -c` work in each repo.
+A repo whose `.git` does not point into its `<repo>.git` is left out, and the launch says so.
+The workspace root belongs to no repository, and git fails there, as the git guard describes.
+Agents write that root, so neither its `.swarmforge/tongs` nor its repos' are loaded, and the launch says so; nor is the default [`ENV_FILE`](reference/environment.md#running-a-session).
+Every tong that mounts `workspace` is left out, with a reason at launch.
+`--plan` mounts the project's `plan/` at `/plan`.
