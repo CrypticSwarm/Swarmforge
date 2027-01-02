@@ -177,7 +177,7 @@ Only TONG is validated, so a broken definition elsewhere does not stop it.
 
 Options go before TONG; everything after it goes to the tong, so `--` is optional.
 ARGS and the working directory are mapped as [Run tongs](tongs/definitions.md#run-tongs) describes, with the workspace being the project workspace or checkout holding the current directory, or the current directory itself outside both.
-Under a [project](orgs.md#projects) root, tongs that mount `workspace` get `plan/`. In a project workspace, one that sets [`project: true`](tongs/definitions.md#project-mode) mounts the whole workspace, so run from `<workspace>/web` it sees `../api`; any other tong mounting `workspace` is refused, and the workspace root is no tong layer. Anywhere else under the root but its `plan/` checkout, `run` refuses.
+Under a [project](orgs.md#projects) root, tongs that mount `workspace` get `plan/`. In a project workspace, one that sets [`project: true`](tongs/definitions.md#project-mode), as `npm` and `node` do, mounts the whole workspace, so run from `<workspace>/web` it sees `../api`; any other tong mounting `workspace` is refused, and the workspace root is no tong layer. Anywhere else under the root but its `plan/` checkout, `run` refuses.
 A workspace tong asks for [approval](tongs/approval.md) as at a launch, and `--no-prompt` refuses an unapproved one instead.
 Secrets are resolved on the host, where your provider CLI can prompt, and delivered as they are to a sidecar ([Secret providers](tongs/secrets.md)).
 

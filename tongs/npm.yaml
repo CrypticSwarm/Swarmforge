@@ -1,4 +1,4 @@
-description: npm, its install scripts included, seeing only the checkout
+description: npm, its install scripts included, seeing only the checkout or project workspace
 lifecycle: run
 image: node:26.14.0-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb
 entrypoint: [npm]
@@ -7,3 +7,4 @@ env:
   HOME: /tmp  # no persistent cache yet: npm's cache and config die with the container
 mounts:
   - workspace
+project: true  # never reads git, so a workspace of several repos is just a tree

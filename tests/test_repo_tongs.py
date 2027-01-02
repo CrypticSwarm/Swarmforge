@@ -73,6 +73,14 @@ class NpmTongTests(unittest.TestCase):
         self.assertEqual(argv[-2:], [self.defn["image"], "install"])
 
 
+class ProjectModeTests(unittest.TestCase):
+    def test_node_and_npm_validate_and_declare_project_mode(self):
+        for name in ("node", "npm"):
+            defn = tongs.load_tong_file(os.path.join(REPO_TONGS, name + ".yaml"))
+            self.assertEqual(tongs.validate_tong(name, defn), [], name)
+            self.assertTrue(tongs.declares_project_mode(defn), name)
+
+
 class AnvilLaunchTests(unittest.TestCase):
     def test_an_anvil_launch_starts_none_of_the_run_tongs(self):
         layers = [(tongs.REPO, REPO_TONGS)]
