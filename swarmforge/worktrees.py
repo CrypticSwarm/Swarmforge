@@ -467,19 +467,25 @@ def _claim(dest):
 
 
 def _release(dest, claimed):
-    """Undo a `_claim` whose build failed, back up to `claimed`.
-
-    The parents come off one at a time with `os.rmdir`, which stops at the
-    first one something else has since filled.
-    """
+    """Undo a `_claim` whose build failed, back up to `claimed`, with `_remove_empty_dirs`."""
     shutil.rmtree(dest, ignore_errors=True)
-    path = dest
-    while path != claimed:
-        path = os.path.dirname(path)
+    _remove_empty_dirs(dest, os.path.dirname(claimed))
+
+
+def _remove_empty_dirs(path, stop):
+    """Remove `path` and each parent below its ancestor `stop`, one at a time with `os.rmdir`.
+
+    A missing one counts as removed; the first that cannot go, such as one
+    something else has filled, ends it.
+    """
+    while path != stop:
         try:
             os.rmdir(path)
+        except FileNotFoundError:
+            pass
         except OSError:
             return
+        path = os.path.dirname(path)
 
 
 @contextlib.contextmanager
