@@ -85,29 +85,13 @@ def _kind(common):
     return Kind.CHECKOUT
 
 
-def _repo_git_dir(root, directory, name):
-    """`gitguard.linked_worktree_git_dir` of `<directory>/<name>` in the project at `root`'s repo `name`, or None.
-
-    It adds that the `.git` is a regular file, not a symlink, and that the
-    worktree's `gitdir` record points back at it.
-    """
-    pointer = os.path.join(directory, name, ".git")
-    if os.path.islink(pointer) or not os.path.isfile(pointer):
-        return None
-    git_dir = gitguard.linked_worktree_git_dir(
-        os.path.dirname(pointer), worktrees.project_git_dir(root, name), gitguard.discard)
-    if git_dir and gitguard.worktree_checkout_pointer(git_dir) == pointer:
-        return git_dir
-    return None
-
-
 def _in_project(real, root, project, warn):
     """The `Workspace` for real path `real` under `project`'s real `root`; None to leave it to git.
 
     By the first component below `root`: none is the project root; `plan` is
     left to git once `gitguard.plan_repository` accepts it, else refused; a
     `<repo>.git` is refused. Elsewhere the workspace is the outermost
-    directory holding a worktree `_repo_git_dir` accepts, so nothing written
+    directory holding a worktree `worktrees.project_worktree_git_dir` accepts, so nothing written
     inside one makes a smaller one; its repos are those, in the project's
     order, the rest going to `warn`. A directory holding none is refused.
     """
@@ -125,7 +109,7 @@ def _in_project(real, root, project, warn):
         raise WorkspaceError("%s is in a repo's git dir %s, not in a workspace" % (real, top))
     for depth in range(1, len(parts) + 1):
         directory = os.path.join(root, *parts[:depth])
-        found = [(name, _repo_git_dir(root, directory, name)) for name in project.repos]
+        found = worktrees.project_worktree_git_dirs(root, directory, project.repos)
         if not any(git_dir for _, git_dir in found):
             continue
         for name, git_dir in found:

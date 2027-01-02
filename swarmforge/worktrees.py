@@ -522,6 +522,31 @@ def project_git_dir(root, name):
     return os.path.join(root, name + gitguard.REPO_GIT_SUFFIX)
 
 
+def project_worktree_git_dir(root, directory, name):
+    """`gitguard.linked_worktree_git_dir` of `<directory>/<name>` in the project at `root`'s repo `name`, or None.
+
+    It adds that the `.git` is a regular file, not a symlink, and that the
+    worktree's `gitdir` record points back at it. Both paths are compared as
+    given, so `root` and `directory` are real paths.
+    """
+    pointer = os.path.join(directory, name, ".git")
+    if os.path.islink(pointer) or not os.path.isfile(pointer):
+        return None
+    git_dir = gitguard.linked_worktree_git_dir(
+        os.path.dirname(pointer), project_git_dir(root, name), gitguard.discard)
+    if git_dir and gitguard.worktree_checkout_pointer(git_dir) == pointer:
+        return git_dir
+    return None
+
+
+def project_worktree_git_dirs(root, directory, repos):
+    """Each of `repos` with its `project_worktree_git_dir` at `directory`, or None, in order.
+
+    `directory` is a workspace when any of them is not None.
+    """
+    return [(name, project_worktree_git_dir(root, directory, name)) for name in repos]
+
+
 def clone_into_project(root, name, url):
     """Clone repo `name` into the project at `root` from `url`; return its git dir.
 
