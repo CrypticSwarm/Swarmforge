@@ -684,6 +684,82 @@ class ProjectWorkspace(LayoutCase):
         self.assertEqual(sorted(os.listdir(self.root)), before)
         self.assertEqual(os.listdir(os.path.join(workspace, "web")), [])
 
+    def write(self, *parts, text=""):
+        with open(os.path.join(self.root, *parts), "w") as handle:
+            handle.write(text)
+
+    def test_a_workspaces_registered_repos_come_with_their_own_git_dir_or_none_once_gone(self):
+        workspace = add_workspace(self.root, "ws", self.repos)
+        shutil.rmtree(os.path.join(workspace, "web"))
+        path, registered = worktrees.project_workspace_worktrees(self.root, self.repos, "ws")
+        self.assertEqual(path, os.path.realpath(workspace))
+        self.assertEqual([(repo, own) for repo, _, own in registered], [
+            ("api", os.path.join(os.path.realpath(self.git_dir("api")), "worktrees", "api")),
+            ("web", None)])
+        self.write("ws", "api", ".git", text="gitdir: %s\n" % self.path("elsewhere"))
+        with self.assertRaisesRegex(worktrees.LayoutError, "does not point back there"):
+            worktrees.project_workspace_worktrees(self.root, self.repos, "ws")
+        os.symlink(workspace, os.path.join(self.root, "alias"))
+        with self.assertRaisesRegex(worktrees.LayoutError, "is a symlink, not a workspace"):
+            worktrees.project_workspace_worktrees(self.root, self.repos, "alias")
+
+    def test_changes_are_read_through_the_given_git_dir_not_the_worktrees_dot_git(self):
+        api = os.path.join(add_workspace(self.root, "ws", ["api"]), "api")
+        own = worktrees.project_worktree_git_dir(os.path.realpath(self.root),
+                                                 os.path.realpath(os.path.dirname(api)), "api")
+        self.write("ws", "api", ".git", text="gitdir: %s\n" % self.path("elsewhere"))
+        with quiet(), self.assertRaises(worktrees.GitError):
+            worktrees.has_changes(api)
+        self.assertFalse(worktrees.has_changes(api, own))
+        self.write("ws", "api", "notes")
+        self.assertTrue(worktrees.has_changes(api, own))
+
+    def test_an_emptied_workspace_holds_nothing_or_only_a_placeholder(self):
+        os.makedirs(os.path.join(self.root, "ws"))
+        self.assertTrue(worktrees.is_emptied_workspace(os.path.join(self.root, "ws")))
+        for text, linked, expected in (("", False, True), ("x", False, False), ("", True, False)):
+            with self.subTest(text=text, linked=linked):
+                self.write("ws", ".git", text=text)
+                if linked:
+                    os.link(os.path.join(self.root, "ws", ".git"), os.path.join(self.root, "link"))
+                self.assertIs(worktrees.is_emptied_workspace(os.path.join(self.root, "ws")),
+                              expected)
+        os.remove(os.path.join(self.root, "link"))
+        self.write("ws", "notes")
+        self.assertFalse(worktrees.is_emptied_workspace(os.path.join(self.root, "ws")))
+        self.assertFalse(worktrees.is_emptied_workspace(os.path.join(self.root, "missing")))
+
+    def test_tidying_removes_empty_parents_up_to_the_root_but_not_what_holds_anything(self):
+        root = self.path("empty root")
+        for name in ("a/b/ws", "c/ws", "kept"):
+            os.makedirs(os.path.join(root, name))
+        open(os.path.join(root, "a", "b", "ws", ".git"), "x").close()
+        open(os.path.join(root, "c", "notes"), "x").close()
+        open(os.path.join(root, "kept", "notes"), "x").close()
+        for name, gone in (("a/b/ws", True), ("c/ws", True), ("d/ws", True), ("kept", False)):
+            with self.subTest(name=name):
+                self.assertIs(worktrees.tidy_workspace(root, os.path.join(root, name)), gone)
+        self.assertEqual(sorted(os.listdir(root)), ["c", "kept"])
+        self.assertEqual(os.listdir(os.path.join(root, "c")), ["notes"])
+        os.remove(os.path.join(root, "c", "notes"))
+        self.assertTrue(worktrees.tidy_workspace(root, os.path.join(root, "c")))
+        self.assertEqual(os.listdir(root), ["kept"])
+
+    def test_a_placeholder_that_cannot_be_removed_keeps_the_workspace(self):
+        workspace = os.path.join(self.root, "ws")
+        os.makedirs(workspace)
+        open(os.path.join(workspace, ".git"), "x").close()
+        with mock.patch.object(os, "unlink", side_effect=PermissionError("busy")):
+            self.assertFalse(worktrees.tidy_workspace(self.root, workspace))
+        self.assertEqual(os.listdir(workspace), [".git"])
+
+    def test_a_worktree_is_registered_until_git_removes_it(self):
+        api = os.path.join(add_workspace(self.root, "ws", ["api"]), "api")
+        self.assertTrue(worktrees.is_registered(self.git_dir("api"), api))
+        self.assertFalse(worktrees.is_registered(self.git_dir("web"), api))
+        worktrees.remove_worktree(self.git_dir("api"), api)
+        self.assertFalse(worktrees.is_registered(self.git_dir("api"), api))
+
 
 class OriginUrl(LayoutCase):
     def test_the_url_is_read_as_configured_from_any_checkout(self):
