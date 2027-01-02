@@ -12,7 +12,7 @@ $(call refuse_removed,OPENCODE_CONFIG_DIR,set SWARMFORGE_REPO_CONFIG_DIR or use 
 NETWORK      ?=
 # Non-empty refuses an unapproved workspace tong instead of asking.
 NO_PROMPT    ?=
-# Non-empty mounts the clone layout's plan repository at PLAN_MOUNT.
+# Non-empty mounts the clone layout's or project's plan repository at PLAN_MOUNT.
 MOUNT_PLAN   ?=
 # A file the harness takes as its opening prompt; only the path reaches a command line.
 OPENING_MESSAGE_FILE ?=
@@ -21,6 +21,8 @@ SWARMFORGE_REPO_SLUG ?=
 SWARMFORGE_REMOTE_NAME ?= origin
 GITCONFIG_FILE ?= $(HOME)/.gitconfig
 ENV_FILE ?= $(WORKSPACE_DIR)/.swarmforge/env
+# Non-empty for the default above, read only where bin/workspace prints a tong layer.
+ENV_FILE_DEFAULTED = $(filter file,$(origin ENV_FILE))
 
 # Change the value to bust the install layer of the image being built.
 SWARMFORGE_HARNESS_INSTALL_BUST ?= 0
@@ -112,23 +114,38 @@ TONGS_LAYER_ARGS = \
 
 .PHONY: help build_harnesses gpu_stat clean test test-skills lint doctor setup
 
-# bin/git-guard prints the view's mode, then its mounts, one docker -v per line; its docstring has the why.
+# bin/workspace prints KEY=VALUE lines; bin/git-guard the view's mode, then one docker -v per line; their docstrings have the why.
 define run_agent_container
 	@docker rm -f "$(1)" >/dev/null 2>&1 || true
 	@set -euo pipefail; \
-	workspace_root="$$($(PYTHON) "$(SWARMFORGE_DIR)/bin/workspace" "$(WORKSPACE_DIR)")"; \
+	workspace_output="$$($(PYTHON) "$(SWARMFORGE_DIR)/bin/workspace" "$(WORKSPACE_DIR)")"; \
+	project_slug=; \
+	workspace_tongs_flag=(); \
+	workspace_guard_flags=(); \
+	while IFS= read -r workspace_line; do \
+		case "$$workspace_line" in \
+			root=*) workspace_root="$${workspace_line#root=}" ;; \
+			project=*) workspace_guard_flags+=(--project "$${workspace_line#project=}") ;; \
+			slug=*) project_slug="$${workspace_line#slug=}" ;; \
+			tongs=*) workspace_tongs_flag=(--workspace-tongs "$${workspace_line#tongs=}") ;; \
+			repo=*) workspace_guard_flags+=(--repo "$${workspace_line#repo=}") ;; \
+		esac; \
+	done <<< "$$workspace_output"; \
 	if [ -f "$(GITCONFIG_FILE)" ]; then \
 		gitconfig_mount=(-v "$(GITCONFIG_FILE)":$(ANVIL_HOME)/.gitconfig:ro); \
 	else \
 		gitconfig_mount=(); \
 	fi; \
-	if [ -f "$(ENV_FILE)" ]; then \
+	if [ -f "$(ENV_FILE)" ] && { [ -z "$(ENV_FILE_DEFAULTED)" ] || [ -n "$${workspace_tongs_flag[*]:-}" ]; }; then \
 		env_file_flag=(--env-file "$(ENV_FILE)"); \
 	else \
 		env_file_flag=(); \
 	fi; \
 	if [ "$(6)" = "repo-slug" ]; then \
 		repo_slug="$(SWARMFORGE_REPO_SLUG)"; \
+		if [ -z "$$repo_slug" ]; then \
+			repo_slug="$$project_slug"; \
+		fi; \
 		if [ -z "$$repo_slug" ]; then \
 			remote_url="$$(git -C "$$workspace_root" remote get-url "$(SWARMFORGE_REMOTE_NAME)" 2>/dev/null || true)"; \
 			if [ -n "$$remote_url" ]; then \
@@ -166,6 +183,7 @@ define run_agent_container
 	git_guard_flags=(--view-mode --workspace "$$workspace_root" --target "$(WORKSPACE_MOUNT)"); \
 	if [ -n "$${repo_mount_path:-}" ]; then git_guard_flags+=(--target "$$repo_mount_path"); fi; \
 	git_guard_flags+=(--worktree-at "$${repo_mount_path:-$(WORKSPACE_MOUNT)}"); \
+	git_guard_flags+=($${workspace_guard_flags[@]+"$${workspace_guard_flags[@]}"}); \
 	$(if $(strip $(MOUNT_PLAN)),git_guard_flags+=(--plan-at "$(PLAN_MOUNT)");) \
 	git_dir_mounts=(); \
 	git_guard_output="$$($(PYTHON) "$(SWARMFORGE_DIR)/bin/git-guard" "$${git_guard_flags[@]}")"; \
@@ -188,7 +206,7 @@ define run_agent_container
 	set -x; \
 	$(PYTHON) "$(SWARMFORGE_DIR)/bin/run-anvil" \
 	  $(TONGS_LAYER_ARGS) \
-	  --workspace-tongs "$$workspace_root/.swarmforge/tongs" \
+	  $${workspace_tongs_flag[@]+"$${workspace_tongs_flag[@]}"} \
 	  --workspace "$$workspace_root" \
 	  --approvals "$(SWARMFORGE_USER_ASSETS_DIR)/approvals.json" \
 	  --providers "$(SWARMFORGE_USER_ASSETS_DIR)/secret-providers.yaml" \
@@ -254,6 +272,7 @@ doctor-config_$(1): export SWARMFORGE_DOCTOR_GITCONFIG = $$(GITCONFIG_FILE)
 doctor-config_$(1): export SWARMFORGE_DOCTOR_SKILLS = $$(SHARED_SKILLS_DIR)
 doctor-config_$(1): export SWARMFORGE_DOCTOR_COMMANDS = $$(SHARED_COMMAND_DIR)
 doctor-config_$(1): export SWARMFORGE_DOCTOR_ENV_FILE = $$(ENV_FILE)
+doctor-config_$(1): export SWARMFORGE_DOCTOR_ENV_FILE_DEFAULTED = $$(ENV_FILE_DEFAULTED)
 doctor-config_$(1):
 	@$$(PYTHON) -c 'import json,os; print(json.dumps({k[18:].lower(): v for k,v in os.environ.items() if k.startswith("SWARMFORGE_DOCTOR_")}))'
 

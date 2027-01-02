@@ -23,7 +23,7 @@ One YAML file per tong under `.swarmforge/tongs/`, merged **by name** (filename 
 - **user** — `~/.swarmforge/tongs/` (override the root with `SWARMFORGE_USER_ASSETS_DIR`)
 - **org** — `$(SWARMFORGE_ORG_CONFIG_ROOT)/.swarmforge/tongs/` (override with `SWARMFORGE_ORG_ASSETS_DIR`)
 - **repo** — `tongs/` in the checkout (override with `SWARMFORGE_REPO_TONGS_DIR`, which points directly at the directory)
-- **workspace** — `<workspace>/.swarmforge/tongs/`
+- **workspace** — `<workspace>/.swarmforge/tongs/`, except in a [project workspace](../cli.md#launching-in-a-project), where neither the workspace's nor its repos' are loaded
 
 A higher layer replaces a same-named tong wholesale, except the workspace, which may only `disable: true` one it inherits.
 The workspace layer is gated by [first-run approval](approval.md).

@@ -33,8 +33,8 @@ from swarmforge.anvil import (
     run_trapped,
     session_repository,
 )
-from swarmforge.workspace import Kind
 from swarmforge.workspace import resolve as resolve_workspace
+from swarmforge.workspace import tong_layer
 
 from .args import configure_no_prompt, configure_org
 
@@ -54,12 +54,11 @@ def layer_dirs(cwd, env, checkout, org=None):
     """`(workspace, [(layer, directory), ...])` for a launch from `cwd`.
 
     The workspace is the root `swarmforge.workspace` resolves for `cwd`; the
-    org is resolved as `launch` does. A project workspace is never a tong layer.
+    org is resolved as `launch` does, and the workspace layer is `tong_layer`'s.
     """
     resolved = resolve_workspace(cwd, env, org)
-    layer = None if resolved.kind is Kind.PROJECT_WORKSPACE else resolved.root
     root = orgs.org_root(orgs.resolve(cwd, env, name=org), env)
-    return resolved.root, orgs.tong_layer_dirs(env, root, checkout, layer)
+    return resolved.root, orgs.tong_layer_dirs(env, root, checkout, tong_layer(resolved))
 
 
 def _runnable_names(parsed):

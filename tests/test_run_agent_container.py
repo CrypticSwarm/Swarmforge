@@ -39,6 +39,7 @@ from swarmforge.privatefile import write_private_file  # noqa: E402
 
 from anvil_fixtures import OPENING_TEXT, write_message  # noqa: E402
 from git_fixtures import at_or_below, destination, init_layout, source  # noqa: E402
+from org_fixtures import add_workspace, write_project  # noqa: E402
 
 DOCKER_STUB = "#!/bin/sh\nexit 0\n"
 
@@ -134,15 +135,19 @@ class MakeRecipeCase(unittest.TestCase):
             env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
         )
 
-    def launcher_argv(self, target, project_dir, make_args=(), **environ):
-        """The whole argv the recipe handed PYTHON, launcher path included."""
+    def launched(self, target, project_dir, make_args=(), **environ):
+        """(the whole argv the recipe handed PYTHON, launcher path included, make's stderr)."""
         completed = self.run_make(target, project_dir, make_args, **environ)
         self.assertEqual(
             completed.returncode, 0,
             "make failed:\n%s\n%s" % (completed.stdout, completed.stderr),
         )
         with open(self.capture_path) as handle:
-            return handle.read().split("\0")[:-1]
+            return handle.read().split("\0")[:-1], completed.stderr
+
+    def launcher_argv(self, target, project_dir, make_args=(), **environ):
+        """The whole argv the recipe handed PYTHON, launcher path included."""
+        return self.launched(target, project_dir, make_args, **environ)[0]
 
     def make_output(self, target, project_dir):
         """The stdout of a target that only prints, with no docker to stub."""
@@ -345,13 +350,9 @@ class PlanMount(MakeRecipeCase):
 
     def plan_mounts(self, project, make_args=("MOUNT_PLAN=1",)):
         """The `/plan` mounts and make's stderr, from a launch that went ahead."""
-        completed = self.run_make("run_claude", project, make_args)
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        with open(self.capture_path) as handle:
-            argv = handle.read().split("\0")[:-1]
+        argv, stderr = self.launched("run_claude", project, make_args)
         mounts = self.mounts(argv[argv.index("--") + 1:])
-        plan = [m for m in mounts if at_or_below(destination(m), "/plan")]
-        return plan, completed.stderr
+        return [m for m in mounts if at_or_below(destination(m), "/plan")], stderr
 
     def assert_plan_guarded(self, mounts):
         self.assertIn("%s:/plan" % self.plan, mounts)
@@ -387,6 +388,85 @@ class PlanMount(MakeRecipeCase):
         mounts, stderr = self.plan_mounts(self.make_repo())
         self.assertEqual(mounts, [])
         self.assertIn("is not part of a clone layout", stderr)
+
+
+class ProjectLaunch(MakeRecipeCase):
+    """Org acme's project shop of repos api and web, with workspace ws holding a worktree of each."""
+
+    SLUG_PATH = "/repos/acme-shop"
+
+    def setUp(self):
+        super().setUp()
+        upstreams = {name: self.make_repo(name) for name in ("api", "web")}
+        for upstream in upstreams.values():
+            _git(upstream, "branch", "-M", "main")
+        self.root = os.path.join(self.tmp, "shop")
+        orgs_dir = os.path.join(self.home, ".swarmforge", "orgs")
+        os.makedirs(orgs_dir)
+        with mock.patch.dict(os.environ, GIT_ENV):
+            write_project(orgs_dir, self.root, upstreams)
+        self.ws = add_workspace(self.root, "ws", upstreams)
+
+    def launch(self, directory, make_args=()):
+        """(launcher options, docker argv, mounts, stderr) of a run_claude that went ahead."""
+        argv, stderr = self.launched("run_claude", directory, make_args)
+        split = argv.index("--")
+        docker = argv[split + 1:]
+        return argv[:split], docker, self.mounts(docker), stderr
+
+    def env_file(self, directory):
+        """An empty `.swarmforge/env` in `directory`, the default ENV_FILE of a launch there."""
+        path = os.path.join(directory, ".swarmforge", "env")
+        os.makedirs(os.path.dirname(path))
+        open(path, "w").close()
+        return path
+
+    def test_a_workspace_session_guards_each_repo_and_loads_no_workspace_tongs(self):
+        options, docker, mounts, stderr = self.launch(os.path.join(self.ws, "web"))
+        self.assertEqual(docker[docker.index("-w") + 1], self.SLUG_PATH)
+        for target in ("/workspace", self.SLUG_PATH):
+            self.assertIn("%s:%s" % (self.ws, target), mounts)
+            self.assertIn("%s/.git:%s/.git:ro" % (self.ws, target), mounts)
+            for name in ("api", "web"):
+                self.assertIn("%s/%s/.git:%s/%s/.git:ro" % (self.ws, name, target, name), mounts)
+        self.assertNotIn("--workspace-tongs", options)
+        self.assertIn("no .swarmforge/tongs of it or its repos, and no default "
+                      "ENV_FILE, is read", stderr)
+
+    def test_a_workspace_session_reads_only_an_env_file_it_is_given(self):
+        env_file = self.env_file(self.ws)
+        self.assertNotIn("--env-file", self.launch(self.ws)[1])
+        _, docker, _, _ = self.launch(self.ws, ("ENV_FILE=" + env_file,))
+        self.assertEqual(docker[docker.index("--env-file") + 1], env_file)
+
+    def test_the_root_session_is_a_read_only_view_with_plan_writable(self):
+        env_file = self.env_file(self.root)
+        options, docker, mounts, _ = self.launch(self.root)
+        self.assertEqual(docker[docker.index("-w") + 1], self.SLUG_PATH)
+        for target in ("/workspace", self.SLUG_PATH):
+            self.assertIn("%s:%s:ro" % (self.root, target), mounts)
+            self.assertIn("%s/plan:%s/plan" % (self.root, target), mounts)
+        self.assertEqual(options[options.index("--workspace-tongs") + 1],
+                         os.path.join(self.root, ".swarmforge", "tongs"))
+        self.assertEqual(docker[docker.index("--env-file") + 1], env_file)
+
+    def test_a_plan_session_is_a_checkout_at_the_projects_path(self):
+        plan = os.path.join(self.root, "plan")
+        options, docker, mounts, _ = self.launch(plan)
+        self.assertEqual(docker[docker.index("-w") + 1], self.SLUG_PATH)
+        for target in ("/workspace", self.SLUG_PATH):
+            self.assertIn("%s:%s" % (plan, target), mounts)
+            self.assertIn("%s/.git/config:%s/.git/config:ro" % (plan, target), mounts)
+        self.assertEqual(options[options.index("--workspace-tongs") + 1],
+                         os.path.join(plan, ".swarmforge", "tongs"))
+
+    def test_plan_in_a_workspace_mounts_the_projects_plan(self):
+        _, _, mounts, _ = self.launch(self.ws, ("MOUNT_PLAN=1",))
+        self.assertIn("%s/plan:/plan" % self.root, mounts)
+
+    def test_a_given_slug_still_wins(self):
+        _, docker, _, _ = self.launch(self.ws, ("SWARMFORGE_REPO_SLUG=mine",))
+        self.assertEqual(docker[docker.index("-w") + 1], "/repos/mine")
 
 
 class ClaudeSharedHomeMounts(MakeRecipeCase):

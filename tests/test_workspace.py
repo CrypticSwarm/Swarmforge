@@ -155,12 +155,15 @@ class InProject(ResolveCase):
     """Org acme's project shop of repos api and web, laid out at shop/, with
     workspace ws holding a worktree of each."""
 
+    ROOT = "shop"
+
     def setUp(self):
         super().setUp()
-        self.shop = self.path("shop")
+        self.shop = self.path(self.ROOT)
         self.write_project(self.shop, {name: self.origin(name=name)
                                        for name in ("api", "web")})
         self.ws = self.add_workspace(self.shop, "ws", ("api", "web"))
+        self.project = ("acme", "shop", self.shop)
 
     def repo(self, workspace_dir, name):
         path = os.path.join(workspace_dir, name)
@@ -168,20 +171,33 @@ class InProject(ResolveCase):
 
     def in_ws(self, *repos):
         return Workspace(Kind.PROJECT_WORKSPACE, self.ws, False, None,
-                         tuple(self.repo(self.ws, name) for name in repos))
+                         tuple(self.repo(self.ws, name) for name in repos), self.project)
+
+    def ws_lines(self, *repos):
+        """What the command prints for workspace ws holding `repos`."""
+        return ("root=%s\nproject=%s\nslug=acme-shop\n"
+                % (self.ws, self.shop)) + "".join(
+                    "repo=%s=%s/%s\n" % (name, self.ws, name) for name in repos)
 
 
 class ProjectRoot(InProject):
     def test_the_root_is_a_read_only_view_with_plan_its_repository(self):
         self.assertEqual(self.resolve(self.shop), Workspace(
-            Kind.PROJECT_ROOT, self.shop, True, os.path.join(self.shop, "plan"), ()))
+            Kind.PROJECT_ROOT, self.shop, True, os.path.join(self.shop, "plan"), (),
+            self.project))
 
     def test_a_symlinked_root_resolves_to_the_real_root(self):
         self.assertEqual(self.resolve(self.link("link", self.shop)).root, self.shop)
 
-    def test_plan_is_a_checkout_of_its_own(self):
+    def test_plan_is_a_checkout_of_its_own_in_the_project(self):
         plan = os.path.join(self.shop, "plan")
-        self.assert_resolves(self.directory("shop", "plan", "notes"), Kind.CHECKOUT, plan)
+        self.assertEqual(self.resolve(self.directory("shop", "plan", "notes")),
+                         Workspace(Kind.CHECKOUT, plan, False, plan, (), self.project))
+
+    def test_the_command_gives_plan_the_projects_slug_and_no_guard_project(self):
+        self.assertEqual(self.run_main([os.path.join(self.shop, "plan")]), (0, (
+            "root={0}/plan\nslug=acme-shop\ntongs={0}/plan/.swarmforge/tongs\n"
+        ).format(self.shop), ""))
 
     def test_without_plan_the_root_has_no_repository_and_plan_is_refused(self):
         os.rename(os.path.join(self.shop, "plan"), self.path("moved"))
@@ -212,11 +228,10 @@ class ProjectRoot(InProject):
             self.resolve(self.shop)
         self.assertEqual(self.resolve(self.shop, org="acme").kind, Kind.PROJECT_ROOT)
 
-    def test_the_command_refuses_a_session_in_a_project(self):
-        for directory in (self.shop, self.ws):
-            code, out, err = self.run_main([directory])
-            self.assertEqual((code, out), (1, ""))
-            self.assertIn("launching a session in a project is not supported", err)
+    def test_the_command_prints_the_project_and_its_tong_layer(self):
+        self.assertEqual(self.run_main([self.shop]), (0, (
+            "root={0}\nproject={0}\nslug=acme-shop\n"
+            "tongs={0}/.swarmforge/tongs\n").format(self.shop), ""))
 
 
 class ProjectWorkspace(InProject):
@@ -257,12 +272,41 @@ class ProjectWorkspace(InProject):
         os.symlink(self.path("pointer"), pointer)
         self.assert_web_left_out()
 
+    def test_the_command_prints_the_repos_and_says_no_tongs_or_env_are_read(self):
+        self.assertEqual(self.run_main([self.directory("shop", "ws", "web", "src")]), (
+            0, self.ws_lines("api", "web"), "%s is a project workspace, so no "
+            ".swarmforge/tongs of it or its repos, and no default ENV_FILE, is read\n"
+            % self.ws))
+
+    def test_the_command_reports_a_left_out_repo(self):
+        self.repoint_web(self.repo(self.add_workspace(self.shop, "other", ("web",)), "web")[2])
+        code, out, err = self.run_main([self.ws])
+        self.assertEqual((code, out), (0, self.ws_lines("api")))
+        self.assertIn("%s/web is not a worktree of %s/web.git, so it is left out\n"
+                      % (self.ws, self.shop), err)
+
+
+class SpacedProject(InProject):
+    ROOT = "my shop"
+
+    def test_the_command_keeps_spaces_in_every_path(self):
+        self.assertEqual(self.run_main([self.ws])[1], self.ws_lines("api", "web"))
+        self.assertTrue(self.run_main([self.shop])[1].startswith(
+            "root=%s\nproject=%s\n" % (self.shop, self.shop)))
+
 
 class Command(ResolveCase):
-    def test_it_prints_the_root(self):
+    def test_it_prints_the_root_and_tong_layer(self):
         checkout = self.origin()
         sub = self.directory("origin", "src")
-        self.assertEqual(self.run_main([sub]), (0, checkout + "\n", ""))
+        self.assertEqual(self.run_main([sub]), (0, (
+            "root={0}\ntongs={0}/.swarmforge/tongs\n").format(checkout), ""))
+
+    def test_the_layout_is_left_for_the_guard_to_report(self):
+        root = self.path("bare")
+        self.init(root, branch="main", plan=False)
+        os.mkdir(os.path.join(root, "plan"))
+        self.assertEqual(self.run_main([root])[2], "")
 
     def test_a_refusal_is_reported(self):
         self.write("acme.yaml", "bogus: key\n")

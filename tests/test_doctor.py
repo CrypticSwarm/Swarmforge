@@ -24,6 +24,7 @@ if str(REPO_ROOT) not in sys.path:
 from harness_fixtures import ORG_VARIABLES
 from swarmforge import doctor, harness, orgs
 from swarmforge.tongs.secrets import UnmappedSecretError
+from swarmforge.workspace import Kind, Workspace
 
 
 class DoctorTests(unittest.TestCase):
@@ -32,7 +33,8 @@ class DoctorTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.settings = {key: "" for key in ("image", "data_dir", "home_dir", "user_config", "org_config",
-                         "repo_config", "user_assets", "org_assets", "repo_tongs", "org_root", "gitconfig", "env_file")}
+                         "repo_config", "user_assets", "org_assets", "repo_tongs", "org_root", "gitconfig", "env_file",
+                         "env_file_defaulted")}
         self.settings.update(image="test:local", data_dir=str(self.root / "data"),
                              user_config=str(self.root / "config"), user_assets=str(self.root / "assets"),
                              skills=str(REPO_ROOT / "skills"), commands=str(REPO_ROOT / "commands"))
@@ -265,8 +267,24 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(self.check(report, "org").detail,
                          "acme (project shop): %s" % (self.root / "assets/orgs/acme.yaml"))
         project = self.check(report, "project")
-        self.assertEqual(project.status, "FAIL")
-        self.assertIn("launching a session in a project is not supported", project.detail)
+        self.assertEqual((project.status, project.detail), ("PASS", str(self.root)))
+
+    def test_a_project_workspace_is_launchable_with_no_workspace_tong_layer(self):
+        (self.root / ".swarmforge" / "tongs").mkdir(parents=True)
+        (self.root / ".swarmforge" / "tongs" / "gh.yaml").write_text("image: x\n")
+        env_file = self.root / ".swarmforge" / "env"
+        env_file.write_text("A=1\n")
+        resolved = Workspace(Kind.PROJECT_WORKSPACE, str(self.root), False, None, ())
+        for defaulted, status in (("file", "SKIP"), ("", "PASS")):
+            self.settings.update(env_file=str(env_file), env_file_defaulted=defaulted)
+            with self.subTest(defaulted=defaulted), \
+                    mock.patch.object(doctor, "resolve_workspace", return_value=resolved), \
+                    mock.patch.object(doctor, "tong_checks", wraps=doctor.tong_checks) as checks:
+                report = self.inspect()
+                self.assertEqual(self.check(report, "project").status, "PASS")
+                self.assertEqual(self.check(report, "codex.env_file").status, status)
+                self.assertIsNone(checks.call_args.args[2])
+                self.assertFalse([c for c in report.checks if c.name.startswith("tong.gh")])
 
     def test_variables_the_environment_sets_are_left_to_it(self):
         self.write_acme(self.root)

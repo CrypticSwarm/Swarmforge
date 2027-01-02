@@ -22,7 +22,7 @@ from swarmforge.tongs.secrets import (
     UnmappedSecretError, find_secret_refs, load_secret_providers,
     secret_provider_command,
 )
-from swarmforge.workspace import WorkspaceError, launchable
+from swarmforge.workspace import WorkspaceError, tong_layer
 from swarmforge.workspace import resolve as resolve_workspace
 
 
@@ -81,14 +81,18 @@ def writable_directory(path):
     return candidate.is_dir() and os.access(candidate, os.W_OK | os.X_OK)
 
 
-def tong_checks(report, settings, workspace):
-    """Check effective definitions and provider executables without fetching secrets."""
+def tong_checks(report, settings, layer):
+    """Check effective definitions and provider executables without fetching secrets.
+
+    `layer` is the workspace tong layer's root, or None for none.
+    """
     layers = [
         ("user", orgs.tongs_dir(settings["user_assets"])),
         ("org", orgs.tongs_dir(settings["org_assets"])),
         ("repo", settings["repo_tongs"]),
-        ("workspace", orgs.tongs_dir(orgs.assets_dir(workspace))),
     ]
+    if layer:
+        layers.append(("workspace", orgs.tongs_dir(orgs.assets_dir(layer))))
     diagnostics = io.StringIO()
     try:
         with contextlib.redirect_stderr(diagnostics):
@@ -159,8 +163,12 @@ def _make_error(stderr):
     return lines[-1].split("*** ", 1)[-1].removesuffix("  Stop.") if lines else ""
 
 
-def _inspect_harness(report, checkout, project, harness, daemon_ok, resolution):
-    """Check one harness using the Make settings a launch would resolve."""
+def _inspect_harness(report, checkout, project, harness, daemon_ok, resolution, layer):
+    """Check one harness using the Make settings a launch would resolve.
+
+    Where `report.workspace` resolved to no workspace tong `layer`, a
+    defaulted ENV_FILE is not read, as at launch.
+    """
     variables = orgs.launch_variables(resolution, harness, os.environ)
     result = probe(make_command(checkout, project, "doctor-config_" + harness, variables))
     try:
@@ -169,7 +177,7 @@ def _inspect_harness(report, checkout, project, harness, daemon_ok, resolution):
         settings = json.loads(result.stdout)
         required = {"image", "data_dir", "home_dir", "user_config", "org_config", "repo_config",
                     "user_assets", "org_assets", "repo_tongs", "org_root", "gitconfig", "env_file",
-                    "skills", "commands"}
+                    "env_file_defaulted", "skills", "commands"}
         if (not required <= settings.keys()
                 or not all(isinstance(v, str) for v in settings.values())
                 or not all(settings[key] for key in ("image", "data_dir", "user_config", "user_assets"))):
@@ -207,7 +215,11 @@ def _inspect_harness(report, checkout, project, harness, daemon_ok, resolution):
         report.add(harness + "." + key, "PASS" if readable else "FAIL", path,
                    "Restore the shared asset directory or correct its override." if not readable else "")
     env_file = Path(settings["env_file"])
-    if settings["env_file"] and env_file.exists():
+    unread = report.workspace and not layer and settings["env_file_defaulted"]
+    if settings["env_file"] and env_file.exists() and unread:
+        report.add(harness + ".env_file", "SKIP", "%s is not read in a project workspace." % env_file,
+                   "Set ENV_FILE to pass an environment file.")
+    elif settings["env_file"] and env_file.exists():
         readable = env_file.is_file() and os.access(env_file, os.R_OK)
         report.add(harness + ".env_file", "PASS" if readable else "FAIL", str(env_file),
                    "ENV_FILE must be a readable file; its contents are not printed." if not readable else "")
@@ -278,21 +290,23 @@ def inspect(checkout, project, harnesses, org=None):
                    "Use setup's optional smoke test to check the project mount on the selected daemon.")
     if not all(tools[name] for name in ("make", "git", "bash")) or not python_ok:
         return report
+    layer = None
     try:
-        report.workspace = launchable(resolve_workspace(str(project), os.environ, org)).root
+        resolved = resolve_workspace(str(project), os.environ, org)
+        report.workspace, layer = resolved.root, tong_layer(resolved)
         report.add("project", "PASS", report.workspace)
     except WorkspaceError as exc:
         report.add("project", "FAIL", str(exc),
                    "Choose a --project directory a session can be launched in.")
     resolution = org_check(report, project, org)
     for harness in harnesses:
-        _inspect_harness(report, checkout, project, harness, daemon_ok, resolution)
+        _inspect_harness(report, checkout, project, harness, daemon_ok, resolution, layer)
     checked_layers = set()
     if report.workspace:
         for settings in report.settings.values():
             layers = tuple(settings[key] for key in ("user_assets", "org_assets", "repo_tongs"))
             if layers not in checked_layers:
-                tong_checks(report, settings, report.workspace)
+                tong_checks(report, settings, layer)
                 checked_layers.add(layers)
     return report
 
