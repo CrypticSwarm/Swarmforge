@@ -51,7 +51,7 @@ import os
 import re
 import shutil
 
-from swarmforge import command, gitguard
+from swarmforge import command, gitenv, gitguard
 
 
 class GitError(command.CommandError):
@@ -65,12 +65,12 @@ class LayoutError(ValueError):
 def git(cwd, *args, capture=False, quiet=False):
     """Run git in `cwd` through `command.run`, its stdout stripped if captured.
 
-    Git is handed `gitguard.git_environment`, so `cwd` alone decides which
+    Git is handed `gitenv.git_environment`, so `cwd` alone decides which
     repository the command lands in.
     """
     output = command.run(["git", "-C", cwd] + list(args), GitError,
                          capture=capture, quiet=quiet,
-                         env=gitguard.git_environment())
+                         env=gitenv.git_environment())
     return output.strip() if capture else None
 
 
