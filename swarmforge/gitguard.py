@@ -756,6 +756,11 @@ def is_inside(path, root):
         and not relative.startswith(os.pardir + os.sep)
 
 
+def is_at_or_below(path, root):
+    """True if `path` is `root` or `is_inside` it. Both must be resolved."""
+    return bool(root) and (path == root or is_inside(path, root))
+
+
 def ensure_present(path, contents, warn):
     """Create `path` if absent so a read-only mount has something to cover.
 

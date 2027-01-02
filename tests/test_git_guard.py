@@ -897,6 +897,15 @@ class BareRepair(unittest.TestCase):
             self.assertIn("\n  %s" % " ".join(command), warning)
 
 
+class AtOrBelow(unittest.TestCase):
+    def test_the_root_itself_and_what_is_inside_it_but_not_a_sibling_or_no_root(self):
+        for path, root, expected in (("/w", "/w", True), ("/w/a/b", "/w", True),
+                                     ("/w0", "/w", False), ("/", "/w", False),
+                                     ("", "", False)):
+            with self.subTest(path=path, root=root):
+                self.assertIs(gitguard.is_at_or_below(path, root), expected)
+
+
 class BareRootWithSiblingWorktrees(GuardCase):
     """A bare `repo/.git` whose checkouts are linked worktrees beside it.
 

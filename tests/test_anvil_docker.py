@@ -339,6 +339,26 @@ class DockerCLITests(unittest.TestCase):
                     self.assertRaisesRegex(launcher.DockerError, reason):
                 launcher.DockerCLI(run=run).container_exists("c")
 
+    def test_mount_sources_inspects_every_container_listed_in_one_call(self):
+        seen = []
+        answers = {"ps": b"id1\nid2\n", "container": b'["/a","/w/x"]\n["/b"]\n'}
+
+        def run(argv, **kwargs):
+            seen.append(argv)
+            return subprocess.CompletedProcess(argv, 0, stdout=answers[argv[1]])
+
+        self.assertEqual(launcher.DockerCLI(run=run).mount_sources(),
+                         {"a": ["/w/x"], "b": []})
+        self.assertEqual(seen[0], ["docker", "ps", "-a", "-q", "--no-trunc"])
+        self.assertEqual(seen[1][:3] + seen[1][-2:],
+                         ["docker", "container", "inspect", "id1", "id2"])
+        self.assertEqual(launcher.DockerCLI(run=self._canned_run(0)).mount_sources(), {})
+
+    def test_mount_sources_raises_when_docker_cannot_answer_or_parse(self):
+        for stdout, code in ((b"", 1), (b"id1\n", 0)):
+            with self.subTest(stdout=stdout), self.assertRaises(launcher.DockerError):
+                launcher.DockerCLI(run=self._canned_run(code, stdout)).mount_sources()
+
     def test_session_tongs_and_networks_are_found_by_handle_with_their_launch(self):
         handle = "--filter=label=%s=sess" % tongs.LABEL_SESSION_HANDLE
         tong_only = "--filter=label=%s" % tongs.LABEL_TONG_NAME

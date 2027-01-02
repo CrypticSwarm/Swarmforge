@@ -1,16 +1,17 @@
-"""Add and remove worktrees of a clone or init layout, each in its own tmux window."""
+"""Add and remove worktrees of a clone or init layout, or add a project's workspaces, each in its own tmux window."""
 
 import argparse
 import collections
+import functools
 import os
 import re
 import sys
 import time
 
-from swarmforge import command, harness, names, orgs, tmux, worktrees
+from swarmforge import command, gitguard, harness, names, orgs, tmux, worktrees
 from swarmforge.anvil import DockerCLI, discard_opening_message_copy
 from swarmforge.privatefile import user_temp_dir_env
-from swarmforge.workspace import Kind
+from swarmforge.workspace import Kind, find_project
 from swarmforge.workspace import resolve as resolve_workspace
 
 from .args import (
@@ -34,6 +35,15 @@ default branch. The window opens in the repository's session, named and
 tagged as `swarmforge tmux open` would, and runs `swarmforge launch HARNESS`
 with --harness, staying open once that exits; without, a shell.
 
+Anywhere under a project's root, <root>/NAME is a workspace instead, and
+the project's session holds its window. Each repo it lacks gets a worktree
+there on branch NAME, as above but with no upstream and by default at
+origin/<default>. REF must be a commit in every repo before anything is
+made, and if any repo fails, the worktrees and branches this run added are
+removed. While any container docker has mounts the workspace or anything
+in it, or while docker cannot say whether one does, the workspace gains no
+repo, since a running session keeps the repos it started with.
+
 --no-prompt, --plan and an opening message go to that launch. The
 message, from -m, --message-file or --message-buffer, is checked and written
 to a new private copy before anything is made, and only the copy's path is
@@ -55,10 +65,11 @@ For a worktree that already has a window, it switches to that window and
 starts nothing, noting a message it did not deliver; with --here it fails,
 moving and renaming no window. One without a window on branch NAME gets
 one, as a new worktree would; on another branch or a detached HEAD, it is
-refused. With --harness, a path without a window is refused while an anvil
+refused. A workspace without a window gets one whatever its branches.
+With --harness, a path without a window is refused while an anvil
 container `swarmforge launch` names for it by default is there, or while
 docker cannot say whether one is. A window this opened whose launch cannot
-be started is closed again, and the worktree kept.
+be started is closed again, and the directory kept.
 """
 
 NEW_USAGE = ("%(prog)s NAME [--harness HARNESS [--no-prompt] [--plan] "
@@ -112,7 +123,7 @@ def configure(parser):
         formatter_class=argparse.RawDescriptionHelpFormatter)
     new.add_argument(
         "name", metavar="NAME", type=nonempty,
-        help="the branch, and the worktree's directory under the layout root"
+        help="the branch, and the worktree's or workspace's directory under the root"
     ).completer = _unchecked_out_branches
     new.add_argument(
         "--harness", choices=harness.names(),
@@ -124,7 +135,8 @@ def configure(parser):
         help="Start the harness with tmux buffer BUFFER's text, deleting the buffer")
     new.add_argument(
         "--from", dest="start", metavar="REF", type=start_point,
-        help="where a new branch starts (default: the default branch)"
+        help="where a new branch starts, in every repo of a project (default: "
+             "the default branch; in a project, origin/<default>)"
     ).completer = _start_points
     placement = new.add_mutually_exclusive_group()
     placement.add_argument(
@@ -212,25 +224,84 @@ def check_out(git_dir, name, path, start):
 
 
 Place = collections.namedtuple(
-    "Place", "repository path registered naming tagged")
+    "Place", "repository path registered naming tagged check make plan")
 
 
-def find_place(name):
-    """Worktree `name`'s Place in the layout holding the current directory.
+def _place(cwd, root, repository, path, registered, check, make, plan):
+    """The Place of `path` under `root`, its session found as `tmux.find_repo_session` finds it.
+
+    `naming` is the session naming for `cwd`'s org, and `tagged` the window
+    ids by path tag of the session it names for `root`. `check(windowed)`
+    refuses before anything is made, told whether `path` has a tagged window.
+    """
+    naming = session_naming(orgs.resolve(cwd, os.environ))
+    _, tagged = tmux.find_repo_session(root, default=naming.get("default"))
+    return Place(repository, path, registered, naming, tagged, check, make, plan)
+
+
+def check_no_session(found, windowed):
+    """Refuse to add WorkspacePlace `found`'s lacking repos to its workspace while any container mounts it.
+
+    A container mounts it when docker has it, in any state, with a mount
+    whose source is the workspace's real path or below it; an empty source,
+    as a tmpfs mount has, is none. A session's
+    guard is fixed at its launch, so a repo added under it would have a
+    writable, unguarded `.git` pointer. A docker that cannot say refuses too.
+    """
+    if not (found.present and found.lacking):
+        return
+    mounting = {name for name, sources in DockerCLI().mount_sources().items()
+                if any(gitguard.is_at_or_below(os.path.realpath(source), found.path)
+                       for source in sources if source)}
+    if mounting:
+        raise session_in_the_way("container", mounting, "mounts %s, whose session keeps "
+                                 "the repos it started with, so %s was not added"
+                                 % (found.path, ", ".join(found.lacking)))
+
+
+def repo_place(cwd, name):
+    """Worktree `name`'s Place in the layout holding `cwd`.
 
     `path` and `registered` are `worktrees.worktree_place`'s, once
     `clone_layout` and `worktrees.check_worktree_name` accept the layout
-    and `name`. `naming` is the session naming for the directory's org, and
-    `tagged` the window ids by path tag `tmux.find_repo_session` finds with it.
+    and `name`. `check` is `check_on_branch`, `make(start)` runs
+    `check_out` there unless it is registered, and `plan()` is
+    `tmux.plan_windows`'s.
     """
-    cwd = os.getcwd()
     repository = clone_layout(cwd)
     worktrees.check_worktree_name(repository.git_dir, name)
     path, registered = worktrees.worktree_place(repository, name)
-    naming = session_naming(orgs.resolve(cwd, os.environ))
-    _, tagged = tmux.find_repo_session(repository.root,
-                                       default=naming.get("default"))
-    return Place(repository, path, registered, naming, tagged)
+
+    def make(start):
+        if not registered:
+            check_out(repository.git_dir, name, path, start)
+
+    return _place(cwd, repository.root, repository, path, registered,
+                  functools.partial(check_on_branch, path, registered, name), make,
+                  functools.partial(tmux.plan_windows, repository.root))
+
+
+def find_place(name):
+    """The Place `new` makes for `name` from the current directory.
+
+    Under the root of the project `find_project` gives, it is workspace
+    `name` of that project, with no `repository`: `path` is
+    `worktrees.project_workspace_place`'s, `registered` that WorkspacePlace
+    once it holds a worktree, `check` is `check_no_session`, `make(start)`
+    is `worktrees.build_project_workspace`, and `plan()` is
+    `tmux.plan_project_windows`'s. Elsewhere it is `repo_place`'s.
+    """
+    cwd = os.getcwd()
+    held = find_project(cwd, os.environ)
+    if not held:
+        return repo_place(cwd, name)
+    owner, project, root = held
+    repos = owner.projects[project].repos
+    found = worktrees.project_workspace_place(root, repos, name)
+    return _place(cwd, root, None, found.path, found if found.present else None,
+                  functools.partial(check_no_session, found),
+                  functools.partial(worktrees.build_project_workspace, root, repos, name),
+                  functools.partial(tmux.plan_project_windows, root, repos))
 
 
 def launch_command(options, message):
@@ -297,9 +368,9 @@ def exec_launch(path, argv):
         raise command.CommandError(command.not_runnable(argv[:1], exc))
 
 
-def check_on_branch(path, registered, name):
-    """Refuse the Worktree `registered` at `path` unless it is on branch `name`."""
-    if registered.branch != name:
+def check_on_branch(path, registered, name, windowed):
+    """Refuse the Worktree `registered` at `path` unless it is None, `windowed` holds, or it is on branch `name`."""
+    if registered and not windowed and registered.branch != name:
         on = ("branch " + registered.branch if registered.branch
               else "a detached HEAD")
         raise worktrees.LayoutError(
@@ -323,12 +394,12 @@ def launch_in(window_id, window, argv, env):
         except tmux.TmuxError as kill_exc:
             closed = "could not be closed (%s)" % kill_exc
         raise tmux.TmuxError(
-            "%s; the window opened for %s %s, and the worktree kept"
+            "%s; the window opened for %s %s, and the directory kept"
             % (exc, window.directory, closed), exc.returncode) from None
 
 
 def new_action(options):
-    """Add worktree NAME and open its window, or switch to the window it has.
+    """Make or extend `find_place`'s NAME and open its window, or switch to the window it has.
 
     Checks that can refuse come first, after only --here's `this_window`. No
     window is adopted for the worktree: one tagged for it is switched to,
@@ -349,7 +420,8 @@ def new_action(options):
     here = this_window() if options.here else None
     message = message_copy(options)
     try:
-        repository, path, registered, naming, tagged = find_place(options.name)
+        place = find_place(options.name)
+        path, registered, tagged = place.path, place.registered, place.tagged
         argv, env = (launch_command(options, message) if options.harness
                      else (None, None))
         if not registered and path in tagged:
@@ -358,17 +430,15 @@ def new_action(options):
         if here and path in tagged:
             raise worktrees.LayoutError(
                 "%s already has a window, so nothing was launched here" % path)
-        if registered and path not in tagged:
-            check_on_branch(path, registered, options.name)
+        place.check(path in tagged)
         running = anvils(DockerCLI(), path) if argv and path not in tagged else ()
         if running:
             raise anvil_without_window(running, path, ", so none was opened")
-        if not registered:
-            check_out(repository.git_dir, options.name, path, options.start)
-        windows = tmux.plan_windows(repository.root)
+        place.make(options.start)
+        windows = place.plan()
         window = tmux.planned_window(windows, path)
         session, opened, tag_session = tmux.repo_session(
-            [other for other in windows if other != window], **naming)
+            [other for other in windows if other != window], **place.naming)
         if here:
             tmux.move_window(here, session.id, window)
             tag_session()
@@ -408,13 +478,18 @@ def removal_hint(containers):
     return "if it is not running, remove it with `docker rm %s`" % " ".join(sorted(containers))
 
 
-def anvil_without_window(running, path, outcome):
-    """The CommandError for the anvil containers `running` for `path`, which has no tagged window; `outcome` follows that."""
+def session_in_the_way(kind, containers, clause):
+    """The CommandError for the `kind` containers `containers`, `clause` saying why they are in the way."""
     return command.CommandError(
-        "the anvil container %s is there for %s, which has no tagged window%s; "
-        "if it is still stopping, run this again once it is gone; otherwise "
-        "stop that session first, or %s"
-        % (", ".join(sorted(running)), path, outcome, removal_hint(running)))
+        "the %s %s %s; if it is still stopping, run this again once it is gone; "
+        "otherwise stop that session first, or %s"
+        % (kind, ", ".join(sorted(containers)), clause, removal_hint(containers)))
+
+
+def anvil_without_window(running, path, outcome):
+    """`session_in_the_way` for the anvil containers `running` for `path`, which has no tagged window; `outcome` follows that."""
+    return session_in_the_way("anvil container", running, "is there for %s, which has no "
+                              "tagged window%s" % (path, outcome))
 
 
 def wait_until_gone(docker, containers):
@@ -434,7 +509,7 @@ def close_action(options):
     window is closed; git's own refusals of `worktree remove` come after it.
     The anvil's containers are those `anvils` finds.
     """
-    place = find_place(options.name)
+    place = repo_place(os.getcwd(), options.name)
     path, registered = place.path, place.registered
     if registered is None:
         raise worktrees.LayoutError("%s is not a worktree of %s"
