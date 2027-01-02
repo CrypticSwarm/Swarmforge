@@ -11,7 +11,8 @@ lists the runnable tongs and the layer each comes from.
 The org is picked as `launch` picks it. A workspace tong asks for approval
 first, as at a launch, and `--no-prompt` refuses an unapproved one instead;
 ARGS are not part of what is approved. At a clone root with no `plan`
-repository, a tong that mounts the workspace is refused before any of that.
+repository, a tong that mounts the workspace is refused before any of that,
+and so is one in a project workspace that does not set `project: true`.
 Exits with the tong's status.
 """
 
@@ -31,7 +32,7 @@ from swarmforge.anvil import (
     make_secret_resolver,
     run_tong,
     run_trapped,
-    session_repository,
+    session_source,
 )
 from swarmforge.workspace import resolve as resolve_workspace
 from swarmforge.workspace import tong_layer
@@ -95,10 +96,11 @@ def run(options):
         tongs.warn(error)
     if errors:
         return 1
-    _, missing, _ = session_repository(workspace, env, options.org, warn=tongs.warn)
-    _, left_out = leave_out_unsourced_tongs(selected, missing)
+    session = session_source(workspace, env, options.org, warn=tongs.warn)
+    _, left_out = leave_out_unsourced_tongs(selected, session.missing, session.repos)
     if left_out:
-        tongs.warn(missing)
+        if session.missing:
+            tongs.warn(session.missing)
         for reason in left_out:
             tongs.warn(reason)
         return 1

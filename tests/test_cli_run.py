@@ -9,7 +9,7 @@ from unittest import mock
 
 from git_fixtures import LayoutCase, git
 from harness_fixtures import ORG_VARIABLES, write_file
-from org_fixtures import LAYER_ENV, OrgCase
+from org_fixtures import LAYER_ENV, OrgCase, add_workspace, write_project
 from tongs_fixtures import RUN_TONG, SHARED_TONG, write_tong
 
 from swarmforge import anvil, cli, orgs, tongs
@@ -285,6 +285,33 @@ class ProjectWorkspaceTests(OrgCase):
         ws = self.add_workspace(self.path("shop"), "ws", ("api",))
         workspace, layers = run_command.layer_dirs(ws, self.env, self.path("sf"))
         self.assertEqual((workspace, dict(layers).get(tongs.WORKSPACE)), (ws, None))
+
+
+class ProjectWorkspaceRunTests(RunCase):
+    """From deep in a project workspace, a run tong mounting it needs `project: true`."""
+
+    def setUp(self):
+        super().setUp()
+        root = self.path("shop")
+        write_project(orgs.orgs_dir(os.environ), root, {"api": self.origin(name="api")})
+        self.ws = add_workspace(root, "ws", ("api",))
+        self.src = os.path.join(self.ws, "api", "src")
+        os.makedirs(self.src)
+        os.chdir(self.src)
+
+    def test_a_project_tong_runs_against_the_workspace_from_here(self):
+        self.user("npm", WORKSPACE_RUN_TONG + "project: true\n")
+        self.assertEqual(self.swarmforge("--no-prompt", "npm"), 0, self.err.getvalue())
+        _, kwargs = self.calls[-1]
+        self.assertEqual((kwargs["workspace"], kwargs["cwd"]), (self.ws, self.src))
+
+    def test_any_other_tong_mounting_it_is_refused_before_the_run(self):
+        self.user("npm", WORKSPACE_RUN_TONG)
+        self.assertEqual(self.swarmforge("--no-prompt", "npm"), 1)
+        self.assertEqual(self.err.getvalue(), (
+            "tongs: tong 'npm' mounts the workspace and does not set 'project: true', "
+            "so it is not started in a project workspace\n"))
+        self.assertEqual(self.calls, [])
 
 
 class ExitTests(RunCase):

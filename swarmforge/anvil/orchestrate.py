@@ -104,18 +104,6 @@ def session_source(workspace, env, org=None, warn=None):
     return SessionSource(*_repository_source(workspace, resolved, reports, warn), ())
 
 
-def session_repository(workspace, env, org=None, warn=None):
-    """`session_source`'s `(source, missing, root)`, for a `run` tong.
-
-    No `run` tong mounts a project workspace, so there `missing` says so.
-    """
-    session = session_source(workspace, env, org, warn)
-    if session.repos:
-        return None, ("%s is a project workspace, where no run tong can mount "
-                      "the workspace" % session.source), None
-    return session[:3]
-
-
 def _repository_source(workspace, resolved, reports, warn):
     """`session_source`'s `(source, missing, root)` anywhere but a project workspace."""
     if not resolved.read_only:
@@ -157,6 +145,16 @@ def _needs_missing_repository(defn, missing):
     return bool(missing) and tongs.mounts_word(defn, tongs.WORKSPACE_MOUNT)
 
 
+def _unsourced_reason(name, defn, missing, repos):
+    """Why `missing` or a project workspace's `repos` keep tong `name` from starting, or None."""
+    if _needs_missing_repository(defn, missing):
+        return "tong '%s' mounts the workspace, so it is not started" % name
+    if tongs.mounts_word(defn, tongs.WORKSPACE_MOUNT) and _needs_project_mode(defn, repos):
+        return ("tong '%s' mounts the workspace and does not set 'project: true', "
+                "so it is not started in a project workspace" % name)
+    return None
+
+
 def leave_out_unsourced_tongs(merged, missing, repos=()):
     """`(startable, reasons)`: `merged` less each tong mounting a workspace `missing` rules out.
 
@@ -169,14 +167,11 @@ def leave_out_unsourced_tongs(merged, missing, repos=()):
     startable, reasons = {}, []
     for name in sorted(merged):
         defn = merged[name]["definition"]
-        if (missing or repos) and tongs.validate_tong(name, defn):
-            startable[name] = merged[name]
-        elif _needs_missing_repository(defn, missing):
-            reasons.append("tong '%s' mounts the workspace, so it is not started" % name)
-        elif tongs.mounts_word(defn, tongs.WORKSPACE_MOUNT) \
-                and _needs_project_mode(defn, repos):
-            reasons.append("tong '%s' mounts the workspace and does not set 'project: "
-                           "true', so it is not started in a project workspace" % name)
+        reason = None
+        if (missing or repos) and not tongs.validate_tong(name, defn):
+            reason = _unsourced_reason(name, defn, missing, repos)
+        if reason:
+            reasons.append(reason)
         else:
             startable[name] = merged[name]
     return startable, reasons
@@ -815,9 +810,10 @@ def run_tong(name, defn, args, *, docker, resolver, workspace, cwd, volume_scope
     alias: it joins the first of `networks:` at creation and the rest before
     it starts, or docker's default bridge without any. A tong mounting
     `workspace` starts in `cwd`'s place under that mount (see
-    `_workspace_workdir`), which binds the session's repository as
-    `run_with_tongs` does, or is refused without one. `resolver` is one
-    `make_secret_resolver` built, cleared once the secret payload is rendered.
+    `_workspace_workdir`), which binds what `run_with_tongs` hands a tong,
+    or is refused where `leave_out_unsourced_tongs` would leave it out.
+    `resolver` is one `make_secret_resolver` built, cleared once the secret
+    payload is rendered.
     `org` is the org `swarmforge run` picked, for resolving the workspace.
 
     The client is started with `docker start --attach --interactive`; any
@@ -834,14 +830,16 @@ def run_tong(name, defn, args, *, docker, resolver, workspace, cwd, volume_scope
     if args:
         defn = dict(defn, command=list(args))
     # A backstop: `swarmforge run` has already reported and refused such a tong.
-    workspace, missing, _ = session_repository(workspace, os.environ, org)
-    if _needs_missing_repository(defn, missing):
+    session = session_source(workspace, os.environ, org)
+    reason = _unsourced_reason(name, defn, session.missing, session.repos)
+    if reason:
         raise OrchestrationError(
-            "tong '%s' mounts the workspace, so it is not started: %s" % (name, missing))
+            "%s: %s" % (reason, session.missing) if session.missing else reason)
+    workspace, repos = _tong_workspace(defn, session)
     host_user = resolve_host_user(docker, {name: defn})
     plan = tongs.plan_tong_secrets(defn.get("env"), resolver)
     secrets = plan["secrets"]
-    git_dir_specs = _tong_git_dir_specs(name, defn, workspace)
+    git_dir_specs = _tong_git_dir_specs(name, defn, workspace, repos)
     # The line above has already refused a malformed `mounts:` entry.
     workdir = _workspace_workdir(defn, workspace, cwd)
     secret_wiring, payload = (

@@ -161,7 +161,6 @@ from .orchestrate import (
     resolve_host_user,
     run_tong,
     run_with_tongs,
-    session_repository,
     session_source,
     unsupported_tong_reasons,
 )
@@ -209,7 +208,6 @@ __all__ = [
     "resolve_host_user",
     "run_tong",
     "run_with_tongs",
-    "session_repository",
     "session_source",
     "unsupported_tong_reasons",
     "explain_unready",

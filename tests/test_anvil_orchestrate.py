@@ -1791,7 +1791,7 @@ def _git(cwd, *args):
 
 
 class _TongMounts:
-    """The `-v` values a session tong mounting `self.workspace` starts with."""
+    """What a session tong, or with `_run_tool` a run tong, at `self.workspace` starts with."""
 
     def _started(self, mounts, tmux=None, **extra):
         defn = {
@@ -1816,6 +1816,13 @@ class _TongMounts:
     def _mounted(self, mounts, **extra):
         started = self._started(mounts, **extra)
         return [started[i + 1] for i, part in enumerate(started) if part == "-v"]
+
+    def _run_tool(self, docker, cwd, **extra):
+        return launcher.run_tong(
+            "tool", dict(RUN_TOOL, **{"mounts": ["workspace"], **extra}), [],
+            docker=docker, resolver=launcher.make_secret_resolver({}),
+            workspace=self.workspace, cwd=cwd, volume_scope=None, tty=False,
+            launch_id="ab12")
 
     def assert_project_mode_changes_nothing(self):
         hash_label = tongs.LABEL_CONFIG_HASH + "="
@@ -1919,26 +1926,20 @@ class CloneRootTongMountTests(_TongMounts, OrgCase):
         self.assertIn("%s=%s" % (tongs.WORKSPACE_HOST_ENV, self.plan), started)
 
     def test_without_plan_the_reason_is_the_backfill(self):
-        _, missing, _ = launcher.orchestrate.session_repository(self.workspace, self.env)
+        missing = launcher.orchestrate.session_source(self.workspace, self.env).missing
         self.assertIn(self.workspace, missing)
         self.assertIn(BACKFILL, missing)
 
     def test_a_plan_that_is_no_repository_is_named_without_the_backfill(self):
         os.makedirs(self.plan)
         warnings = []
-        source, missing, _ = launcher.orchestrate.session_repository(
+        source, missing, _, _ = launcher.orchestrate.session_source(
             self.workspace, self.env, warn=warnings.append)
         self.assertIsNone(source)
         self.assertIn(self.plan, missing)
         self.assertNotIn(BACKFILL, missing)
         (reason,) = warnings
         self.assertIn("not a repository of its own", reason)
-
-    def _run_tool(self, docker, cwd):
-        return launcher.run_tong(
-            "tool", dict(RUN_TOOL, mounts=["workspace"]), [], docker=docker,
-            resolver=launcher.make_secret_resolver({}), workspace=self.workspace,
-            cwd=cwd, volume_scope=None, tty=False, launch_id="ab12")
 
     def test_a_run_tong_mounts_plan_and_starts_in_it(self):
         _git(self.workspace, "init", "-q", "plan")
@@ -1981,12 +1982,12 @@ class ProjectTongMountTests(_TongMounts, OrgCase):
 
     def test_at_the_root_the_mount_is_plan_and_no_layout_root_is_handed_on(self):
         self.assertIn("%s:/src" % self.plan, self._mounted(["workspace:/src"]))
-        self.assertEqual(launcher.orchestrate.session_repository(self.workspace, self.env),
-                         (self.plan, None, None))
+        self.assertEqual(launcher.orchestrate.session_source(self.workspace, self.env),
+                         (self.plan, None, None, ()))
 
     def test_at_a_root_without_plan_the_reason_is_the_backfill(self):
         os.rename(self.plan, self.path("moved"))
-        source, missing, _ = launcher.orchestrate.session_repository(self.workspace, self.env)
+        source, missing, _, _ = launcher.orchestrate.session_source(self.workspace, self.env)
         self.assertIsNone(source)
         self.assertIn(BACKFILL, missing)
 
@@ -2057,19 +2058,36 @@ class ProjectWorkspaceTongTests(_TongMounts, OrgCase):
         self.assertEqual(reasons, [NOT_PROJECT % "off", NOT_PROJECT % "plain"])
         self.assertEqual(launcher.leave_out_unsourced_tongs(merged, None), (merged, []))
 
-    def test_no_run_tong_mounts_it_even_in_project_mode(self):
-        refusal = ("%s is a project workspace, where no run tong can mount the "
-                   "workspace" % self.workspace)
-        self.assertEqual(launcher.orchestrate.session_repository(self.workspace, self.env),
-                         (None, refusal, None))
+    def test_a_project_run_tong_mounts_the_workspace_and_starts_in_cwds_place(self):
+        src = os.path.join(self.workspace, "web", "src")
+        os.makedirs(src)
+        repos = tuple(os.path.join(self.workspace, name) for name in ("api", "web"))
+        guarded = launcher.orchestrate.gitguard.build_mounts(
+            self.workspace, ["/workspace"], repos=repos)
+        docker = FakeDocker()
+        self._run_tool(docker, src, project=True)
+        argv = docker.run_argvs[0]
+        self.assertEqual(argv[argv.index("-w") + 1], "/workspace/web/src")
+        mounted = _mounted(argv)
+        self.assertEqual(mounted, ["%s:/workspace" % self.workspace] + guarded)
+        self.assertIn("%s/web/.git:/workspace/web/.git:ro" % self.workspace, mounted)
+
+    def test_a_read_only_project_run_tong_at_the_root_gets_only_read_only_mounts(self):
+        docker = FakeDocker()
+        self._run_tool(docker, self.workspace, mounts=["workspace:/src:ro"], project=True)
+        argv = docker.run_argvs[0]
+        self.assertEqual(argv[argv.index("-w") + 1], "/src")
+        mounted = _mounted(argv)
+        self.assertIn("%s:/src:ro" % self.workspace, mounted)
+        self.assertIn("%s/api/.git:/src/api/.git:ro" % self.workspace, mounted)
+        self.assertEqual([spec for spec in mounted if not spec.endswith(":ro")], [])
+
+    def test_a_run_tong_not_declaring_project_mode_is_refused(self):
+        docker = FakeDocker()
         with self.assertRaises(launcher.OrchestrationError) as caught:
-            launcher.run_tong(
-                "tool", dict(RUN_TOOL, mounts=["workspace"], project=True), [],
-                docker=FakeDocker(), resolver=launcher.make_secret_resolver({}),
-                workspace=self.workspace, cwd=self.workspace, volume_scope=None,
-                tty=False, launch_id="ab12")
-        self.assertEqual(str(caught.exception),
-                         "tong 'tool' mounts the workspace, so it is not started: " + refusal)
+            self._run_tool(docker, self.workspace)
+        self.assertEqual(str(caught.exception), NOT_PROJECT % "tool")
+        self.assertEqual(docker.calls, [])
 
 
 RUN_TOOL = {"lifecycle": "run", "image": "tool", "entrypoint": ["/bin/tool"],
