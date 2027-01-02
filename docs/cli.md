@@ -312,5 +312,5 @@ In a workspace, even from deep in one of its repos, the session mounts the works
 A repo whose `.git` does not point into its `<repo>.git` is left out, and the launch says so.
 The workspace root belongs to no repository, and git fails there, as the git guard describes.
 Agents write that root, so neither its `.swarmforge/tongs` nor its repos' are loaded, and the launch says so; nor is the default [`ENV_FILE`](reference/environment.md#running-a-session).
-Every tong that mounts `workspace` is left out, with a reason at launch.
+A tong that mounts `workspace` starts only in [project mode](tongs/definitions.md#project-mode), mounting the whole workspace with every repo guarded; any other is left out, with a reason at launch.
 `--plan` mounts the project's `plan/` at `/plan`.

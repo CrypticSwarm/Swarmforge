@@ -78,6 +78,9 @@ def validate_tong(name, defn):
         err("user %r cannot mount '%s': --user drops the docker group, so the "
             "socket would be unreadable" % (HOST_USER, SOCKET_MOUNT))
 
+    if "project" in defn and not isinstance(defn["project"], bool):
+        err("project %r must be true or false" % (defn["project"],))
+
     run = is_run_tong(defn)
     interface = defn.get("interface")
     kind = None

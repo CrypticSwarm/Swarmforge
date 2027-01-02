@@ -33,7 +33,7 @@ from .orchestrate import (
     ensure_mcp_harness_supported,
     leave_out_unsourced_tongs,
     run_with_tongs,
-    session_repository,
+    session_source,
     unsupported_tong_reasons,
 )
 from .secretchan import SecretResolutionError
@@ -312,12 +312,12 @@ def _launch(opts, anvil_cmd):
     # Reports exist only for a `plan` that is no repository; git-guard printed them.
     reports = []
     try:
-        _, missing, _ = session_repository(opts.workspace, os.environ,
-                                           warn=reports.append)
+        session = session_source(opts.workspace, os.environ, warn=reports.append)
     except WorkspaceError as exc:
         tongs.warn(str(exc))
         return 1
-    merged, left_out = leave_out_unsourced_tongs(merged, missing)
+    missing = session.missing
+    merged, left_out = leave_out_unsourced_tongs(merged, missing, session.repos)
     if missing and (left_out or not reports):
         tongs.warn(missing)
     for reason in left_out:
