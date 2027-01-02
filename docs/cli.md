@@ -291,7 +291,9 @@ The script runs the checkout's own `bin/swarmforge` by its absolute path, so it 
 Some values complete from what is on disk, read at each TAB:
 
 - `worktree close NAME`: the layout's linked worktrees that `close` takes, less the default branch's.
+  In a project: its workspaces.
 - `worktree new NAME`: the layout's local branches that no worktree has checked out and `new` can place; `--from REF`: its local branches, remote-tracking branches and tags, less symbolic refs such as `origin/HEAD`.
+  In a project: for NAME, the workspaces lacking a repo and the local branches of any repo that no worktree of any repo has checked out and that name nothing under the root; for `--from`, the refs every repo has.
 - `--org` and `org show NAME`: the org names, from the org files' names, so an org whose file does not load is still offered.
 - `tmux open --org ORG NAME...`: the repos ORG lists, then its projects; without `--org`, directories.
 - `org repo remove --org ORG NAME`: the repos ORG lists; without `--org`, which NAME needs, nothing.
