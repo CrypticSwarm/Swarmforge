@@ -124,28 +124,39 @@ def _in_project(real, root, project, warn):
                          % (real, root, ", ".join(project.repos)))
 
 
-def resolve(directory, env, org=None, warn=None):
-    """The `Workspace` a launch from `directory` works on.
+def find_project(directory, env, org=None):
+    """(org, project name, real root) of the project of any org whose root holds `directory`, or None.
 
     Every org file in `env`'s orgs dir is loaded, and one that does not load
-    is a WorkspaceError. A directory under the root of a project of any org
-    is resolved by `_in_project`, and refused when `org` and `env` pick
-    another org, as `orgs.resolve` reads them. `warn` gets what
-    `_in_project` and `gitguard.layout_with_common_dir` report.
+    is a WorkspaceError. So is that project when `org` and `env` pick
+    another org, as `orgs.resolve` reads them.
     """
-    report = warn or gitguard.discard
     try:
         known = orgs.load_all(orgs.orgs_dir(env))
     except orgs.OrgError as exc:
         raise WorkspaceError(str(exc)) from None
     held = orgs.project_holding(known.values(), directory)
-    project = None
     if held:
-        owner, name, root = held
+        owner, name, _ = held
         picked = orgs.picked_name(org, env)
         if picked and picked != owner.name:
             raise WorkspaceError("%s is in project %s of org %s, not of org %s, %s" % (
                 directory, name, owner.name, picked, orgs.picked_by(org, env)))
+    return held
+
+
+def resolve(directory, env, org=None, warn=None):
+    """The `Workspace` a launch from `directory` works on.
+
+    A directory under the root of the project `find_project` gives is
+    resolved by `_in_project`. `warn` gets what `_in_project` and
+    `gitguard.layout_with_common_dir` report.
+    """
+    report = warn or gitguard.discard
+    held = find_project(directory, env, org)
+    project = None
+    if held:
+        owner, name, root = held
         project = (owner.name, name, root)
         resolved = _in_project(os.path.realpath(directory), root,
                                owner.projects[name], report)
