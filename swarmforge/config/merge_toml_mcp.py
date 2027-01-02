@@ -30,8 +30,8 @@ BLOCK_END = "# <<< swarmforge tong mcp servers <<<"
 _BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
-def strip_block(text):
-    """``text`` without the managed block (sentinel lines included).
+def strip_block(text, begin=BLOCK_BEGIN, end=BLOCK_END):
+    """``text`` without the managed block between the ``begin`` and ``end`` lines, both included.
 
     An unterminated begin sentinel swallows to end of file: the block is
     machine-owned, so a missing end marker means a corrupted block, and
@@ -41,11 +41,11 @@ def strip_block(text):
     in_block = False
     for line in text.splitlines(keepends=True):
         stripped = line.rstrip("\n")
-        if not in_block and stripped == BLOCK_BEGIN:
+        if not in_block and stripped == begin:
             in_block = True
             continue
         if in_block:
-            if stripped == BLOCK_END:
+            if stripped == end:
                 in_block = False
             continue
         out.append(line)

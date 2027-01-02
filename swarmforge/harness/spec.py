@@ -252,6 +252,9 @@ class HarnessSpec:
     # Where translated native agents land, under the same placeholders.
     agents_dest: object
 
+    # The user-level instructions file the harness reads, under the same placeholders.
+    instructions_file: object
+
     # Callable `(servers) -> dict` shaping `{alias: url}` into an MCP fragment.
     mcp_fragment: object
 

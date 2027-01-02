@@ -74,6 +74,7 @@ def fake_spec(**overrides):
         skills_dest=Waiver("no portable skills destination is declared"),
         commands_dest=Waiver("no portable commands destination is declared"),
         agents_dest=Waiver("unified agent definitions are not delivered"),
+        instructions_file=Waiver("no user-level instructions file is read"),
         mcp_fragment=lambda servers: {},
         mcp_delivery=("env", "SWARMFORGE_TONG_MCP_FILE"),
         mcp_merge=Waiver("nothing merges the fragment into a config file"),
@@ -128,7 +129,8 @@ def redirected(name, tmp):
     if provided(spec.config_dest):
         replacements["config_dest"] = staged(tmp, "config_dest")
     # A destination named outright, without a placeholder, is one config_dest cannot reach.
-    for field in ("skills_dest", "commands_dest", "agents_dest"):
+    for field in ("skills_dest", "commands_dest", "agents_dest",
+                  "instructions_file"):
         template = getattr(spec, field)
         if (provided(template)
                 and "{" not in template

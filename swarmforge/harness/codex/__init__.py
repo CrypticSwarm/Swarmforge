@@ -216,6 +216,8 @@ SPEC = HarnessSpec(
         "instead of a commands directory"
     ),
     agents_dest="/run/swarmforge/codex-agents",
+    # Codex reads its home, not this config destination, which only publishes config.toml.
+    instructions_file="{home}/.codex/AGENTS.md",
     mcp_fragment=toml_mcp_fragment,
     mcp_delivery=("env", "SWARMFORGE_TONG_MCP_FILE"),
     mcp_merge="toml-managed-block",

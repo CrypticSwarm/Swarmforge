@@ -46,7 +46,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 from swarmforge import harness
-from swarmforge.harness import execute, init
+from swarmforge.harness import execute, init, workspace_context
 from swarmforge.harness.spec import (
     OPENING_MESSAGE_FILE_ENV,
     HarnessSpec,
@@ -55,6 +55,7 @@ from swarmforge.harness.spec import (
     provided,
 )
 
+import git_fixtures
 from harness_fixtures import (
     read_file,
     redirected,
@@ -212,7 +213,8 @@ class DescriptorContract(unittest.TestCase):
         fills in: an unresolved "{" survives into a directory name, and a
         relative result lands the assets in the workspace."""
         for name, spec in specs():
-            for field in ("skills_dest", "commands_dest", "agents_dest"):
+            for field in ("skills_dest", "commands_dest", "agents_dest",
+                          "instructions_file"):
                 template = getattr(spec, field)
                 if not provided(template):
                     continue
@@ -227,6 +229,16 @@ class DescriptorContract(unittest.TestCase):
                         os.path.isabs(resolved),
                         "%s.%s resolves relative: %s"
                         % (name, field, resolved))
+
+    def test_the_instructions_file_is_a_markdown_file_or_waived(self):
+        """What is written into it is markdown, so a declaration naming
+        anything else names a file the section does not belong in."""
+        for name, spec in specs():
+            with self.subTest(harness=name):
+                if provided(spec.instructions_file):
+                    self.assertTrue(spec.instructions_file.endswith(".md"))
+                else:
+                    self.assertIsInstance(spec.instructions_file, Waiver)
 
     def test_the_mcp_fragment_is_callable_or_waived(self):
         for name, spec in specs():
@@ -731,6 +743,43 @@ class ExecPassthrough(unittest.TestCase):
                     if remaining and word == remaining[0]:
                         remaining.pop(0)
                 self.assertEqual(remaining, [], argv)
+
+    def test_a_workspace_session_names_its_repos_in_the_instructions_file(self):
+        """Every harness that reads an instructions file is told the repos,
+        once however often the session is relaunched, below what the layers
+        put there, and a later session outside the workspace gets the
+        layers' text back unchanged."""
+        repo = os.path.join(self.tmp, "web")
+        git_fixtures.git(self.tmp, "init", "-q", "-b", "trunk", repo)
+        repos = json.dumps([{"name": "web", "path": repo}])
+        environ = dict(CONTAINER_ENV, **{workspace_context.REPOS_ENV: repos})
+        for name, spec in specs():
+            if not provided(spec.instructions_file):
+                continue
+            with self.subTest(harness=name):
+                with redirected(name, self.tmp):
+                    staged_spec = harness.get(name).SPEC
+                    path = init.resolve_dest(
+                        staged_spec.instructions_file, self.home,
+                        init.config_root(staged_spec, self.home, environ))
+                write_file(path, "from the layers\n")
+                self.run_driver(name, environ)
+                self.run_driver(name, environ)
+                text = read_file(path)
+                self.assertTrue(text.startswith("from the layers\n"), text)
+                self.assertEqual(text.count(workspace_context.BEGIN), 1)
+                self.assertIn("`web` at `%s`, on branch `trunk`" % repo, text)
+                self.run_driver(name)
+                self.assertEqual(read_file(path), "from the layers\n")
+
+    def test_a_malformed_repo_list_stops_every_harness(self):
+        environ = dict(CONTAINER_ENV, **{workspace_context.REPOS_ENV: "[{}]"})
+        for name, spec in specs():
+            if not provided(spec.instructions_file):
+                continue
+            with self.subTest(harness=name):
+                stderr = refused_exec(self, name, self.home, environ, self.tmp)
+                self.assertIn(workspace_context.REPOS_ENV, stderr)
 
 
 def launcher_argv(argv):

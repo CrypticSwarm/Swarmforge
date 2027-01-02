@@ -62,6 +62,7 @@ SPEC = HarnessSpec(
     skills_dest="{config}/skills",
     commands_dest="{config}/command",
     agents_dest="{config}/agents",
+    instructions_file="{config}/AGENTS.md",
     mcp_fragment=mcp_fragment,
     mcp_delivery=("env", "SWARMFORGE_TONG_MCP_FILE"),
     mcp_merge="json-replace-mcp",

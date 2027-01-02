@@ -7,9 +7,9 @@ environment to the harness's `pre_exec` hook, and replaces itself with the
 harness binary through execve. A harness that keeps the default hook is exec'd
 byte-identically to a direct exec of the binary. When the environment names an
 opening-message file, the harness's `opening_prompt` hook puts the message on
-the argv first. Invoked as
-`HARNESS HOME -- [ARG...]`, where everything after the separator is the
-session's own arguments.
+the argv first. The workspace-context phase runs after the opening prompt,
+just before `pre_exec`. Invoked as `HARNESS HOME -- [ARG...]`, where
+everything after the separator is the session's own arguments.
 
 The launch sets PYTHONCOERCECLOCALE=0 because the image sets no LANG or LC_*:
 CPython's C-locale coercion would otherwise put LC_CTYPE in this process's
@@ -22,7 +22,7 @@ import signal
 import sys
 
 from swarmforge import harness
-from swarmforge.harness import init
+from swarmforge.harness import init, workspace_context
 from swarmforge.harness.spec import (
     OPENING_MESSAGE_FILE_ENV,
     provided,
@@ -90,6 +90,11 @@ def run(name, home, args, environ, execv=os.execve):
             print(refusal, file=sys.stderr)
             return 1
     ctx = init.asset_context(spec, home, environ, cwd=os.getcwd())
+    try:
+        workspace_context.apply(spec, ctx, environ)
+    except (OSError, ValueError) as err:
+        print("cannot write the workspace context: %s" % err, file=sys.stderr)
+        return 1
     argv, env = spec.pre_exec(ctx, argv, env)
     for sig in IGNORED_SIGNALS:
         signal.signal(sig, signal.SIG_DFL)
