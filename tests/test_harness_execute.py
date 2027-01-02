@@ -54,10 +54,11 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 from swarmforge import harness
-from swarmforge.harness import claude, execute, init, spec
+from swarmforge.harness import claude, execute, init, spec, workspace_context
 
 from harness_fixtures import (
     fake_spec,
+    read_file,
     redirected,
     refused_exec,
     staged,
@@ -496,6 +497,33 @@ class OpeningMessage(ExecuteCase):
         _, argv, _ = self.execute("codex", environ=environ)
 
         self.assertEqual(argv, ["/usr/local/bin/codex"] + self.ARGS)
+
+
+class WorkspaceContextWrite(ExecuteCase):
+    """A workspace context the driver cannot write stops only a workspace session."""
+
+    def setUp(self):
+        super().setUp()
+        self.file = os.path.join(self.home, ".config", "opencode", "AGENTS.md")
+        section = workspace_context.section([("web", "/w", "on branch `b`")])
+        write_file(self.file, "layers\n" + section)
+        failing = mock.patch.object(
+            workspace_context, "replace_file", side_effect=OSError("read-only"))
+        failing.start()
+        self.addCleanup(failing.stop)
+
+    def test_a_workspace_session_that_cannot_write_it_is_refused(self):
+        environ = self.env(**{workspace_context.REPOS_ENV: '[{"name": "web", '
+                              '"path": "/repos/web"}]'})
+        stderr = refused_exec(self, "opencode", self.home, environ, self.tmp)
+        self.assertIn("read-only", stderr)
+
+    def test_a_single_repo_session_that_cannot_remove_it_warns_and_starts(self):
+        captured = io.StringIO()
+        with contextlib.redirect_stderr(captured):
+            self.execute("opencode")
+        self.assertIn("read-only", captured.getvalue())
+        self.assertIn(workspace_context.BEGIN, read_file(self.file))
 
 
 class PreExecDescriptor(unittest.TestCase):
