@@ -46,9 +46,9 @@ import dataclasses
 import os
 import re
 import stat
-import tempfile
 
 from swarmforge import harness, worktrees, yamlite
+from swarmforge.atomicfile import replace_file
 
 USER_ASSETS_ENV = "SWARMFORGE_USER_ASSETS_DIR"
 ORG_ASSETS_ENV = "SWARMFORGE_ORG_ASSETS_DIR"
@@ -921,20 +921,7 @@ def _require_loads_as(org, text, action, hint=""):
 
 def _replace(file, text):
     """Write `text` over `file` through a temporary file beside it, keeping its mode."""
-    directory, base = os.path.split(file)
     try:
-        mode = stat.S_IMODE(os.stat(file).st_mode)
-        fd, temp = tempfile.mkstemp(prefix="." + base + ".", suffix=".tmp",
-                                    dir=directory)
+        replace_file(file, text, mode=stat.S_IMODE(os.stat(file).st_mode))
     except OSError as exc:
         raise OrgError("%s: %s" % (file, exc))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
-            handle.write(text)
-        os.chmod(temp, mode)
-        os.replace(temp, file)
-    except OSError as exc:
-        raise OrgError("%s: %s" % (file, exc))
-    finally:
-        if os.path.lexists(temp):
-            os.unlink(temp)
