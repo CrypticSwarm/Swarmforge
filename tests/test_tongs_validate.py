@@ -426,6 +426,14 @@ class ValidationTests(unittest.TestCase):
                                   "drops the docker group, so the socket would be "
                                   "unreadable"])
 
+    def test_project_is_true_or_false(self):
+        for value in (True, False):
+            self.assertEqual(tongs.validate_tong("t", self._base(project=value)), [])
+        for value in ("true", 1, None, [True]):
+            self.assertEqual(
+                tongs.validate_tong("t", self._base(project=value)),
+                ["t: project %r must be true or false" % (value,)], value)
+
 
 class RunLifecycleTests(unittest.TestCase):
     """A `run` tong serves no anvil, so it drops the anvil-facing fields."""
