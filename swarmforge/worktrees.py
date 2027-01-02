@@ -17,8 +17,16 @@ out:
       <name>.git/  one per repo, bare, made as `clone` makes `PATH/.git`
       plan/        a repository of its own, empty
 
-`clone_into_project` clones one more repo into it later, and
-`project_workspaces` finds the directories holding its repos' worktrees.
+`clone_into_project` clones one more repo into it later. A workspace is a
+directory below the root holding one linked worktree per repo:
+
+    PATH/
+      <workspace>/
+        <name>/    a linked worktree of `PATH/<name>.git`
+
+`project_worktree_git_dir` tells such a worktree from any other directory,
+`build_project_workspace` makes a workspace or adds the worktrees it lacks,
+and `project_workspaces` finds them all.
 
 `core.bare` lives in each bare repository's `config.worktree` rather than its
 `config` because the anvil's git guard (`swarmforge.gitguard`) plants a
@@ -49,6 +57,7 @@ import collections
 import contextlib
 import os
 import re
+import shlex
 import shutil
 
 from swarmforge import command, gitguard
@@ -259,19 +268,20 @@ def make_bare_by_worktree_config(git_dir):
                 raise
 
 
-def add_worktree(git_dir, branch, path, start=None, orphan=False):
+def add_worktree(git_dir, branch, path, start=None, orphan=False, track=True):
     """Check `branch` out at `path` as a linked worktree of `git_dir`.
 
     `orphan` creates the branch unborn. `start` is the commit-ish a new branch
-    is created at, and sets up tracking when it is a remote-tracking ref. With
-    neither, `branch` is one the repository already has. git resolves a
-    relative `path` against its own working directory, not the repository.
+    is created at, and sets up tracking when it is a remote-tracking ref and
+    `track` holds. With neither, `branch` is one the repository already has.
+    git resolves a relative `path` against its own working directory, not the
+    repository.
     """
     args = ["worktree", "add"]
     if orphan:
         args += ["--orphan", "-b", branch, path]
     elif start is not None:
-        args += ["-b", branch, path, start]
+        args += ["-b", branch] + ([] if track else ["--no-track"]) + [path, start]
     else:
         args += [path, branch]
     git(git_dir, *args)
@@ -338,28 +348,43 @@ def in_plan_slot(name):
     return name.split("/")[0] == gitguard.PLAN
 
 
-def worktree_place(repository, name):
-    """The path `<root>/<name>` for a checked name, and the Worktree registered there or None.
+def _check_place(root, name, is_workspace=None):
+    """Refuse, as a LayoutError, a `name` under `root` that is `in_plan_slot` or would nest.
 
-    A LayoutError if `name` is `in_plan_slot`, if anything else is at that
-    path, or if anything on the way down from the root is a symlink, not a
-    directory, or holds a `.git`, which would put the worktree inside
-    another checkout.
+    It nests when anything on the way down from `root` is a symlink, not a
+    directory, holds a `.git`, which would put it inside another checkout,
+    or passes `is_workspace`.
     """
-    root = repository.root
-    path = os.path.join(root, name)
-    segments = name.split("/")
     if in_plan_slot(name):
         raise LayoutError("%s is kept for the layout's own repository"
                           % os.path.join(root, gitguard.PLAN))
+    segments = name.split("/")
     for depth in range(1, len(segments)):
         parent = os.path.join(root, *segments[:depth])
         if os.path.islink(parent) or os.path.lexists(os.path.join(parent, ".git")) \
-                or (os.path.lexists(parent) and not os.path.isdir(parent)):
-            raise LayoutError("%s is a symlink, a checkout or not a directory, "
-                              "so %s cannot go inside it" % (parent, name))
-    registered = next((entry for entry in repository.worktrees
-                       if _unresolved(entry.path) == _unresolved(path)), None)
+                or (os.path.lexists(parent) and not os.path.isdir(parent)) \
+                or (is_workspace is not None and is_workspace(parent)):
+            raise LayoutError("%s is a symlink, a checkout%s or not a directory, "
+                              "so %s cannot go inside it" % (
+                                  parent, "" if is_workspace is None else ", a workspace", name))
+
+
+def _registered_at(entries, path):
+    """The Worktree among `entries` registered at `path`, or None."""
+    return next((entry for entry in entries
+                 if _unresolved(entry.path) == _unresolved(path)), None)
+
+
+def worktree_place(repository, name):
+    """The path `<root>/<name>` for a checked name, and the Worktree registered there or None.
+
+    A LayoutError if `_check_place` refuses `name` or anything else is at
+    that path.
+    """
+    root = repository.root
+    path = os.path.join(root, name)
+    _check_place(root, name)
+    registered = _registered_at(repository.worktrees, path)
     if os.path.lexists(path) and registered is None:
         raise LayoutError("%s already exists and is not a worktree" % path)
     return path, registered
@@ -520,6 +545,145 @@ def build_project(dest, repos):
 def project_git_dir(root, name):
     """The bare repository of repo `name` in the project laid out at `root`."""
     return os.path.join(root, name + gitguard.REPO_GIT_SUFFIX)
+
+
+def project_worktree_git_dir(root, directory, name):
+    """`gitguard.linked_worktree_git_dir` of `<directory>/<name>` in the project at `root`'s repo `name`, or None.
+
+    It adds that the `.git` is a regular file, not a symlink, and that the
+    worktree's `gitdir` record points back at it. Both paths are compared as
+    given, so `root` and `directory` are real paths.
+    """
+    pointer = os.path.join(directory, name, ".git")
+    if os.path.islink(pointer) or not os.path.isfile(pointer):
+        return None
+    git_dir = gitguard.linked_worktree_git_dir(
+        os.path.dirname(pointer), project_git_dir(root, name), gitguard.discard)
+    if git_dir and gitguard.worktree_checkout_pointer(git_dir) == pointer:
+        return git_dir
+    return None
+
+
+def project_worktree_git_dirs(root, directory, repos):
+    """Each of `repos` with its `project_worktree_git_dir` at `directory`, or None, in order.
+
+    `directory` is a workspace when any of them is not None.
+    """
+    return [(name, project_worktree_git_dir(root, directory, name)) for name in repos]
+
+
+WorkspacePlace = collections.namedtuple("WorkspacePlace", "path present lacking")
+
+
+def project_workspace_place(root, repos, name):
+    """Where workspace `name` of the project at `root` with `repos` goes, as a WorkspacePlace.
+
+    That is the real path `<root>/<name>`, the repos holding a worktree there
+    and the ones lacking one, each in `repos`' order. A LayoutError, before
+    anything is made, when `check_worktree_name` refuses `name` for the first
+    repo, when its first segment ends in `.git`, when `_check_place` refuses
+    it with any workspace on the way down, when `<root>/<name>` exists and is
+    no workspace, or when a lacking repo's path there exists or is still
+    registered with its repo.
+    """
+    root = os.path.realpath(root)
+    check_worktree_name(project_git_dir(root, repos[0]), name)
+    top = name.split("/")[0]
+    if top.endswith(gitguard.REPO_GIT_SUFFIX):
+        raise LayoutError("%s is kept for a repo's git dir" % os.path.join(root, top))
+    _check_place(root, name, lambda parent: any(
+        git_dir for _, git_dir in project_worktree_git_dirs(root, parent, repos)))
+    path = os.path.join(root, name)
+    found = project_worktree_git_dirs(root, path, repos)
+    present = [repo for repo, git_dir in found if git_dir]
+    if os.path.lexists(path) and not present:
+        raise LayoutError("%s already exists and is not a workspace" % path)
+    lacking = [repo for repo, git_dir in found if not git_dir]
+    for repo in lacking:
+        git_dir, worktree = project_git_dir(root, repo), os.path.join(path, repo)
+        if os.path.lexists(worktree):
+            raise LayoutError("%s already exists and is not a worktree of %s" % (worktree, git_dir))
+        stale = _registered_at(list_worktrees(git_dir), worktree)
+        if stale:
+            raise LayoutError("%s is gone but still registered with %s; clear it with "
+                              "`git -C %s worktree remove %s%s`" % (
+                                  worktree, git_dir, shlex.quote(git_dir),
+                                  "-f -f " if stale.locked else "", shlex.quote(worktree)))
+    return WorkspacePlace(path, present, lacking)
+
+
+def check_start_point(root, repos, ref):
+    """Refuse, as a GitError naming them, the `repos` of the project at `root` where `ref` is no commit."""
+    unresolved = [repo for repo in repos if not _succeeds(
+        project_git_dir(root, repo), "rev-parse", "--verify", "--quiet",
+        "--end-of-options", ref + "^{commit}")]
+    if unresolved:
+        raise GitError("%s is not a commit in %s" % (ref, ", ".join(unresolved)))
+
+
+def _undo_additions(added, name):
+    """Undo `build_project_workspace`'s `added`, newest first; return what is left behind.
+
+    Each entry is (repo, git dir, path, whether the run creates branch
+    `name`): a registered worktree is removed, and a branch the run created
+    is deleted whether or not that removal worked.
+    """
+    left = []
+    for repo, git_dir, path, created in reversed(added):
+        try:
+            if _registered_at(list_worktrees(git_dir), path):
+                remove_worktree(git_dir, path, force=True)
+        except GitError:
+            left.append("%s's worktree at %s" % (repo, path))
+        try:
+            if created and has_branch(git_dir, name):
+                git(git_dir, "branch", "-q", "-D", name)
+        except GitError:
+            left.append("%s's branch %s" % (repo, name))
+    return left
+
+
+def build_project_workspace(root, repos, name, start=None):
+    """Make or extend workspace `name` of the project at `root` with `repos`; return the (repo, path) added.
+
+    `project_workspace_place`, and `check_start_point` over every repo when
+    `start` is given, refuse first. Each lacking repo, in order, then gets a
+    worktree at `<root>/<name>/<repo>` on its local branch `name`, or on a new
+    branch `name` with no upstream at `start`, by default `origin/<default>`
+    for the branch its HEAD names. A repo that fails is a GitError naming it,
+    raised once `_undo_additions` undoes this run's repos and, if this run
+    made `<root>/<name>`, that and any parents go too; the error also names
+    whatever the undo left behind.
+    """
+    place = project_workspace_place(root, repos, name)
+    root = os.path.realpath(root)
+    if start is not None:
+        check_start_point(root, repos, start)
+    added = []
+    # Claimed whenever placement found it absent, so a racing run's directory is refused.
+    made = contextlib.nullcontext() if place.present else _building(place.path)
+    with made:
+        try:
+            for repo in place.lacking:
+                git_dir, path = project_git_dir(root, repo), os.path.join(place.path, repo)
+                created = not has_branch(git_dir, name)
+                added.append((repo, git_dir, path, created))
+                try:
+                    if created:
+                        add_worktree(git_dir, name, path, track=False,
+                                     start=start or "origin/" + local_default_branch(git_dir))
+                    else:
+                        add_worktree(git_dir, name, path)
+                except GitError as exc:
+                    raise GitError("could not add %s's worktree at %s: %s" % (repo, path, exc),
+                                   exc.returncode) from exc
+        except BaseException as exc:
+            left = _undo_additions(added, name)
+            if left and isinstance(exc, Exception):
+                raise GitError("%s; rolling back left %s" % (exc, ", ".join(left)),
+                               getattr(exc, "returncode", None)) from exc
+            raise
+    return [(repo, path) for repo, _, path, _ in added]
 
 
 def clone_into_project(root, name, url):
