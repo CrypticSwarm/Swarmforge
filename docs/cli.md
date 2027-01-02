@@ -147,8 +147,9 @@ A window already tagged for a worktree of any repository is refused untouched; a
 `--message-buffer` reads the message from tmux buffer `swarmforge-message-TOKEN` and deletes it as soon as it is read, so it is gone even if `new` then refuses.
 
 A tong with the [`tmux-socket` mount](tongs/definitions.md#mounts) can start a worktree session with one fixed command.
-Its program is `SWARMFORGE_BIN_HOST_PATH`, the host path of the launching checkout's `bin/swarmforge`, and its `-c` directory is `SWARMFORGE_REPOSITORY_HOST_PATH`, the layout's root.
-The launcher sets both on that tong, the second only for a session [at the clone root](cli.md#launching-at-a-clone-root); see the [environment reference](reference/environment.md#inside-the-container).
+Its program is `SWARMFORGE_BIN_HOST_PATH`, the host path of the launching checkout's `bin/swarmforge`, and its `-c` directory is `SWARMFORGE_REPOSITORY_HOST_PATH`, the clone or project root.
+The launcher sets both on that tong, the second only for a session [at the clone root](cli.md#launching-at-a-clone-root) or [at a project root](cli.md#launching-in-a-project); see the [environment reference](reference/environment.md#inside-the-container).
+At a project root the command makes the workspace `<root>/NAME`.
 
 ```bash
 tmux new-window -d -c "$SWARMFORGE_REPOSITORY_HOST_PATH" -- "$SWARMFORGE_BIN_HOST_PATH" worktree new NAME --here --no-prompt --harness HARNESS --message-buffer swarmforge-message-TOKEN
