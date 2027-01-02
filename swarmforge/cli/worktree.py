@@ -1,10 +1,11 @@
-"""Add and remove worktrees of a clone or init layout, or add a project's workspaces, each in its own tmux window."""
+"""Add and remove worktrees of a clone or init layout, or a project's workspaces, each in its own tmux window."""
 
 import argparse
 import collections
 import functools
 import os
 import re
+import shlex
 import sys
 import time
 
@@ -96,6 +97,14 @@ gone. An anvil running for a worktree with no window to close is refused at
 once. Only the container's default name is
 waited for, not one a `<PREFIX>_CTR` make variable overrides. The branch is
 kept.
+
+Anywhere under a project's root, NAME is a workspace, and each repo's
+worktree there is checked and removed as above, none before every one is
+checked. The containers are every one docker has that mounts the workspace
+or anything in it. A worktree git refuses to remove is named once the others
+are removed, and close run again finishes. Once no worktree is left, the
+workspace's `.git` placeholder goes, then the directory and any parent left
+empty; one holding anything else is kept.
 """ % CLOSE_TIMEOUT
 
 
@@ -151,11 +160,11 @@ def configure(parser):
         formatter_class=argparse.RawDescriptionHelpFormatter)
     close.add_argument(
         "name", metavar="NAME", type=nonempty,
-        help="the worktree's directory under the layout root"
+        help="the worktree's or workspace's directory under the root"
     ).completer = _closable_worktrees
     close.add_argument(
         "--force", action="store_true",
-        help="remove the worktree even with changes or untracked files")
+        help="remove the worktrees even with changes or untracked files")
 
 
 def clone_layout(path):
@@ -239,22 +248,28 @@ def _place(cwd, root, repository, path, registered, check, make, plan):
     return Place(repository, path, registered, naming, tagged, check, make, plan)
 
 
-def check_no_session(found, windowed):
-    """Refuse to add WorkspacePlace `found`'s lacking repos to its workspace while any container mounts it.
+def mounting(docker, path):
+    """The containers docker has, in any state, with a mount whose source is real path `path` or below it.
 
-    A container mounts it when docker has it, in any state, with a mount
-    whose source is the workspace's real path or below it; an empty source,
-    as a tmpfs mount has, is none. A session's
-    guard is fixed at its launch, so a repo added under it would have a
-    writable, unguarded `.git` pointer. A docker that cannot say refuses too.
+    An empty source, as a tmpfs mount has, is none. A docker that cannot say
+    is a DockerError.
+    """
+    return {name for name, sources in docker.mount_sources().items()
+            if any(gitguard.is_at_or_below(os.path.realpath(source), path)
+                   for source in sources if source)}
+
+
+def check_no_session(found, windowed):
+    """Refuse to add WorkspacePlace `found`'s lacking repos to its workspace while any container is `mounting` it.
+
+    A session's guard is fixed at its launch, so a repo added under it would
+    have a writable, unguarded `.git` pointer.
     """
     if not (found.present and found.lacking):
         return
-    mounting = {name for name, sources in DockerCLI().mount_sources().items()
-                if any(gitguard.is_at_or_below(os.path.realpath(source), found.path)
-                       for source in sources if source)}
-    if mounting:
-        raise session_in_the_way("container", mounting, "mounts %s, whose session keeps "
+    running = mounting(DockerCLI(), found.path)
+    if running:
+        raise session_in_the_way("container", running, "mounts %s, whose session keeps "
                                  "the repos it started with, so %s was not added"
                                  % (found.path, ", ".join(found.lacking)))
 
@@ -281,10 +296,19 @@ def repo_place(cwd, name):
                   functools.partial(tmux.plan_windows, repository.root))
 
 
+def held_project(cwd):
+    """(real root, repos) of the project `find_project` finds holding `cwd`, or None."""
+    held = find_project(cwd, os.environ)
+    if not held:
+        return None
+    owner, project, root = held
+    return root, owner.projects[project].repos
+
+
 def find_place(name):
     """The Place `new` makes for `name` from the current directory.
 
-    Under the root of the project `find_project` gives, it is workspace
+    Under the root of the project `held_project` gives, it is workspace
     `name` of that project, with no `repository`: `path` is
     `worktrees.project_workspace_place`'s, `registered` that WorkspacePlace
     once it holds a worktree, `check` is `check_no_session`, `make(start)`
@@ -292,11 +316,10 @@ def find_place(name):
     `tmux.plan_project_windows`'s. Elsewhere it is `repo_place`'s.
     """
     cwd = os.getcwd()
-    held = find_project(cwd, os.environ)
+    held = held_project(cwd)
     if not held:
         return repo_place(cwd, name)
-    owner, project, root = held
-    repos = owner.projects[project].repos
+    root, repos = held
     found = worktrees.project_workspace_place(root, repos, name)
     return _place(cwd, root, None, found.path, found if found.present else None,
                   functools.partial(check_no_session, found),
@@ -433,7 +456,7 @@ def new_action(options):
         place.check(path in tagged)
         running = anvils(DockerCLI(), path) if argv and path not in tagged else ()
         if running:
-            raise anvil_without_window(running, path, ", so none was opened")
+            raise without_window("anvil container", running, path, ", so none was opened")
         place.make(options.start)
         windows = place.plan()
         window = tmux.planned_window(windows, path)
@@ -486,9 +509,9 @@ def session_in_the_way(kind, containers, clause):
         % (kind, ", ".join(sorted(containers)), clause, removal_hint(containers)))
 
 
-def anvil_without_window(running, path, outcome):
-    """`session_in_the_way` for the anvil containers `running` for `path`, which has no tagged window; `outcome` follows that."""
-    return session_in_the_way("anvil container", running, "is there for %s, which has no "
+def without_window(kind, running, path, outcome):
+    """`session_in_the_way` for the `kind` containers `running` for `path`, which has no tagged window; `outcome` follows that."""
+    return session_in_the_way(kind, running, "is there for %s, which has no "
                               "tagged window%s" % (path, outcome))
 
 
@@ -502,50 +525,117 @@ def wait_until_gone(docker, containers):
     return left
 
 
-def close_action(options):
-    """Close worktree NAME's window, wait for its anvil to stop, and remove the worktree.
+Removal = collections.namedtuple("Removal", "repo git_dir path registered own_git_dir")
 
-    The checks here, a lock and docker answering included, refuse before the
-    window is closed; git's own refusals of `worktree remove` come after it.
-    The anvil's containers are those `anvils` finds.
+Closing = collections.namedtuple("Closing", "place removals kind containers tidy")
+
+
+def repo_closing(cwd, name):
+    """The Closing of worktree `name`: `repo_place`'s, once it is a linked worktree other than the default branch's.
+
+    Its one Removal has no `repo` and no `own_git_dir`, its containers are
+    those `anvils` finds, and nothing is left to tidy.
     """
-    place = repo_place(os.getcwd(), options.name)
+    place = repo_place(cwd, name)
     path, registered = place.path, place.registered
     if registered is None:
         raise worktrees.LayoutError("%s is not a worktree of %s"
                                     % (path, place.repository.root))
     default = worktrees.local_default_branch(place.repository.git_dir)
-    if _is_default_worktree(default, options.name, registered):
+    if _is_default_worktree(default, name, registered):
         raise worktrees.LayoutError(
             "%s is the default branch %s's worktree, which stays checked out"
             % (path, default))
-    if registered.locked:
-        raise worktrees.LayoutError(
-            "%s is locked; unlock it with `git worktree unlock %s` first"
-            % (path, path))
-    window_id = place.tagged.get(path)
+    return Closing(place, [Removal(None, place.repository.git_dir, path, registered, None)],
+                   "anvil container", lambda docker: anvils(docker, path), lambda: None)
+
+
+def workspace_closing(cwd, held, name):
+    """The Closing of workspace `name` of the project `held`, as `held_project` gives it.
+
+    Each repo `worktrees.project_workspace_worktrees` finds is a Removal,
+    with the worktree git dir it gives as `own_git_dir`. Its containers are
+    those `mounting` the workspace, and once they are removed
+    `worktrees.tidy_workspace` runs, noting a workspace it keeps.
+    """
+    root, repos = held
+    path, registered = worktrees.project_workspace_worktrees(root, repos, name)
+
+    def tidy():
+        if not worktrees.tidy_workspace(root, path):
+            note("%s was kept: it holds more than an empty `.git` placeholder, "
+                 "or that could not be removed" % path)
+
+    return Closing(_place(cwd, root, None, path, None, None, None, None),
+                   [Removal(repo, worktrees.project_git_dir(root, repo), os.path.join(path, repo),
+                            entry, own) for repo, entry, own in registered],
+                   "container", lambda docker: mounting(docker, path), tidy)
+
+
+def close_action(options):
+    """Close NAME's window, wait for its session's containers to go, and remove its worktrees.
+
+    NAME is `workspace_closing`'s in a project, else `repo_closing`'s. The
+    checks here, every worktree's lock and changes and docker answering
+    included, refuse before the window is closed; git's own refusals of
+    `worktree remove` come after it, leave the other worktrees to be removed,
+    and then fail naming what was left. The branches are kept.
+    """
+    cwd = os.getcwd()
+    held = held_project(cwd)
+    closing = workspace_closing(cwd, held, options.name) if held \
+        else repo_closing(cwd, options.name)
+    path = closing.place.path
+    for removal in closing.removals:
+        if removal.registered.locked:
+            raise worktrees.LayoutError(
+                "%s is locked; unlock it with `git %sworktree unlock %s` first"
+                % (removal.path, "-C %s " % shlex.quote(removal.git_dir) if removal.repo
+                   else "", shlex.quote(removal.path)))
+    window_id = closing.place.tagged.get(path)
     pane = os.environ.get("TMUX_PANE")
     if window_id and pane and tmux.pane_window(pane)[0] == window_id:
         raise worktrees.LayoutError(
             "this runs in %s's own window, which closing would end; run "
             "close from another window" % path)
-    if not options.force and worktrees.has_changes(path):
-        raise worktrees.LayoutError(
-            "%s has changes or untracked files; commit or remove them, or "
-            "pass --force" % path)
+    for removal in closing.removals:
+        # A workspace repo gone when checked has no verified git dir to read it through.
+        unverified = removal.repo and not removal.own_git_dir
+        if not (options.force or unverified) and \
+                worktrees.has_changes(removal.path, removal.own_git_dir):
+            raise worktrees.LayoutError(
+                "%s has changes or untracked files; commit or remove them, or "
+                "pass --force" % removal.path)
     docker = DockerCLI()
-    running = anvils(docker, path)
+    running = closing.containers(docker)
     if running and not window_id:
-        raise anvil_without_window(running, path, " to close")
+        raise without_window(closing.kind, running, path, " to close")
     if window_id:
         tmux.kill_window(window_id)
     left = wait_until_gone(docker, running)
     if left:
         raise command.CommandError(
-            "the anvil container %s is still there after %d seconds, so %s "
+            "the %s %s is still there after %d seconds, so %s "
             "was not removed; run close again once it is gone, or %s"
-            % (", ".join(sorted(left)), CLOSE_TIMEOUT, path, removal_hint(left)))
-    worktrees.remove_worktree(place.repository.git_dir, path, force=options.force)
+            % (closing.kind, ", ".join(sorted(left)), CLOSE_TIMEOUT, path, removal_hint(left)))
+    failed = []
+    for removal in closing.removals:
+        try:
+            worktrees.remove_worktree(removal.git_dir, removal.path, force=options.force)
+        except worktrees.GitError as exc:
+            reason = "%s: %s" % (removal.repo or removal.path, exc)
+            try:
+                unregistered = os.path.lexists(removal.path) and \
+                    not worktrees.is_registered(removal.git_dir, removal.path)
+            except worktrees.GitError:
+                unregistered = False
+            if unregistered:
+                reason += "; git no longer has it registered, so remove %s by hand" % removal.path
+            failed.append(reason)
+    if failed:
+        raise worktrees.GitError("could not remove %s; run close again once that is fixed"
+                                 % "; ".join(failed))
+    closing.tidy()
     return 0
 
 
