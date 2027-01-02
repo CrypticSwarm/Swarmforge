@@ -3,6 +3,8 @@
 
 import contextlib
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -23,6 +25,7 @@ from swarmforge import gitguard
 from swarmforge import worktrees
 
 from git_fixtures import GIT_ENV, LayoutCase as BaseLayoutCase, git, quiet
+from org_fixtures import add_workspace, lay_out_project
 
 
 def git_status(cwd, *args):
@@ -520,6 +523,166 @@ class BuildProject(LayoutCase):
         self.assertEqual(worktrees.project_workspaces(self.dest, ["api", "web", "gone"]),
                          ["group/v2", "v1", "v3"])
         self.assertEqual(worktrees.project_workspaces(self.dest, ["web"]), ["v1", "v3"])
+
+
+class ProjectWorkspace(LayoutCase):
+    """Project `my shop/` with repos api, with origin/topic, and web, both on main."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = self.path("my shop")
+        lay_out_project(self.root, {"api": self.origin(name="api"),
+                                    "web": self.origin(others=(), name="web")})
+        self.repos = ["api", "web"]
+
+    def git_dir(self, repo):
+        return worktrees.project_git_dir(self.root, repo)
+
+    def build(self, name, start=None):
+        with quiet():
+            return worktrees.build_project_workspace(self.root, self.repos, name, start)
+
+    def commit_on(self, repo, ref):
+        """A new commit in `repo` on top of origin/main, which `ref` is made to name."""
+        git_dir = self.git_dir(repo)
+        tree = git(git_dir, "rev-parse", "origin/main^{tree}")
+        commit = git(git_dir, "commit-tree", "-p", "origin/main", "-m", "more", tree)
+        git(git_dir, "update-ref", ref, commit)
+        return commit
+
+    def assert_on_untracked(self, path, name, commit):
+        self.assertEqual(git(path, "symbolic-ref", "--short", "HEAD"), name)
+        self.assertEqual(git(path, "rev-parse", "HEAD"), commit)
+        self.assertEqual(git_status(path, "config", "--get", "branch.%s.remote" % name), 1)
+
+    def fail_checkout(self, repo):
+        """Make `repo`'s post-checkout hook fail, after git has added the worktree."""
+        hook = os.path.join(self.git_dir(repo), "hooks", "post-checkout")
+        with open(hook, "w") as handle:
+            handle.write("#!/bin/sh\nexit 1\n")
+        os.chmod(hook, 0o755)
+
+    def assert_untouched(self, name, top):
+        self.assertFalse(os.path.lexists(os.path.join(self.root, top)))
+        for repo in self.repos:
+            self.assertEqual(len(worktrees.list_worktrees(self.git_dir(repo))), 1)
+            self.assertFalse(worktrees.has_branch(self.git_dir(repo), name))
+
+    def test_a_new_workspace_has_each_repo_on_an_untracked_branch_at_origin_default(self):
+        paths = [(repo, os.path.join(self.root, "feat", repo)) for repo in self.repos]
+        self.assertEqual(self.build("feat"), paths)
+        for repo, path in paths:
+            with self.subTest(repo=repo):
+                self.assert_on_untracked(path, "feat", git(self.git_dir(repo), "rev-parse", "origin/main"))
+        self.assertEqual(worktrees.project_workspace_place(self.root, self.repos, "feat"),
+                         (os.path.join(self.root, "feat"), self.repos, []))
+
+    def test_an_existing_local_branch_is_checked_out_and_from_starts_the_rest(self):
+        existing = self.commit_on("api", "refs/heads/feat")
+        tagged = self.commit_on("web", "refs/tags/v1")
+        git(self.git_dir("api"), "tag", "v1", "origin/main")
+        self.build("feat", start="v1")
+        self.assertEqual(git(os.path.join(self.root, "feat", "api"), "rev-parse", "HEAD"), existing)
+        self.assert_on_untracked(os.path.join(self.root, "feat", "web"), "feat", tagged)
+
+    def test_a_start_point_missing_in_one_repo_is_refused_before_anything_is_made(self):
+        with self.assertRaisesRegex(worktrees.GitError, r"origin/topic is not a commit in web$"):
+            self.build("feat", start="origin/topic")
+        self.assert_untouched("feat", "feat")
+
+    def test_a_failing_later_repo_removes_what_this_run_added(self):
+        git(self.git_dir("web"), "worktree", "add", "-q", "-b", "nest/feat",
+            self.path("elsewhere"), "origin/main")
+        with self.assertRaisesRegex(worktrees.GitError, "could not add web's worktree"):
+            self.build("nest/feat")
+        self.assertFalse(os.path.lexists(os.path.join(self.root, "nest")))
+        self.assertEqual(len(worktrees.list_worktrees(self.git_dir("api"))), 1)
+        self.assertFalse(worktrees.has_branch(self.git_dir("api"), "nest/feat"))
+
+    def test_a_repo_failing_after_git_added_its_worktree_is_undone_too(self):
+        self.fail_checkout("web")
+        with self.assertRaisesRegex(worktrees.GitError, "could not add web's worktree"):
+            self.build("feat")
+        self.assert_untouched("feat", "feat")
+
+    def test_a_branch_that_existed_before_survives_the_undo(self):
+        existing = self.commit_on("api", "refs/heads/feat")
+        self.fail_checkout("web")
+        with self.assertRaises(worktrees.GitError):
+            self.build("feat")
+        self.assertEqual(git(self.git_dir("api"), "rev-parse", "feat"), existing)
+        self.assertEqual(len(worktrees.list_worktrees(self.git_dir("api"))), 1)
+        self.assertFalse(worktrees.has_branch(self.git_dir("web"), "feat"))
+
+    def test_a_failed_extend_keeps_the_workspace_and_its_worktrees(self):
+        workspace = add_workspace(self.root, "feat", ["api"])
+        self.fail_checkout("web")
+        with self.assertRaises(worktrees.GitError):
+            self.build("feat")
+        self.assertEqual(worktrees.project_workspace_place(self.root, self.repos, "feat"),
+                         (workspace, ["api"], ["web"]))
+        self.assertEqual(len(worktrees.list_worktrees(self.git_dir("web"))), 1)
+
+    def test_what_the_undo_leaves_behind_is_named_beside_the_failure(self):
+        self.fail_checkout("web")
+        with mock.patch.object(worktrees, "remove_worktree",
+                               side_effect=worktrees.GitError("refused")), \
+                self.assertRaisesRegex(worktrees.GitError,
+                                       "could not add web's worktree.*; rolling back left "
+                                       "web's worktree at .*, web's branch feat, api's worktree"):
+            self.build("feat")
+
+    def test_a_directory_a_racing_run_made_after_the_checks_is_refused_and_kept(self):
+        place = worktrees.project_workspace_place
+
+        def place_then_race(*args):
+            found = place(*args)
+            add_workspace(self.root, "feat", ["api"])
+            return found
+
+        with mock.patch.object(worktrees, "project_workspace_place", place_then_race), \
+                self.assertRaisesRegex(worktrees.LayoutError, "already exists"):
+            self.build("feat")
+        self.assertEqual(worktrees.project_workspace_place(self.root, self.repos, "feat").present,
+                         ["api"])
+        self.assertTrue(worktrees.has_branch(self.git_dir("api"), "feat"))
+
+    def test_an_existing_workspace_gains_only_the_repos_it_lacks(self):
+        workspace = add_workspace(self.root, "feat", ["api"])
+        place = worktrees.project_workspace_place(self.root, self.repos, "feat")
+        self.assertEqual((place.present, place.lacking), (["api"], ["web"]))
+        self.assertEqual(self.build("feat"), [("web", os.path.join(workspace, "web"))])
+        self.assertEqual(len(worktrees.list_worktrees(self.git_dir("api"))), 2)
+
+    def test_a_name_that_cannot_be_a_workspace_is_refused_before_anything_is_made(self):
+        workspace = add_workspace(self.root, "ws", ["api"])
+        os.makedirs(os.path.join(self.root, "stray"))
+        os.makedirs(os.path.join(workspace, "web"))
+        os.makedirs(os.path.join(self.root, "checkout"))
+        open(os.path.join(self.root, "checkout", ".git"), "w").close()
+        open(os.path.join(self.root, "notes"), "w").close()
+        os.symlink(self.path("elsewhere"), os.path.join(self.root, "link"))
+        os.symlink(workspace, os.path.join(self.root, "alias"))
+        shutil.rmtree(add_workspace(self.root, "gone", ["web"]))
+        before = sorted(os.listdir(self.root))
+        for name, reason in (("a b", "not a usable worktree name"),
+                             ("plan", "own repository"), ("plan/x", "own repository"),
+                             ("api.git", "repo's git dir"), ("web.git/x", "repo's git dir"),
+                             ("old.git/x", "repo's git dir"),
+                             ("gone", re.escape("still registered with %s; clear it with `git -C %s "
+                                                "worktree remove %s`" % (
+                                                    self.git_dir("web"), shlex.quote(self.git_dir("web")),
+                                                    shlex.quote(os.path.join(self.root, "gone", "web"))))),
+                             ("ws/x", "a workspace or not a directory"),
+                             ("checkout/x", "cannot go inside"), ("notes/x", "cannot go inside"),
+                             ("link/x", "cannot go inside"),
+                             ("stray", "is not a workspace"), ("alias", "is not a workspace"),
+                             ("ws", "is not a worktree of %s" % self.git_dir("web"))):
+            with self.subTest(name=name), \
+                    self.assertRaisesRegex(worktrees.LayoutError, reason):
+                self.build(name)
+        self.assertEqual(sorted(os.listdir(self.root)), before)
+        self.assertEqual(os.listdir(os.path.join(workspace, "web")), [])
 
 
 class OriginUrl(LayoutCase):
