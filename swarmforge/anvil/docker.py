@@ -24,6 +24,7 @@ _INSPECT_STATE_FORMAT = (
 )
 _INSPECT_HEALTH_FORMAT = "{{if .State.Health}}{{.State.Health.Status}}{{end}}"
 _LAUNCH_LABEL_FORMAT = '{{.Label "%s"}}' % tongs.LABEL_SESSION_LAUNCH
+_MOUNTS_FORMAT = "[{{json .Name}}{{range .Mounts}},{{json .Source}}{{end}}]"
 
 # Exits with the connect error as its message, so a failed probe says why.
 _TCP_PROBE_SCRIPT = (
@@ -109,6 +110,24 @@ class DockerCLI:
             return False
         raise DockerError("docker container inspect %s failed (exit %d): %s"
                           % (container, completed.returncode, stderr))
+
+    def mount_sources(self):
+        """`{name: [mount source, ...]}` for every container docker has, in any state.
+
+        Each answer is `_listed`'s, so a docker that cannot say, or a
+        container gone between the listing and the inspect, is a DockerError,
+        as is an answer that does not parse.
+        """
+        ids = self._listed(["docker", "ps", "-a", "-q", "--no-trunc"])
+        if not ids:
+            return {}
+        # One JSON array per line: the name, then each source, escaped as JSON.
+        lines = self._listed(["docker", "container", "inspect", "--format",
+                              _MOUNTS_FORMAT, *ids])
+        try:
+            return {row[0].lstrip("/"): row[1:] for row in map(json.loads, lines)}
+        except (ValueError, IndexError, AttributeError, TypeError) as exc:
+            raise DockerError("docker container inspect gave no mounts: %s" % exc) from None
 
     def session_tongs(self, handle):
         """`[(container, launch)]` for each session tong labelled with `handle`, in any state."""
