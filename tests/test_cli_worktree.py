@@ -4,6 +4,7 @@
 import copy
 import io
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -86,6 +87,15 @@ class WorktreeCommandCase(SessionCase, OrgCase):
         with quiet():
             return cli.main(["worktree", "new", *args], out=self.out,
                             err=self.err, checkout=CHECKOUT)
+
+    def close(self, *args):
+        with quiet():
+            return cli.main(["worktree", "close", *args], out=self.out,
+                            err=self.err, checkout=CHECKOUT)
+
+    def tagged(self):
+        return [window["options"].get(tmux.PATH_OPTION)
+                for record in self.server.records for window in record["windows"]]
 
     def window(self, path):
         """The fake server's session and window tagged for `path`."""
@@ -910,15 +920,6 @@ class CloseTests(WorktreeCommandCase):
         patch.start()
         self.addCleanup(patch.stop)
 
-    def close(self, *args):
-        with quiet():
-            return cli.main(["worktree", "close", *args], out=self.out,
-                            err=self.err, checkout=CHECKOUT)
-
-    def tagged(self):
-        return [window["options"].get(tmux.PATH_OPTION)
-                for record in self.server.records for window in record["windows"]]
-
     def assert_untouched(self):
         """Neither the window nor the worktree was closed."""
         self.assertEqual(self.called("kill-window"), [])
@@ -1051,6 +1052,176 @@ class CloseTests(WorktreeCommandCase):
         self.assertEqual(len(self.called("kill-window")), 1)
         self.assertFalse(os.path.exists(self.feature))
         self.assertTrue(worktrees.has_branch(self.git_dir, "feature/x"))
+
+    def test_gits_refusal_after_the_window_is_closed_says_to_run_close_again(self):
+        with mock.patch.object(worktrees, "remove_worktree",
+                               mock.Mock(side_effect=worktrees.GitError("fatal: busy"))):
+            self.assertEqual(self.close("feature/x"), 1)
+        self.assertIn("could not remove %s: fatal: busy; run close again once that is fixed"
+                      % self.feature, self.err.getvalue())
+        self.assertEqual(len(self.called("kill-window")), 1)
+        self.assertTrue(os.path.isdir(self.feature))
+
+
+class ProjectCloseTests(WorktreeCommandCase):
+    """Workspace v1 of org acme's project shop, of repos api and web, open in its window
+    with the placeholder a launch leaves, run from the root with no container."""
+
+    def setUp(self):
+        super().setUp()
+        self.shop = self.path("shop")
+        self.write_project(self.shop, {name: self.origin(others=(), name=name)
+                                       for name in ("api", "web")})
+        self.chdir(self.shop)
+        self.v1 = os.path.join(self.shop, "v1")
+        self.new("v1", "-d")
+        open(os.path.join(self.v1, ".git"), "x").close()
+        os.environ.pop("TMUX_PANE", None)
+        patch = mock.patch.object(worktree, "POLL_INTERVAL", 0)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def repo_git(self, repo):
+        return worktrees.project_git_dir(self.shop, repo)
+
+    def assert_untouched(self):
+        self.assertEqual(self.called("kill-window"), [])
+        self.assertEqual(sorted(os.listdir(self.v1)), [".git", "api", "web"])
+
+    def test_every_repos_worktree_the_placeholder_and_empty_parents_go_keeping_branches(self):
+        self.add_workspace(self.shop, "team/v2", ("api", "web"))
+        for name in ("v1", "team/v2"):
+            self.assertEqual(self.close(name), 0, self.err.getvalue())
+        self.assertEqual(sorted(os.listdir(self.shop)), ["api.git", "plan", "web.git"])
+        for repo in ("api", "web"):
+            self.assertEqual(len(worktrees.list_worktrees(self.repo_git(repo))), 1)
+            self.assertTrue(worktrees.has_branch(self.repo_git(repo), "v1"))
+        self.assertEqual(len(self.called("kill-window")), 1)
+        self.assertEqual(self.tagged(), [self.shop])
+
+    def test_refused_before_the_window_is_closed(self):
+        os.makedirs(os.path.join(self.shop, "stray", "x"))
+        os.symlink(self.v1, os.path.join(self.shop, "alias"))
+        web = os.path.join(self.v1, "web")
+        _, window = self.window(self.v1)
+        for name, env, reason in (
+                ("nope", {}, "%s is not a workspace of the project at %s"
+                 % (os.path.join(self.shop, "nope"), self.shop)),
+                ("stray", {}, "is not a workspace"),
+                ("alias", {}, "%s is a symlink, not a workspace" % os.path.join(self.shop, "alias")),
+                ("api.git", {}, "kept for a repo's git dir"),
+                ("plan", {}, "own repository"),
+                ("v1", {"TMUX_PANE": window["pane_id"]}, "run close from another window"),
+                ("v1", {}, "%s is locked; unlock it with `git -C %s worktree unlock %s` first"
+                 % (web, self.repo_git("web"), web))):
+            with self.subTest(name=name, reason=reason), mock.patch.dict(os.environ, env):
+                if "locked" in reason:
+                    git(self.repo_git("web"), "worktree", "lock", web)
+                self.err = io.StringIO()
+                self.assertEqual(self.close(name, "--force"), 1)
+                self.assertIn(reason, self.err.getvalue())
+        self.assert_untouched()
+        self.assertEqual(self.docker.asked, [])
+
+    def test_changes_in_any_repo_refuse_before_anything_is_removed_unless_forced(self):
+        open(os.path.join(self.v1, "web", "notes"), "w").close()
+        self.assertEqual(self.close("v1"), 1)
+        self.assertIn("%s has changes or untracked files" % os.path.join(self.v1, "web"),
+                      self.err.getvalue())
+        self.assert_untouched()
+        self.assertEqual(self.docker.asked, [])
+        self.assertEqual(self.close("v1", "--force"), 0, self.err.getvalue())
+        self.assertFalse(os.path.exists(self.v1))
+
+    def test_a_container_mounting_a_workspace_with_no_window_is_refused(self):
+        v2 = self.add_workspace(self.shop, "v2", ("api", "web"))
+        self.docker.mounts = {"renamed": [os.path.join(v2, "web", "src")], "root": [self.shop]}
+        self.assertEqual(self.close("v2"), 1)
+        self.assertIn("the container renamed is there for %s, which has no tagged window "
+                      "to close" % v2, self.err.getvalue())
+        self.assertEqual(sorted(os.listdir(v2)), ["api", "web"])
+
+    def test_the_window_is_closed_then_removal_waits_for_the_mounting_container(self):
+        self.docker.mounts = {"session": [self.v1]}
+        self.docker.polls["session"] = 3
+        self.assertEqual(self.close("v1"), 0, self.err.getvalue())
+        self.assertEqual(len(self.called("kill-window")), 1)
+        self.assertEqual(self.docker.asked.count("session"), 4)
+        self.assertFalse(os.path.exists(self.v1))
+
+    def test_a_container_that_outlasts_the_wait_leaves_every_repo(self):
+        self.docker.mounts = {"session": [self.v1]}
+        self.docker.polls["session"] = 5
+        with mock.patch.object(worktree, "CLOSE_TIMEOUT", 0):
+            self.assertEqual(self.close("v1"), 1)
+        self.assertIn("the container session is still there after 0 seconds, so %s was not "
+                      "removed" % self.v1, self.err.getvalue())
+        self.assertEqual(len(self.called("kill-window")), 1)
+        self.assertEqual(sorted(os.listdir(self.v1)), [".git", "api", "web"])
+
+    def test_a_partial_failure_names_the_repo_left_and_a_rerun_finishes(self):
+        remove = worktrees.remove_worktree
+
+        def refuse_api(git_dir, path, force=False):
+            if os.path.basename(path) == "api":
+                raise worktrees.GitError("fatal: busy")
+            remove(git_dir, path, force)
+
+        with mock.patch.object(worktrees, "remove_worktree", refuse_api):
+            self.assertEqual(self.close("v1"), 1)
+        self.assertIn("could not remove api: fatal: busy; run close again once that is fixed",
+                      self.err.getvalue())
+        self.assertEqual(sorted(os.listdir(self.v1)), [".git", "api"])
+        self.assertEqual(self.close("v1"), 0, self.err.getvalue())
+        self.assertFalse(os.path.exists(self.v1))
+
+    def test_a_directory_git_unregistered_but_left_is_named_to_remove_by_hand(self):
+        api, remove = os.path.join(self.v1, "api"), worktrees.remove_worktree
+
+        def unregister_and_leave(git_dir, path, force=False):
+            remove(git_dir, path, force)
+            os.makedirs(path, exist_ok=True)
+            open(os.path.join(path, "stuck"), "w").close()
+            raise worktrees.GitError("error: failed to delete '%s'" % path)
+
+        with mock.patch.object(worktrees, "remove_worktree", unregister_and_leave):
+            self.assertEqual(self.close("v1"), 1)
+        self.assertIn("; git no longer has it registered, so remove %s by hand" % api,
+                      self.err.getvalue())
+        self.assertTrue(os.path.exists(os.path.join(api, "stuck")))
+
+    def test_a_registration_that_cannot_be_read_loses_no_reason_and_skips_no_repo(self):
+        refuse = mock.Mock(side_effect=worktrees.GitError("fatal: busy"))
+        unreadable = mock.Mock(side_effect=worktrees.GitError("fatal: no listing"))
+        with mock.patch.object(worktrees, "remove_worktree", refuse), \
+                mock.patch.object(worktrees, "is_registered", unreadable):
+            self.assertEqual(self.close("v1"), 1)
+        self.assertIn("could not remove api: fatal: busy; web: fatal: busy; run close again",
+                      self.err.getvalue())
+        self.assertEqual(refuse.call_count, 2)
+
+    def test_a_workspace_deleted_by_hand_has_its_registrations_and_empty_parents_cleared(self):
+        shutil.rmtree(self.add_workspace(self.shop, "team/v2", ("api", "web")))
+        self.assertEqual(self.close("team/v2"), 0, self.err.getvalue())
+        self.assertEqual(self.err.getvalue(), "")
+        self.assertFalse(os.path.lexists(os.path.join(self.shop, "team")))
+        self.assertEqual(len(worktrees.list_worktrees(self.repo_git("api"))), 2)
+
+    def test_a_gone_repo_or_a_lone_placeholder_is_finished_but_any_other_git_kept(self):
+        shutil.rmtree(os.path.join(self.v1, "web"))
+        os.remove(os.path.join(self.v1, ".git"))
+        os.symlink("elsewhere", os.path.join(self.v1, ".git"))
+        with mock.patch.object(worktrees, "has_changes", mock.Mock(return_value=False)) as checked:
+            self.assertEqual(self.close("v1"), 0, self.err.getvalue())
+        self.assertEqual([call.args[0] for call in checked.call_args_list],
+                         [os.path.join(self.v1, "api")])
+        self.assertEqual(len(worktrees.list_worktrees(self.repo_git("web"))), 1)
+        self.assertIn("%s was kept: it holds more than an empty `.git` placeholder" % self.v1,
+                      self.err.getvalue())
+        os.remove(os.path.join(self.v1, ".git"))
+        open(os.path.join(self.v1, ".git"), "x").close()
+        self.assertEqual(self.close("v1"), 0, self.err.getvalue())
+        self.assertFalse(os.path.exists(self.v1))
 
 
 if __name__ == "__main__":
