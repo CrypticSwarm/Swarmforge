@@ -18,7 +18,7 @@ out:
       plan/        a repository of its own, empty
 
 `clone_into_project` clones one more repo into it later, and
-`workspaces_with_repo` finds the directories holding a repo's worktrees.
+`project_workspaces` finds the directories holding its repos' worktrees.
 
 `core.bare` lives in each bare repository's `config.worktree` rather than its
 `config` because the anvil's git guard (`swarmforge.gitguard`) plants a
@@ -537,15 +537,18 @@ def clone_into_project(root, name, url):
     return git_dir
 
 
-def workspaces_with_repo(root, name):
-    """The workspaces of the project at `root` with a worktree of repo `name`, sorted.
+def project_workspaces(root, names):
+    """The workspaces of the project at `root` with a worktree of any repo in `names`, sorted.
 
     Each is a registered worktree's parent directory relative to `root`,
-    whether or not its checkout still exists; none without the repo's git dir.
+    whether or not its checkout still exists; a repo without its git dir
+    adds none.
     """
-    git_dir = project_git_dir(root, name)
-    if not os.path.isdir(git_dir):
-        return []
     real_root = os.path.realpath(root)
-    return sorted({os.path.relpath(os.path.dirname(os.path.realpath(entry.path)), real_root)
-                   for entry in list_worktrees(git_dir)[1:]})
+    found = set()
+    for name in names:
+        git_dir = project_git_dir(root, name)
+        if os.path.isdir(git_dir):
+            found.update(os.path.relpath(os.path.dirname(os.path.realpath(entry.path)), real_root)
+                         for entry in list_worktrees(git_dir)[1:])
+    return sorted(found)
