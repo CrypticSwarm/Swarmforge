@@ -203,7 +203,7 @@ def tong_run_argv(
 
     Only a `tmux-socket` tong uses `tmux_server` (from `resolve_tmux_server`),
     `session_handle`, `swarmforge_bin` (the host path of `bin/swarmforge`) and
-    `repository_root` (the clone root the session runs at, else None), as its
+    `repository_root` (the clone or project root the session runs at, else None), as its
     mount source and its `TMUX_LAUNCHER_ENV`. Those describe a host and session
     the definition cannot know, so its own values for those names are dropped,
     even where the launcher has none to give.

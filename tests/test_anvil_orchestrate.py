@@ -1791,9 +1791,9 @@ def _git(cwd, *args):
 
 
 class _TongMounts:
-    """The `-v` values a session tong mounting `self.workspace` starts with."""
+    """The `-v` values a session tong mounting `workspace`, by default `self.workspace`, starts with."""
 
-    def _started(self, mounts, tmux=None):
+    def _started(self, mounts, tmux=None, workspace=None):
         defn = {
             "lifecycle": "session",
             "image": "git-signing",
@@ -1804,7 +1804,7 @@ class _TongMounts:
         docker = FakeDocker()
         rc = launcher.run_with_tongs(
             _merged("sign", defn, source=tongs.USER), ANVIL_ARGV,
-            _opts(workspace=self.workspace, tmux=tmux),
+            _opts(workspace=workspace or self.workspace, tmux=tmux),
             docker=docker, check_tmux_dir=_skip_tmux_dir_check,
             sleep=lambda _s: None, monotonic=_Clock(),
         )
@@ -1855,9 +1855,11 @@ class WorktreeTongMountTests(_TongMounts, unittest.TestCase):
         self.assertIn("%s:%s:ro" % (self.common, self.common), mounted)
 
     def test_a_tmux_tong_gets_no_repository_root(self):
-        started = self._started(["tmux-socket"], tmux=TMUX)
-        self.assertIn("%s=%s" % (tongs.WORKSPACE_HOST_ENV, self.worktree), started)
-        self.assertNotIn(tongs.REPOSITORY_HOST_ENV, " ".join(started))
+        for workspace in (self.worktree, self.repo):
+            with self.subTest(workspace=workspace):
+                started = self._started(["tmux-socket"], tmux=TMUX, workspace=workspace)
+                self.assertIn("%s=%s" % (tongs.WORKSPACE_HOST_ENV, workspace), started)
+                self.assertNotIn(tongs.REPOSITORY_HOST_ENV, " ".join(started))
 
 
 BACKFILL = "`mkdir plan && git -C plan init`"
@@ -1962,10 +1964,10 @@ class ProjectTongMountTests(_TongMounts, OrgCase):
         self.write_project(self.workspace, {"api": self.origin(name="api")})
         self.plan = os.path.join(self.workspace, "plan")
 
-    def test_at_the_root_the_mount_is_plan_and_no_layout_root_is_handed_on(self):
+    def test_at_the_root_the_mount_is_plan_and_the_root_is_handed_on(self):
         self.assertIn("%s:/src" % self.plan, self._mounted(["workspace:/src"]))
         self.assertEqual(launcher.orchestrate.session_repository(self.workspace, self.env),
-                         (self.plan, None, None))
+                         (self.plan, None, self.workspace))
 
     def test_at_a_root_without_plan_the_reason_is_the_backfill(self):
         os.rename(self.plan, self.path("moved"))
@@ -1973,10 +1975,29 @@ class ProjectTongMountTests(_TongMounts, OrgCase):
         self.assertIsNone(source)
         self.assertIn(BACKFILL, missing)
 
+    def test_a_tmux_tong_is_handed_the_root_with_or_without_plan(self):
+        root = "%s=%s" % (tongs.REPOSITORY_HOST_ENV, self.workspace)
+        started = self._started(["tmux-socket"], tmux=TMUX)
+        self.assertIn(root, started)
+        self.assertIn("%s=%s" % (tongs.WORKSPACE_HOST_ENV, self.plan), started)
+        os.rename(self.plan, self.path("moved"))
+        self.assertIn(root, self._started(["tmux-socket"], tmux=TMUX))
+
     def test_in_a_workspace_tongs_mounting_it_are_left_out(self):
         ws = self.add_workspace(self.workspace, "ws", ("api",))
         self.assertEqual(launcher.orchestrate.session_repository(ws, self.env), (
             None, "%s is a project workspace, so no tong can mount the workspace" % ws, None))
+
+    def test_in_a_workspace_a_tmux_tong_gets_no_root(self):
+        ws = self.add_workspace(self.workspace, "ws", ("api",))
+        started = self._started(["tmux-socket"], tmux=TMUX, workspace=ws)
+        self.assertNotIn(tongs.REPOSITORY_HOST_ENV, " ".join(started))
+        self.assertNotIn(tongs.WORKSPACE_HOST_ENV, " ".join(started))
+
+    def test_in_plan_a_tmux_tong_gets_no_root(self):
+        started = self._started(["tmux-socket"], tmux=TMUX, workspace=self.plan)
+        self.assertIn("%s=%s" % (tongs.WORKSPACE_HOST_ENV, self.plan), started)
+        self.assertNotIn(tongs.REPOSITORY_HOST_ENV, " ".join(started))
 
 
 RUN_TOOL = {"lifecycle": "run", "image": "tool", "entrypoint": ["/bin/tool"],

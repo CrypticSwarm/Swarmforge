@@ -77,8 +77,8 @@ def session_repository(workspace, env, org=None, warn=None):
 
     `source` is the host directory a tong's `workspace` mount binds:
     `workspace` itself anywhere but a clone or project root, and there the repository
-    `swarmforge.workspace.resolve` gives with `env` and `org`. `root` is None, or at a clone root
-    the layout's root with its symlinks resolved. `missing` is None, or at a
+    `swarmforge.workspace.resolve` gives with `env` and `org`. `root` is None, or at a clone or
+    project root that root with its symlinks resolved. `missing` is None, or at a
     clone or project root with no repository, why no tong can mount one: with the
     command that adds `plan` when there is none, else naming the `plan` that
     is not a repository of its own. `warn` gets the guard's reports only
@@ -95,19 +95,18 @@ def session_repository(workspace, env, org=None, warn=None):
     if not resolved.read_only:
         return workspace, None, None
     root = os.path.realpath(resolved.root)
-    clone_root = root if resolved.kind is Kind.CLONE_ROOT else None
     if resolved.repository:
-        return resolved.repository, None, clone_root
+        return resolved.repository, None, root
     for report in reports if warn else ():
         warn(report)
     plan = os.path.join(root, gitguard.PLAN)
     if os.path.lexists(plan):
         return None, ("%s is not a repository of its own, so no tong can "
-                      "mount the workspace" % plan), clone_root
+                      "mount the workspace" % plan), root
     return None, (
         "%s has no %s repository, so no tong can mount the workspace; add "
         "one there with `mkdir %s && git -C %s init`"
-        % (root, gitguard.PLAN, gitguard.PLAN, gitguard.PLAN)), clone_root
+        % (root, gitguard.PLAN, gitguard.PLAN, gitguard.PLAN)), root
 
 
 def _needs_missing_repository(defn, missing):
@@ -542,7 +541,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
     `SecretResolutionError` if a secret reference cannot be resolved.
     """
     ensure_mcp_harness_supported(merged, opts.harness)
-    tong_workspace, _, clone_root = session_repository(opts.workspace, os.environ)
+    tong_workspace, _, layout_root = session_repository(opts.workspace, os.environ)
     resolver = make_secret_resolver(providers or {})
     base_network = tongs.anvil_option_value(anvil_cmd, "--network")
     session_id = tongs.anvil_option_value(anvil_cmd, "--name")
@@ -614,7 +613,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
                     volume_scope=volume_scopes[name],
                     tmux_server=tmux_server, session_handle=session_id,
                     swarmforge_bin=opts.swarmforge_bin,
-                    repository_root=clone_root, host_user=host_user,
+                    repository_root=layout_root, host_user=host_user,
                     label_flags=session_labels,
                 )
                 probe_network = plan["network"]
