@@ -117,7 +117,8 @@ class ArgvTests(LaunchCase):
         os.environ.update(PWD=self.tmp, SWARMFORGE_ORG="acme")
         self.assertIn("OPENCODE_ARGS=--profile work", self.launch("opencode")[1])
         self.assertEqual(self.launch("opencode", "--org", "other")[1], self.argv(
-            "opencode", self.tmp, "GITCONFIG_FILE=/other/gitconfig"))
+            "opencode", self.tmp, "SWARMFORGE_ORG=other",
+            "GITCONFIG_FILE=/other/gitconfig"))
 
     def test_no_prompt_sets_its_variable_after_the_org_ones(self):
         self.assertEqual(self.launch("opencode", "--no-prompt")[1], self.argv(

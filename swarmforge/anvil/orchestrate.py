@@ -28,6 +28,7 @@ from swarmforge import tongs
 from swarmforge import gitguard
 from swarmforge import harness as harnesses
 from swarmforge.harness.spec import provided
+from swarmforge.workspace import Kind
 from swarmforge.workspace import resolve as resolve_workspace
 
 from .docker import DockerError
@@ -71,37 +72,42 @@ def _workspace_git_dir_specs(defn, workspace, warn=None):
     return specs
 
 
-def session_repository(workspace, warn=None):
+def session_repository(workspace, env, org=None, warn=None):
     """`(source, missing, root)` for the tongs of a session at `workspace`.
 
     `source` is the host directory a tong's `workspace` mount binds:
-    `workspace` itself anywhere but a clone root, and there the repository
-    `swarmforge.workspace.resolve` gives. `root` is None, or at a clone root
+    `workspace` itself anywhere but a clone or project root, and there the repository
+    `swarmforge.workspace.resolve` gives with `env` and `org`. `root` is None, or at a clone root
     the layout's root with its symlinks resolved. `missing` is None, or at a
-    clone root with no repository, why no tong can mount one: with the
+    clone or project root with no repository, why no tong can mount one: with the
     command that adds `plan` when there is none, else naming the `plan` that
     is not a repository of its own. `warn` gets the guard's reports only
-    then, so no other workspace hears from it here.
+    then, so no other workspace hears from it here. In a project workspace,
+    `missing` names it.
     """
     if not workspace:
         return workspace, None, None
     reports = []
-    resolved = resolve_workspace(workspace, reports.append)
+    resolved = resolve_workspace(workspace, env, org, reports.append)
+    if resolved.kind is Kind.PROJECT_WORKSPACE:
+        return None, ("%s is a project workspace, so no tong can mount the "
+                      "workspace" % resolved.root), None
     if not resolved.read_only:
         return workspace, None, None
     root = os.path.realpath(resolved.root)
+    clone_root = root if resolved.kind is Kind.CLONE_ROOT else None
     if resolved.repository:
-        return resolved.repository, None, root
+        return resolved.repository, None, clone_root
     for report in reports if warn else ():
         warn(report)
     plan = os.path.join(root, gitguard.PLAN)
     if os.path.lexists(plan):
         return None, ("%s is not a repository of its own, so no tong can "
-                      "mount the workspace" % plan), root
+                      "mount the workspace" % plan), clone_root
     return None, (
         "%s has no %s repository, so no tong can mount the workspace; add "
         "one there with `mkdir %s && git -C %s init`"
-        % (root, gitguard.PLAN, gitguard.PLAN, gitguard.PLAN)), root
+        % (root, gitguard.PLAN, gitguard.PLAN, gitguard.PLAN)), clone_root
 
 
 def _needs_missing_repository(defn, missing):
@@ -536,7 +542,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
     `SecretResolutionError` if a secret reference cannot be resolved.
     """
     ensure_mcp_harness_supported(merged, opts.harness)
-    tong_workspace, _, clone_root = session_repository(opts.workspace)
+    tong_workspace, _, clone_root = session_repository(opts.workspace, os.environ)
     resolver = make_secret_resolver(providers or {})
     base_network = tongs.anvil_option_value(anvil_cmd, "--network")
     session_id = tongs.anvil_option_value(anvil_cmd, "--name")
@@ -744,7 +750,7 @@ def _await_running(docker, container, client_running, poll=0.05):
 
 
 def run_tong(name, defn, args, *, docker, resolver, workspace, cwd, volume_scope,
-             tty, launch_id, make_channel=SecretChannel,
+             tty, launch_id, org=None, make_channel=SecretChannel,
              teardown_guard=contextlib.nullcontext):
     """Run one validated `run` tong attached to this terminal; return its exit code.
 
@@ -759,6 +765,7 @@ def run_tong(name, defn, args, *, docker, resolver, workspace, cwd, volume_scope
     `_workspace_workdir`), which binds the session's repository as
     `run_with_tongs` does, or is refused without one. `resolver` is one
     `make_secret_resolver` built, cleared once the secret payload is rendered.
+    `org` is the org `swarmforge run` picked, for resolving the workspace.
 
     The client is started with `docker start --attach --interactive`; any
     secret env is delivered through `make_channel` once the container is
@@ -774,7 +781,7 @@ def run_tong(name, defn, args, *, docker, resolver, workspace, cwd, volume_scope
     if args:
         defn = dict(defn, command=list(args))
     # A backstop: `swarmforge run` has already reported and refused such a tong.
-    workspace, missing, _ = session_repository(workspace)
+    workspace, missing, _ = session_repository(workspace, os.environ, org)
     if _needs_missing_repository(defn, missing):
         raise OrchestrationError(
             "tong '%s' mounts the workspace, so it is not started: %s" % (name, missing))

@@ -4,9 +4,9 @@
 import os
 from unittest import mock
 
-from git_fixtures import LayoutCase
+from git_fixtures import LayoutCase, git, quiet
 
-from swarmforge import orgs
+from swarmforge import orgs, worktrees
 
 # The tong layer directories an environment can set instead of their defaults.
 LAYER_ENV = {orgs.ORG_ASSETS_ENV, orgs.REPO_TONGS_ENV}
@@ -31,3 +31,23 @@ class OrgCase(LayoutCase):
         with open(file, "w", encoding="utf-8") as handle:
             handle.write(text)
         return file
+
+    def lay_out_project(self, root, upstreams):
+        """Build the project layout at `root`, one bare clone per (repo, upstream) in `upstreams`."""
+        with quiet():
+            worktrees.build_project(root, list(upstreams.items()))
+
+    def write_project(self, root, upstreams):
+        """`lay_out_project`, then write org acme listing each repo at its upstream and project shop at `root`."""
+        self.lay_out_project(root, upstreams)
+        self.write("acme.yaml", "repos:\n%sprojects:\n  shop:\n    root: %s\n    repos: [%s]\n" % (
+            "".join("  %s: %s\n" % item for item in upstreams.items()), root,
+            ", ".join(upstreams)))
+
+    def add_workspace(self, root, workspace, repos):
+        """`<root>/<workspace>` holding a worktree of each of `repos`, on a branch named for its last component."""
+        for repo in repos:
+            git(worktrees.project_git_dir(root, repo), "worktree", "add", "-q", "-b",
+                os.path.basename(workspace), os.path.join(root, workspace, repo),
+                "origin/main")
+        return os.path.join(root, workspace)

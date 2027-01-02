@@ -261,8 +261,12 @@ class DoctorTests(unittest.TestCase):
         self.write_org("acme", "repos:\n  api: %s\nprojects:\n  shop:\n"
                        "    root: %s\n    repos: [api]\n"
                        % (str(self.root) + "-api", self.root))
-        self.assertEqual(self.check(self.inspect(), "org").detail,
+        report = self.inspect()
+        self.assertEqual(self.check(report, "org").detail,
                          "acme (project shop): %s" % (self.root / "assets/orgs/acme.yaml"))
+        project = self.check(report, "project")
+        self.assertEqual(project.status, "FAIL")
+        self.assertIn("launching a session in a project is not supported", project.detail)
 
     def test_variables_the_environment_sets_are_left_to_it(self):
         self.write_acme(self.root)

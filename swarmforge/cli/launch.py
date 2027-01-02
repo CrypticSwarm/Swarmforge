@@ -9,7 +9,9 @@ checkout's Makefile on this terminal, waiting for it and exiting as it does;
 closing the terminal ends the launch, even run directly as a tmux window's
 command. The org for the directory (`--org`, else SWARMFORGE_ORG,
 else the org listing the repo) adds the make variables
-`orgs.launch_variables` gives, and `--no-prompt` adds `NO_PROMPT=1`, so an
+`orgs.launch_variables` gives, and `--org NAME` adds `SWARMFORGE_ORG=NAME`,
+so the run target resolves its workspace with the same org.
+`--no-prompt` adds `NO_PROMPT=1`, so an
 unapproved workspace tong refuses the launch instead of asking. `--plan`
 adds `MOUNT_PLAN=1`, mounting the clone layout's plan repository at `/plan`
 when there is one. `-m` or `--message-file` gives the harness an opening
@@ -82,6 +84,8 @@ def launch_argv(checkout, name, env, org=None, make_args=(), no_prompt=False,
     # Left out for a PROJECT_DIR in make_args, which it would otherwise beat.
     project_dir_given = any(arg.startswith("PROJECT_DIR=") for arg in make_args)
     variables = {} if project_dir_given else {"WORKSPACE_DIR": project}
+    if org:
+        variables[orgs.ORG_ENV] = org
     variables.update(orgs.launch_variables(resolution, name, env))
     if no_prompt:
         variables["NO_PROMPT"] = "1"

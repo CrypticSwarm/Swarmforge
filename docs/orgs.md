@@ -27,7 +27,7 @@ repos:                                 # name: repository root
 Every key is optional.
 Paths may start with `~` and need not exist; `$HOME` is not expanded, so a path starting with it is refused as relative.
 Org and repo names are letters, digits, and `-`, starting with a letter or digit.
-Every org file is loaded on each launch and `tmux open`, and one invalid file fails both until it is fixed.
+Every org file is loaded by each command that resolves a directory (launch, `make run_<harness>`, `run`, `worktree`, `tmux open`, `doctor`), and one invalid file fails them until it is fixed.
 A file is refused for:
 
 - a key other than `root`, `gitconfig`, `harnesses`, `repos`, and [`projects`](orgs.md#projects), or a key repeated within one mapping;

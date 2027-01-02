@@ -92,7 +92,7 @@ swarmforge launch opencode --message='-v is broken; look at the parser'
 
 `launch HARNESS` runs `make run_HARNESS WORKSPACE_DIR=$(pwd)` against this checkout's Makefile and exits as make does.
 It stays make's parent, so closing its terminal ends the session even when it is a tmux window's own command, as `worktree new --harness` runs it.
-When the directory belongs to an [org](orgs.md#which-org-applies), it adds [that org's variables](orgs.md#what-each-key-sets).
+When the directory belongs to an [org](orgs.md#which-org-applies), it adds [that org's variables](orgs.md#what-each-key-sets), and `--org NAME` adds `SWARMFORGE_ORG=NAME`.
 `--no-prompt` adds `NO_PROMPT=1`, so a workspace tong that needs [approval](tongs/approval.md) refuses the launch instead of asking; use it when no one is at the terminal to answer.
 `--plan` adds `MOUNT_PLAN=1`, which mounts the `plan/` repository of the `clone` or `init` layout the directory belongs to at `/plan`, read-write, with the [git guard](git-guard.md) any checkout gets.
 When there is no plan repository to mount, the launch says why and goes ahead without `/plan`.
@@ -177,6 +177,7 @@ Only TONG is validated, so a broken definition elsewhere does not stop it.
 
 Options go before TONG; everything after it goes to the tong, so `--` is optional.
 ARGS and the working directory are mapped as [Run tongs](tongs/definitions.md#run-tongs) describes, with the workspace being the checkout holding the current directory, or the current directory itself outside a checkout.
+Under a [project](orgs.md#projects) root, tongs that mount `workspace` get `plan/`. In a project workspace they are left out, and the workspace root is no tong layer. Anywhere else under the root but its `plan/` checkout, `run` refuses.
 A workspace tong asks for [approval](tongs/approval.md) as at a launch, and `--no-prompt` refuses an unapproved one instead.
 Secrets are resolved on the host, where your provider CLI can prompt, and delivered as they are to a sidecar ([Secret providers](tongs/secrets.md)).
 
@@ -269,6 +270,7 @@ Path completion needs bash 4 or later; under bash 3.2, the macOS default, path a
 ## Running a harness from a worktree
 
 The `run_*` harness targets ask `bin/workspace` for the workspace root of `WORKSPACE_DIR` and mount it at `/workspace`: git's top level in a checkout or worktree, and `WORKSPACE_DIR` itself outside git and at a clone root.
+At a [project](orgs.md#projects) root of any org, and anywhere under it but its `plan/` checkout, `bin/workspace` refuses, so no session is launched in a project.
 For a linked git worktree they also mount the shared git common directory so git operations keep working inside the container.
 So `oc` works from repo roots, subdirectories, and linked worktrees such as `repo/main` with no extra flags, and the other `run_*` targets from the same places with their usual `WORKSPACE_DIR=$(pwd)`.
 A session launched in a worktree sees that one branch.

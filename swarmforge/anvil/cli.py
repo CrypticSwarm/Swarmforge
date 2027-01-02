@@ -19,6 +19,7 @@ import os
 import signal
 
 from swarmforge import orgs, tongs
+from swarmforge.workspace import WorkspaceError
 
 from .approval import ApprovalDenied, gate_workspace_tongs
 from .docker import DockerCLI, DockerError
@@ -310,7 +311,12 @@ def _launch(opts, anvil_cmd):
     merged = discover_tongs(opts.layer_dirs)
     # Reports exist only for a `plan` that is no repository; git-guard printed them.
     reports = []
-    _, missing, _ = session_repository(opts.workspace, warn=reports.append)
+    try:
+        _, missing, _ = session_repository(opts.workspace, os.environ,
+                                           warn=reports.append)
+    except WorkspaceError as exc:
+        tongs.warn(str(exc))
+        return 1
     merged, left_out = leave_out_unsourced_tongs(merged, missing)
     if missing and (left_out or not reports):
         tongs.warn(missing)
