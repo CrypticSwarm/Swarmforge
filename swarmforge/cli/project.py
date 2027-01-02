@@ -149,7 +149,7 @@ def repo_remove(options):
     org, project = _target(options)
     orgs.check_remove_project_repo(os.environ, org.name, project, options.repo)
     root = org.projects[project].root
-    held = worktrees.workspaces_with_repo(root, options.repo)
+    held = worktrees.project_workspaces(root, [options.repo])
     if held:
         raise orgs.OrgError("%s: workspaces with a worktree of %s: %s"
                             % (root, options.repo, ", ".join(held)))

@@ -22,6 +22,7 @@ from swarmforge import tmux
 from swarmforge import worktrees
 
 from git_fixtures import git
+from org_fixtures import add_workspace, lay_out_project
 from tmux_fixtures import SessionCase
 
 
@@ -75,6 +76,12 @@ class OpeningALayout(SessionCase):
         shutil.rmtree(os.path.join(root, "alpha"))
         tmux.open_session(root)
         self.assertEqual(self.server.window_list(), ["Repo", "Main", "Beta"])
+
+    def test_a_fallback_default_leads_when_the_defaults_directory_is_gone(self):
+        root = self.layout(others=("alpha", "beta", "master"))
+        shutil.rmtree(os.path.join(root, "main"))
+        tmux.open_session(root)
+        self.assertEqual(self.server.window_list()[:2], ["Repo", "Master"])
 
     def test_worktrees_whose_names_collide_each_get_a_window(self):
         root = self.layout(others=("feature/x", "feature-x", "repo"))
@@ -393,6 +400,63 @@ class OrgSessions(SessionCase):
         tmux.open_session(root, default="acme-repo")
         self.assertEqual(list(self.server.sessions), ["repo", "acme-repo"])
         self.assertEqual(self.server.tags("acme-repo")[0], root)
+
+
+class OpeningAProject(SessionCase):
+    """Project shop of repos api and web, laid out at `shop/`."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = self.path("shop")
+        lay_out_project(self.root, {"api": self.origin(name="api"),
+                                    "web": self.origin(name="web")})
+
+    def open(self, root=None, repos=("api", "web")):
+        return tmux.open_project(root or self.root, repos, default="acme-shop", org="acme")
+
+    def test_the_root_comes_first_then_each_workspace_sorted_and_numbered(self):
+        for workspace, repos in (("v2", ["api", "web"]), ("v1", ["web"]),
+                                 ("feature/x", ["api"]), ("feature-x", ["web"])):
+            add_workspace(self.root, workspace, repos)
+        os.symlink(self.root, self.path("link"))
+        self.assertEqual(self.open(self.path("link")).name, "acme-shop")
+        self.assertEqual(self.server.window_list("acme-shop"),
+                         ["Project", "Feature X", "Feature X 2", "V1", "V2"])
+        directories = [self.root] + [os.path.join(self.root, workspace) for workspace in
+                                     ("feature-x", "feature/x", "v1", "v2")]
+        self.assertEqual(self.server.tags("acme-shop"), (self.root, directories))
+        self.assertEqual(self.server.records[0]["options"][tmux.ORG_OPTION], "acme")
+
+    def test_a_workspace_whose_directory_is_gone_or_of_no_repo_given_is_skipped(self):
+        add_workspace(self.root, "v1", ["api"])
+        add_workspace(self.root, "v2", ["api"])
+        add_workspace(self.root, "v3", ["web"])
+        shutil.rmtree(os.path.join(self.root, "v1"))
+        self.open(repos=("api",))
+        self.assertEqual(self.server.window_list("acme-shop"), ["Project", "V2"])
+
+    def test_a_worktree_directly_under_or_outside_the_root_gets_no_window(self):
+        add_workspace(self.root, "v1", ["api"])
+        for branch, path in (("direct", os.path.join(self.root, "feature")),
+                             ("away", self.path("elsewhere", "api"))):
+            git(worktrees.project_git_dir(self.root, "web"), "worktree", "add", "-q",
+                "-b", branch, path, "origin/main")
+        for _ in range(2):
+            self.open()
+        self.assertEqual(self.server.tags("acme-shop"),
+                         (self.root, [self.root, os.path.join(self.root, "v1")]))
+
+    def test_opening_again_adds_only_the_new_workspaces_window(self):
+        add_workspace(self.root, "v1", ["api"])
+        self.open()
+        add_workspace(self.root, "v2", ["web"])
+        self.open()
+        self.assertEqual(self.server.window_list("acme-shop"), ["Project", "V1", "V2"])
+
+    def test_a_missing_root_is_refused_before_tmux_runs(self):
+        with self.assertRaisesRegex(worktrees.LayoutError, "not a directory"):
+            self.open(self.path("missing"))
+        self.assertEqual(self.server.calls, [])
 
 
 class WindowNames(unittest.TestCase):

@@ -57,7 +57,8 @@ With the setting, unregister a worktree whose checkout you deleted by hand with 
 swarmforge tmux open                      # the repo holding the current directory
 swarmforge tmux open ~/code/notes --name notes
 swarmforge tmux open --detach ~/code/notes   # set it up, print the session name
-swarmforge tmux open --org acme           # a session per repo the org lists
+swarmforge tmux open --org acme           # a session per repo the org lists, then per project
+swarmforge tmux open ~/code/acme/storefront   # a project: its root and a window per workspace
 ```
 
 `tmux open` gives a repo one tmux session with a window per worktree, then switches your terminal to it (`switch-client` inside tmux, `attach-session` outside).
@@ -72,8 +73,12 @@ A window is named for its worktree's path under the root, title-cased: `repo/onb
 Running it again only adds windows for worktrees that have none, and never types into an open window; each new window starts in its worktree.
 To add a worktree and its window in one step, use [`swarmforge worktree new`](cli.md#adding-and-closing-worktrees).
 
-`tmux open --org NAME [REPO]...` opens a session for each named repo of the org, or for every one in the file's order, then switches to the first; with `--detach` it prints the session names instead.
-An unknown repo is an error before anything opens, and one whose path is missing, is not a repository, or fails to open is reported and skipped; it never clones.
+A `PATH` anywhere under a [project](orgs.md#projects)'s root, `plan/` and a workspace's repos included, opens the project's session instead, named `<org>-<project>`, such as `acme-storefront`, and tagged with the project root and its org.
+Its first window, `Project`, is the root, followed by one window per workspace, sorted, each named for its path under the root as a worktree's window is.
+A workspace is a directory below the root holding a worktree of any of the project's repos; one whose directory is gone is skipped.
+
+`tmux open --org NAME [REPO | PROJECT]...` opens a session for each named repo or project of the org, or for every repo in the file's order and then every project, then switches to the first; with `--detach` it prints the session names instead.
+An unknown name is an error before anything opens, and one whose path is missing, is not a repository, or fails to open is reported and skipped; it never clones.
 `--name` cannot be combined with `--org`.
 
 ## Launching a harness
@@ -216,6 +221,7 @@ storefront/
 Each `<repo>.git` is made as `clone` makes `repo/.git`: fetched from the `origin` of the checkout ORG lists for that repo, with HEAD at the remote's default branch.
 It shares no objects with that checkout.
 `plan/` is made as `clone` makes it.
+[`tmux open`](cli.md#opening-a-repo-in-tmux) anywhere under `DIR` opens the project's session.
 
 These are refused before anything is made: a `DIR` that exists, a `REPO` whose checkout is missing or has no `origin`, and anything [ORG's file would refuse](orgs.md#projects) with the project in it.
 If a clone fails, `DIR` is removed and the org file is left as it was; it is written last, keeping its comments.
@@ -258,7 +264,7 @@ Some values complete from what is on disk, read at each TAB:
 - `worktree close NAME`: the layout's linked worktrees that `close` takes, less the default branch's.
 - `worktree new NAME`: the layout's local branches that no worktree has checked out and `new` can place; `--from REF`: its local branches, remote-tracking branches and tags, less symbolic refs such as `origin/HEAD`.
 - `--org` and `org show NAME`: the org names, from the org files' names, so an org whose file does not load is still offered.
-- `tmux open --org ORG REPO...`: the repos ORG lists; without `--org`, directories.
+- `tmux open --org ORG NAME...`: the repos ORG lists, then its projects; without `--org`, directories.
 - `org repo remove --org ORG NAME`: the repos ORG lists; without `--org`, which NAME needs, nothing.
 - `project new --org ORG REPO...`: the repos ORG lists.
 - `project repo add|remove`: ORG's projects for `--project`; for `REPO`, the org's repos the project lacks (`add`) or has (`remove`), in the project named or holding the current directory.

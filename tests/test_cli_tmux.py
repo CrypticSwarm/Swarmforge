@@ -22,9 +22,11 @@ from swarmforge import tmux
 from swarmforge import worktrees
 
 from git_fixtures import LayoutCase
+from org_fixtures import add_workspace, write_project
 from tmux_fixtures import FakeServer
 
 OPEN_SESSION = tmux.open_session
+OPEN_PROJECT = tmux.open_project
 
 
 class TmuxCommandCase(LayoutCase):
@@ -52,10 +54,14 @@ class TmuxCommandCase(LayoutCase):
             opened = sum(call[0] == "open" for call in self.calls)
             return tmux.Session("$%d" % opened, name or default or "repo")
 
+        def open_project(root, repos, name=None, org=None, default=None):
+            return open_session(root, name, org, default)
+
         def attach(session_id):
             self.calls.append(("attach", session_id))
 
-        for name, fake in (("open_session", open_session), ("attach", attach)):
+        for name, fake in (("open_session", open_session), ("open_project", open_project),
+                           ("attach", attach)):
             patch = mock.patch.object(tmux, name, fake)
             patch.start()
             self.addCleanup(patch.stop)
@@ -184,7 +190,7 @@ class OrgTests(TmuxCommandCase):
         self.assertEqual(self.main(["tmux", "open", "--org", "acme",
                                     "api", "nope"]), 1)
         self.assertRegex(self.err.getvalue(),
-                         r"acme.yaml: no repo 'nope' \(known: api, web\)\n")
+                         r"acme.yaml: no repo or project 'nope' \(known: api, web\)\n")
         self.assertEqual(self.calls, [])
 
     def test_an_unknown_org_is_an_error(self):
@@ -218,7 +224,7 @@ class OrgTests(TmuxCommandCase):
     def test_nothing_opened_is_exit_1(self):
         self.write_org("gone: %s\n" % self.path("gone"))
         self.assertEqual(self.main(["tmux", "open", "--org", "acme"]), 1)
-        self.assertIn("no repo of org acme opened", self.err.getvalue())
+        self.assertIn("nothing of org acme opened", self.err.getvalue())
         self.assertEqual(self.calls, [])
 
     def test_a_name_with_an_org_is_a_usage_error(self):
@@ -226,6 +232,62 @@ class OrgTests(TmuxCommandCase):
                                     "--name", "x"]), 2)
         self.assertIn("not allowed with", self.err.getvalue())
         self.assertEqual(self.calls, [])
+
+
+class ProjectTests(TmuxCommandCase):
+    """Org acme lists repos api and web and project shop of both, with workspace v1."""
+
+    def setUp(self):
+        super().setUp()
+        self.shop = self.path("shop")
+        write_project(self.path("assets", "orgs"), self.shop,
+                      {name: self.origin(others=(), name=name) for name in ("api", "web")})
+        add_workspace(self.shop, "v1", ("api", "web"))
+
+    def opened(self):
+        return [call[1:] for call in self.calls if call[0] == "open"]
+
+    def test_any_path_under_the_root_opens_the_project_session(self):
+        for path in (self.shop, os.path.join(self.shop, "plan"),
+                     os.path.join(self.shop, "v1", "api")):
+            with self.subTest(path=path):
+                self.calls[:] = []
+                self.assertEqual(self.main(["tmux", "open", "-d", path]), 0)
+                self.assertEqual(self.opened(), [(self.shop, None, "acme-shop", "acme")])
+
+    def test_the_session_holds_the_root_then_each_workspace(self):
+        server = FakeServer()
+        with mock.patch.object(tmux, "open_project", OPEN_PROJECT), \
+                mock.patch.object(tmux, "tmux", server):
+            self.main(["tmux", "open", "-d", os.path.join(self.shop, "v1", "web")])
+        self.assertEqual(server.sessions, {"acme-shop": [
+            ("Project", self.shop), ("V1", os.path.join(self.shop, "v1"))]})
+        self.assertEqual(server.tags("acme-shop")[0], self.shop)
+
+    def test_the_org_opens_a_project_by_name_and_all_repos_before_projects(self):
+        self.main(["tmux", "open", "-d", "--org", "acme", "shop", "web"])
+        self.main(["tmux", "open", "--org", "acme"])
+        self.assertEqual(self.opened(), [
+            (self.shop, None, "acme-shop", "acme"),
+            (self.path("web"), None, "acme-web", "acme"),
+            (self.path("api"), None, "acme-api", "acme"),
+            (self.path("web"), None, "acme-web", "acme"),
+            (self.shop, None, "acme-shop", "acme")])
+        self.assertEqual(self.calls[-1], ("attach", "$3"))
+
+    def test_an_unknown_name_lists_repos_and_projects_before_opening(self):
+        self.assertEqual(self.main(["tmux", "open", "--org", "acme", "shop", "nope"]), 1)
+        self.assertRegex(self.err.getvalue(),
+                         r"acme.yaml: no repo or project 'nope' \(known: api, web, shop\)\n")
+        self.assertEqual(self.calls, [])
+
+    def test_a_project_that_fails_to_open_is_skipped(self):
+        failing = mock.Mock(side_effect=worktrees.LayoutError("shop is not a directory"))
+        with mock.patch.object(tmux, "open_project", failing):
+            self.assertEqual(self.main(["tmux", "open", "-d", "--org", "acme"]), 0)
+        self.assertEqual(self.err.getvalue(),
+                         "swarmforge: skipping shop: shop is not a directory\n")
+        self.assertEqual(self.out.getvalue(), "acme-api\nacme-web\n")
 
 
 if __name__ == "__main__":

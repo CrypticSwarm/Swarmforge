@@ -509,6 +509,18 @@ class BuildProject(LayoutCase):
             self.build(sorted(self.urls.items()))
         self.assertEqual(os.listdir(self.dest), [])
 
+    def test_workspaces_are_the_parents_of_any_named_repos_worktrees(self):
+        self.build(sorted(self.urls.items()))
+        for repo, branch, workspace in (("api", "main", "v1"), ("api", "main", "group/v2"),
+                                        ("web", "trunk", "v1"), ("web", "trunk", "v3")):
+            git(os.path.join(self.dest, repo + ".git"), "worktree", "add", "-q", "-b",
+                "w-" + workspace.replace("/", "-"), os.path.join(self.dest, workspace, repo),
+                "origin/" + branch)
+        shutil.rmtree(self.path("work", "v3"))
+        self.assertEqual(worktrees.project_workspaces(self.dest, ["api", "web", "gone"]),
+                         ["group/v2", "v1", "v3"])
+        self.assertEqual(worktrees.project_workspaces(self.dest, ["web"]), ["v1", "v3"])
+
 
 class OriginUrl(LayoutCase):
     def test_the_url_is_read_as_configured_from_any_checkout(self):

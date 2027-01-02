@@ -257,6 +257,13 @@ class OrgValueTests(DiskCase):
             (["tmux", "open", ""], (DIRECTORIES, [])),
         ])
 
+    def test_tmux_open_offers_the_projects_of_org_after_its_repos(self):
+        os.makedirs(self.path("shop"))
+        self.write("acme.yaml", "repos:\n  api: %s\nprojects:\n  shop:\n    root: %s\n"
+                   "    repos: [api]\n" % (self.api, self.path("shop")))
+        self.words([(["tmux", "open", "--org", "acme", ""], ["api", "shop"]),
+                    (["tmux", "open", "--org=acme", "api", "s"], ["shop"])])
+
     def test_repo_remove_offers_the_repos_of_org_and_without_it_none(self):
         self.chdir(self.api)
         self.words([
