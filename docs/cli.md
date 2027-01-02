@@ -121,6 +121,7 @@ swarmforge worktree close fix-login
 ```
 
 `worktree new NAME` checks out `<root>/NAME` as a worktree of the `clone` or `init` layout holding the current directory, and opens a tmux window for it.
+Under a project root it makes a workspace instead, as [Workspaces in a project](cli.md#workspaces-in-a-project) describes.
 Any other checkout is refused, and so is a NAME that is `plan` or starts with `plan/`.
 NAME is also the branch: a valid branch name of at most 100 characters, using only letters, digits, `.`, `_`, `-` and `/`, with no segment empty or starting with `-` or `.`.
 An existing local branch NAME is checked out; otherwise the branch is created at `--from REF`, by default the repository's default branch.
@@ -129,7 +130,7 @@ The window opens in the repo's session, named and tagged as [`tmux open`](cli.md
 `new` switches to it, or with `-d` prints `SESSION:WINDOW_ID`, the session name and tmux window id such as `repo:@7`, and stays put.
 Without `--harness` the window is a shell.
 With `--harness HARNESS` it runs [`swarmforge launch HARNESS`](cli.md#launching-a-harness) in the worktree, as in [Running a harness from a worktree](cli.md#running-a-harness-from-a-worktree), with `--no-prompt` and `--plan` if given, and stays open once the launch exits.
-If the launch cannot be started, the window `new` opened for it is closed again and the worktree kept, so running `new` again retries.
+If the launch cannot be started, the window `new` opened for it is closed again and the directory kept, so running `new` again retries.
 Running `new` again for a worktree that has a window switches to that window and starts nothing; with `--here` it is refused.
 A worktree without a window gets one, as a new worktree would, `--here` included, if it is on branch NAME; on another branch or a detached HEAD it is refused.
 With `--harness`, a path without a window is refused while an anvil container is there under the name `launch` gives it by default, whether or not the worktree exists, and when docker cannot say whether one is.
@@ -163,6 +164,25 @@ Only the container's default name for each harness is waited for, not one a [`<P
 A container that outlasts the wait, and git's own refusals, stop `close` after the window is closed, and nothing is removed.
 Running `close` again once that container is gone removes the worktree.
 Ignored files are removed with the worktree, even without `--force`.
+`close` takes only a worktree of a `clone` or `init` layout.
+
+### Workspaces in a project
+
+```bash
+cd ~/code/acme/storefront/checkout-v2/web/src
+swarmforge worktree new payments --harness claude   # storefront/payments/api and storefront/payments/web
+```
+
+Anywhere under a [project](orgs.md#projects) root, deep in a workspace's repo included, `worktree new NAME` makes or extends the workspace `<root>/NAME/`, never a worktree of one repo alone.
+NAME follows the rules above, and is also refused when its first segment ends in `.git`, when `<root>/NAME` exists and is not a workspace, and under another org, as [Launching in a project](cli.md#launching-in-a-project) refuses it.
+Each repo the workspace lacks gets a worktree at `<root>/NAME/<repo>` on branch NAME, as above, but with no upstream and by default at `origin/<default>`.
+`--from REF` must be a commit in every repo, checked before anything is made.
+If any repo fails, the worktrees this run added and the branches it created are removed, along with `<root>/NAME/` if this run made it.
+An existing workspace gains a worktree of each repo it lacks, then gets its window as a single repo's worktree does, whatever branch each repo is on.
+It gains no repo while any container docker has, in any state, mounts the workspace or anything in it, as a running session keeps the repos it started with; stop that session first.
+Docker failing to answer refuses as above.
+The window opens in the project's session, `<org>-<project>`, as [`tmux open`](cli.md#opening-a-repo-in-tmux) opens it, and a launch there works on the whole workspace, as [Launching in a project](cli.md#launching-in-a-project) describes.
+`--harness`, the opening message, `--plan`, `--here` and `-d` work as above.
 
 ## Running a tong
 
@@ -221,7 +241,7 @@ storefront/
 Each `<repo>.git` is made as `clone` makes `repo/.git`: fetched from the `origin` of the checkout ORG lists for that repo, with HEAD at the remote's default branch.
 It shares no objects with that checkout.
 `plan/` is made as `clone` makes it.
-[`tmux open`](cli.md#opening-a-repo-in-tmux) anywhere under `DIR` opens the project's session.
+[`tmux open`](cli.md#opening-a-repo-in-tmux) anywhere under `DIR` opens the project's session, and [`worktree new NAME`](cli.md#workspaces-in-a-project) adds a workspace to it.
 
 These are refused before anything is made: a `DIR` that exists, a `REPO` whose checkout is missing or has no `origin`, and anything [ORG's file would refuse](orgs.md#projects) with the project in it.
 If a clone fails, `DIR` is removed and the org file is left as it was; it is written last, keeping its comments.
