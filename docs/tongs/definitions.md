@@ -123,6 +123,8 @@ A tong that declares it mounts the whole workspace, with every repo guarded as t
 A `workspace:ro` mount makes all of these read-only.
 A tong that does not mount `workspace` still starts, and gets `SWARMFORGE_WORKSPACE_HOST_PATH` for its `docker-socket` or `tmux-socket` mount only with `project: true`, as that path is the whole workspace.
 A `run` tong that declares it sees the whole workspace too, so run from `<workspace>/web` it sees `../api`.
+A tong that declares it and mounts `workspace` is told the repos in [`SWARMFORGE_WORKSPACE_REPOS`](../reference/environment.md#inside-the-container), such as `[{"name":"api","path":"/workspace/api"},{"name":"web","path":"/workspace/web"}]`, with each path under its first `workspace` mount.
+The launcher names them from the org file, so a repository the agent creates in the workspace is never among them; a tong learns its repos from this value rather than by walking the mount.
 Outside a project workspace the key changes nothing.
 
 ## Example: a GPU model server

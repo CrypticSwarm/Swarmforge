@@ -28,7 +28,7 @@ import time
 from swarmforge import tongs
 from swarmforge import gitguard
 from swarmforge import harness as harnesses
-from swarmforge.harness.spec import provided
+from swarmforge.harness.spec import WORKSPACE_REPOS_ENV, provided
 from swarmforge.workspace import Kind
 from swarmforge.workspace import resolve as resolve_workspace
 
@@ -57,7 +57,7 @@ def _workspace_git_dir_specs(defn, workspace, warn=None, repos=()):
     read-only too: build_mounts emits the git-dir binds writable (the anvil's
     workspace is writable), and left as-is they would open a write path a
     `workspace:ro` definition never asked for. `repos`, a project workspace's
-    checkouts, are guarded as the anvil's are.
+    `(name, checkout)` pairs, are guarded as the anvil's are.
 
     Empty when the tong does not mount the workspace, no workspace path is
     known, or the workspace is not a git checkout and `repos` is empty. Raises `ValueError` for a
@@ -71,7 +71,7 @@ def _workspace_git_dir_specs(defn, workspace, warn=None, repos=()):
         return []
     specs = gitguard.build_mounts(
         workspace, [destination for destination, _ in placements], warn=warn,
-        repos=repos)
+        repos=tuple(checkout for _, checkout in repos))
     if all(mode == "ro" for _, mode in placements):
         specs = [spec if spec.endswith(":ro") else spec + ":ro" for spec in specs]
     return specs
@@ -92,7 +92,8 @@ def session_source(workspace, env, org=None, warn=None):
     command that adds `plan` when there is none, else naming the `plan` that
     is not a repository of its own. `warn` gets the guard's reports only
     then, so no other workspace hears from it here. `repos` holds a project
-    workspace's repo checkouts, and is empty everywhere else.
+    workspace's repos as the resolver names them, `(name, checkout)`, and is
+    empty everywhere else.
     """
     if not workspace:
         return SessionSource(workspace, None, None, ())
@@ -100,7 +101,7 @@ def session_source(workspace, env, org=None, warn=None):
     resolved = resolve_workspace(workspace, env, org, reports.append)
     if resolved.kind is Kind.PROJECT_WORKSPACE:
         return SessionSource(resolved.root, None, None, tuple(
-            os.path.realpath(path) for _, path, _ in resolved.repos))
+            (name, os.path.realpath(path)) for name, path, _ in resolved.repos))
     return SessionSource(*_repository_source(workspace, resolved, reports, warn), ())
 
 
@@ -138,6 +139,33 @@ def _tong_workspace(defn, session):
     if _needs_project_mode(defn, session.repos):
         return None, ()
     return session.source, session.repos
+
+
+def _workspace_repos_env(repos, place):
+    """`WORKSPACE_REPOS_ENV` naming each `(name, checkout)` of `repos` at `place(checkout)`."""
+    return {WORKSPACE_REPOS_ENV: json.dumps(
+        [{"name": name, "path": place(checkout)} for name, checkout in repos],
+        separators=(",", ":"))}
+
+
+def _tong_repos_env(defn, workspace, repos):
+    """`_workspace_repos_env` under a tong's first `workspace` mount, if it is handed `repos`; else empty."""
+    if not repos or not tongs.mounts_word(defn, tongs.WORKSPACE_MOUNT):
+        return {}
+    return _workspace_repos_env(repos, lambda checkout: _workspace_place(defn, workspace, checkout))
+
+
+def _anvil_repos_env(anvil_cmd, session):
+    """`_workspace_repos_env` under the anvil's start directory, its `-w` or else its workspace mount.
+
+    Empty outside a project workspace.
+    """
+    if not session.repos:
+        return {}
+    # The Makefile mounts the workspace where a tong's lands by default.
+    start = tongs.anvil_option_value(anvil_cmd, "-w") or tongs.DEFAULT_WORKSPACE_MOUNT_TARGET
+    return _workspace_repos_env(
+        session.repos, lambda checkout: _place_under(start, session.source, checkout))
 
 
 def _needs_missing_repository(defn, missing):
@@ -379,7 +407,7 @@ def _start_one_tong(docker, name, defn, *, container, network, alias,
 
     `tmux_server`, `session_handle`, `swarmforge_bin`, `repository_root`,
     `host_user` and `label_flags` pass through to `tongs.tong_run_argv`, and
-    `repos` to `_tong_git_dir_specs`.
+    `repos` to `_tong_git_dir_specs` and `_tong_repos_env`.
 
     Once the argv is assembled, any existing container of the same name is removed
     so a stale or stopped one is replaced cleanly -- but a definition the argv
@@ -390,10 +418,11 @@ def _start_one_tong(docker, name, defn, *, container, network, alias,
     config-hash label) is not reused on the next session despite missing its secret.
     """
     plan = tongs.plan_tong_secrets(defn.get("env"), resolver)
-    plain_env = plan["env"]
     secrets = plan["secrets"]
 
     git_dir_specs = _tong_git_dir_specs(name, defn, workspace, repos)
+    # The line above has already refused a malformed `mounts:` entry.
+    plain_env = dict(plan["env"], **_tong_repos_env(defn, workspace, repos))
 
     def run_argv(**secret_wiring):
         return _tong_argv(
@@ -560,7 +589,8 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
     injected into the anvil argv -- `port` env vars and, for `mcp` tongs, the
     per-harness MCP config -- and the anvil is created, joined to its extra
     networks, and started in the foreground. An `opts.opening_message` file is
-    mounted into it read-only. The per-session network and the `session` tongs
+    mounted into it read-only, and in a project workspace it gets
+    `_anvil_repos_env`. The per-session network and the `session` tongs
     are named for the anvil's `--name` and `opts.launch_id`, and they and the
     anvil are labelled with both (`tongs.session_label_flags`). Once the anvil
     is created, `_sweep_other_launches` collects what other launches of its
@@ -630,6 +660,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
 
     plan = tongs.plan_network(merged, base_network, session_id, opts.launch_id)
     injection = tongs.plan_injection(merged, opts.harness)
+    injection["env"].update(_anvil_repos_env(anvil_cmd, session))
 
     started_sessions = []
     connected_shared = []
@@ -759,25 +790,28 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
                 shutil.rmtree(mcp_dir, ignore_errors=True)
 
 
-def _workspace_workdir(defn, workspace, cwd):
-    """`cwd`'s place under the tong's first `workspace` mount, or None.
+def _place_under(destination, root, host):
+    """Host path `host`'s place under `destination`, where `root` is mounted, or None outside `root`.
 
-    `<workspace>/infra` maps to `<destination>/infra`, symlinks resolved on
-    both sides. None when the tong mounts no workspace or `cwd` lies outside
-    it, so the image's own working directory applies.
+    `<root>/infra` maps to `<destination>/infra`, symlinks resolved on both sides.
     """
-    if not workspace or not cwd:
-        return None
-    placements = tongs.workspace_mount_placements(defn)
-    if not placements:
-        return None
-    root = os.path.realpath(workspace)
-    here = os.path.realpath(cwd)
+    root = os.path.realpath(root)
+    here = os.path.realpath(host)
     if here != root and not gitguard.is_inside(here, root):
         return None
-    destination = placements[0][0]
     relative = os.path.relpath(here, root)
     return destination if relative == os.curdir else posixpath.join(destination, relative)
+
+
+def _workspace_place(defn, workspace, host):
+    """`_place_under` the tong's first `workspace` mount, or None when it mounts none.
+
+    As a working directory, None leaves the image's own to apply.
+    """
+    if not workspace or not host:
+        return None
+    placements = tongs.workspace_mount_placements(defn)
+    return _place_under(placements[0][0], workspace, host) if placements else None
 
 
 def _await_running(docker, container, client_running, poll=0.05):
@@ -810,7 +844,7 @@ def run_tong(name, defn, args, *, docker, resolver, workspace, cwd, volume_scope
     alias: it joins the first of `networks:` at creation and the rest before
     it starts, or docker's default bridge without any. A tong mounting
     `workspace` starts in `cwd`'s place under that mount (see
-    `_workspace_workdir`), which binds what `run_with_tongs` hands a tong,
+    `_workspace_place`), which binds what `run_with_tongs` hands a tong,
     or is refused where `leave_out_unsourced_tongs` would leave it out.
     `resolver` is one `make_secret_resolver` built, cleared once the secret
     payload is rendered.
@@ -841,7 +875,7 @@ def run_tong(name, defn, args, *, docker, resolver, workspace, cwd, volume_scope
     secrets = plan["secrets"]
     git_dir_specs = _tong_git_dir_specs(name, defn, workspace, repos)
     # The line above has already refused a malformed `mounts:` entry.
-    workdir = _workspace_workdir(defn, workspace, cwd)
+    workdir = _workspace_place(defn, workspace, cwd)
     secret_wiring, payload = (
         _secret_wrapper(docker, defn, secrets) if secrets else ({}, None))
     # The payload is all delivery needs; hold no provider output while the tong runs.
@@ -851,7 +885,8 @@ def run_tong(name, defn, args, *, docker, resolver, workspace, cwd, volume_scope
     argv = _tong_argv(
         name, defn,
         container_name=container, network=networks[0] if networks else None,
-        alias=None, env=plan["env"], workspace=workspace,
+        alias=None, env=dict(plan["env"], **_tong_repos_env(defn, workspace, repos)),
+        workspace=workspace,
         extra_mount_specs=git_dir_specs, volume_scope=volume_scope,
         attach="it" if tty else "i", run_launch_id=launch_id, workdir=workdir,
         host_user=host_user, **secret_wiring,

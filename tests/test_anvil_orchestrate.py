@@ -29,7 +29,7 @@ if HERE not in sys.path:
 # `anvil` is already these tests' word for the container the launcher wraps.
 from swarmforge import anvil as launcher
 from swarmforge import tongs
-from swarmforge.harness.spec import OPENING_MESSAGE_FILE_ENV
+from swarmforge.harness.spec import OPENING_MESSAGE_FILE_ENV, WORKSPACE_REPOS_ENV
 
 from anvil_fixtures import ANVIL_ARGV, _merged
 from org_fixtures import OrgCase
@@ -1791,9 +1791,12 @@ def _git(cwd, *args):
 
 
 class _TongMounts:
-    """What a session tong, or with `_run_tool` a run tong, at `self.workspace` starts with."""
+    """What a session tong, or with `_run_tool` a run tong, at `self.workspace` starts with.
 
-    def _started(self, mounts, tmux=None, **extra):
+    `self.anvil_argv` is then the anvil's argv from the last `_started`.
+    """
+
+    def _started(self, mounts, tmux=None, anvil_cmd=ANVIL_ARGV, **extra):
         defn = {
             "lifecycle": "session",
             "image": "git-signing",
@@ -1804,13 +1807,14 @@ class _TongMounts:
         }
         docker = FakeDocker()
         rc = launcher.run_with_tongs(
-            _merged("sign", defn, source=tongs.USER), ANVIL_ARGV,
+            _merged("sign", defn, source=tongs.USER), anvil_cmd,
             _opts(workspace=self.workspace, tmux=tmux),
             docker=docker, check_tmux_dir=_skip_tmux_dir_check,
             sleep=lambda _s: None, monotonic=_Clock(),
         )
         self.assertEqual(rc, 0)
         self.assertEqual(len(docker.run_argvs), 1)
+        self.anvil_argv = docker.anvil_argv
         return docker.run_argvs[0]
 
     def _mounted(self, mounts, **extra):
@@ -1832,6 +1836,16 @@ class _TongMounts:
                  if not part.startswith(hash_label)]
                 for extra in ({"project": True}, {}))
             self.assertEqual(with_key, without, mounts)
+
+    def assert_no_workspace_repos(self):
+        for mounts in (["workspace"], ["docker-socket"]):
+            for extra in ({"project": True}, {}):
+                started = self._started(mounts, **extra)
+                for argv in (started, self.anvil_argv):
+                    self.assertNotIn(WORKSPACE_REPOS_ENV, " ".join(argv))
+        docker = FakeDocker()
+        self._run_tool(docker, self.workspace, project=True)
+        self.assertNotIn(WORKSPACE_REPOS_ENV, " ".join(docker.run_argvs[0]))
 
 
 class WorktreeTongMountTests(_TongMounts, unittest.TestCase):
@@ -1878,6 +1892,7 @@ class WorktreeTongMountTests(_TongMounts, unittest.TestCase):
 
     def test_project_mode_changes_nothing_in_a_checkout(self):
         self.assert_project_mode_changes_nothing()
+        self.assert_no_workspace_repos()
 
 
 BACKFILL = "`mkdir plan && git -C plan init`"
@@ -1913,6 +1928,7 @@ class CloneRootTongMountTests(_TongMounts, OrgCase):
     def test_project_mode_changes_nothing_at_a_clone_root(self):
         _git(self.workspace, "init", "-q", "plan")
         self.assert_project_mode_changes_nothing()
+        self.assert_no_workspace_repos()
 
     def test_without_plan_a_socket_tong_starts_with_no_workspace(self):
         self.assertNotIn(tongs.WORKSPACE_HOST_ENV, " ".join(self._started(["docker-socket"])))
@@ -1985,6 +2001,9 @@ class ProjectTongMountTests(_TongMounts, OrgCase):
         self.assertEqual(launcher.orchestrate.session_source(self.workspace, self.env),
                          (self.plan, None, None, ()))
 
+    def test_at_the_root_nothing_is_told_of_workspace_repos(self):
+        self.assert_no_workspace_repos()
+
     def test_at_a_root_without_plan_the_reason_is_the_backfill(self):
         os.rename(self.plan, self.path("moved"))
         source, missing, _, _ = launcher.orchestrate.session_source(self.workspace, self.env)
@@ -1992,6 +2011,7 @@ class ProjectTongMountTests(_TongMounts, OrgCase):
         self.assertIn(BACKFILL, missing)
 
 
+REPOS_JSON = '[{"name":"api","path":"%s/api"},{"name":"web","path":"%s/web"}]'
 NOT_PROJECT = ("tong '%s' mounts the workspace and does not set 'project: true', so "
                "it is not started in a project workspace")
 
@@ -2011,7 +2031,7 @@ class ProjectWorkspaceTongTests(_TongMounts, OrgCase):
     def test_the_tongs_source_is_the_workspace_root_with_its_repos(self):
         self.assertEqual(launcher.orchestrate.session_source(self.workspace, self.env), (
             self.workspace, None, None,
-            (os.path.join(self.workspace, "api"), os.path.join(self.workspace, "web"))))
+            tuple((name, os.path.join(self.workspace, name)) for name in ("api", "web"))))
 
     def test_a_project_tong_mounts_the_root_and_guards_every_repo(self):
         mounted = self._mounted(["workspace:/src"], project=True)
@@ -2027,6 +2047,40 @@ class ProjectWorkspaceTongTests(_TongMounts, OrgCase):
                 self.assertIn(spec, mounted)
         other = "%s/worktrees/api1" % self.common["api"]
         self.assertIn("%s:%s:ro" % (other, other), mounted)
+
+    def assert_told_repos_under(self, argv, under):
+        value = "%s=%s" % (WORKSPACE_REPOS_ENV, REPOS_JSON % (under, under))
+        self.assertEqual(argv[argv.index(value) - 1], "-e")
+
+    def test_a_project_tong_is_told_its_repos_under_its_first_workspace_mount(self):
+        started = self._started(["workspace:/src", "workspace:/mirror:ro"], project=True)
+        self.assert_told_repos_under(started, "/src")
+
+    def test_the_anvil_is_told_its_repos_under_its_start_directory(self):
+        self._started(["docker-socket"])
+        self.assert_told_repos_under(self.anvil_argv, "/workspace")
+        slug = ANVIL_ARGV[:2] + ["-w", "/repos/acme-shop"] + ANVIL_ARGV[2:]
+        self._started(["docker-socket"], anvil_cmd=slug)
+        self.assert_told_repos_under(self.anvil_argv, "/repos/acme-shop")
+
+    def test_a_run_tong_is_told_its_repos_under_its_workspace_mount(self):
+        docker = FakeDocker()
+        self._run_tool(docker, self.workspace, mounts=["workspace:/code"], project=True)
+        self.assert_told_repos_under(docker.run_argvs[0], "/code")
+
+    def test_the_repos_come_in_the_org_files_order(self):
+        root = self.path("store")
+        self.write_project(root, {"web": self.path("web"), "api": self.path("api")})
+        self.workspace = self.add_workspace(root, "ws", ("api", "web"))
+        docker = FakeDocker()
+        self._run_tool(docker, self.workspace, project=True)
+        self.assertIn('%s=[{"name":"web","path":"/workspace/web"},{"name":"api",'
+                      '"path":"/workspace/api"}]' % WORKSPACE_REPOS_ENV, docker.run_argvs[0])
+
+    def test_a_tong_not_mounting_the_workspace_is_not_told_of_the_repos(self):
+        for extra in ({}, {"project": True}):
+            started = " ".join(self._started(["docker-socket"], **extra))
+            self.assertNotIn(WORKSPACE_REPOS_ENV, started, extra)
 
     def test_a_read_only_project_tong_gets_only_read_only_mounts(self):
         mounted = self._mounted(["workspace:ro"], project=True)

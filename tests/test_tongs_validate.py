@@ -262,7 +262,8 @@ class ValidationTests(unittest.TestCase):
     def test_swarmforge_env_rejected_plain_or_secret(self):
         for env in ({"SWARMFORGE_WORKSPACE_HOST_PATH": "/"},
                     {"SWARMFORGE_WORKSPACE_HOST_PATH": "${secret:op:r}"},
-                    {"SWARMFORGE_TONG_GITHUB_HOST": "evil"}):
+                    {"SWARMFORGE_TONG_GITHUB_HOST": "evil"},
+                    {"SWARMFORGE_WORKSPACE_REPOS": "[]"}):
             name = next(iter(env))
             errors = tongs.validate_tong("t", self._base(mounts=["docker-socket"], env=env))
             self.assertEqual(

@@ -8,6 +8,9 @@ import types
 
 OPENING_MESSAGE_FILE_ENV = "SWARMFORGE_OPENING_MESSAGE_FILE"
 
+# A project workspace's repos as JSON `[{"name", "path"}]`, so none is found by walking the mount.
+WORKSPACE_REPOS_ENV = "SWARMFORGE_WORKSPACE_REPOS"
+
 # Well under Linux's 128 KiB limit on a single argv word.
 OPENING_MESSAGE_MAX_BYTES = 64 * 1024
 
