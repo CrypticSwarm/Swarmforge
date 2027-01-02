@@ -786,18 +786,25 @@ def ensure_present(path, contents, warn):
     return True
 
 
+def is_placeholder(path):
+    """Whether `path` is an empty regular file with no other link, as a workspace root's `.git` must be."""
+    try:
+        status = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    return stat.S_ISREG(status.st_mode) and not status.st_size and status.st_nlink == 1
+
+
 def root_placeholder(workspace, warn):
-    """`<workspace>/.git`, created empty if absent, or None if it cannot be; a GuardError unless it is then an empty regular file with no other link."""
+    """`<workspace>/.git`, created empty if absent, or None if it cannot be; a GuardError unless it then `is_placeholder`."""
     path = os.path.join(workspace, ".git")
     if not mountable(path, warn):
         return None
     if not os.path.lexists(path):
         ensure_present(path, "", warn)
-    try:
-        status = os.lstat(path)
-    except FileNotFoundError:
-        return None
-    if not stat.S_ISREG(status.st_mode) or status.st_size or status.st_nlink != 1:
+    if not is_placeholder(path):
+        if not os.path.lexists(path):
+            return None
         raise GuardError("%s is not an empty file with no other link, so host "
                          "git run at the workspace root could obey it; remove it"
                          % path)

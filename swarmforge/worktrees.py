@@ -295,15 +295,22 @@ def remove_worktree(git_dir, path, force=False):
     git(git_dir, "worktree", "remove", *(["--force"] if force else []), path)
 
 
-def has_changes(path):
+def has_changes(path, git_dir=None):
     """Whether the worktree at `path` has changes or untracked files, in submodules too.
 
     A worktree whose directory is gone has none, as `git worktree remove` sees it.
+    Given its own `git_dir`, git reads that instead of `path`'s `.git`.
     """
     if not os.path.isdir(path):
         return False
-    return bool(git(path, "status", "--porcelain", "--ignore-submodules=none",
+    located = ["--git-dir=" + git_dir, "--work-tree=" + path] if git_dir else []
+    return bool(git(path, *located, "status", "--porcelain", "--ignore-submodules=none",
                     capture=True, quiet=True))
+
+
+def is_registered(git_dir, path):
+    """Whether `git_dir`'s repository has a worktree registered at `path`."""
+    return _registered_at(list_worktrees(git_dir), path) is not None
 
 
 WORKTREE_NAME_LIMIT = 100
@@ -467,19 +474,25 @@ def _claim(dest):
 
 
 def _release(dest, claimed):
-    """Undo a `_claim` whose build failed, back up to `claimed`.
-
-    The parents come off one at a time with `os.rmdir`, which stops at the
-    first one something else has since filled.
-    """
+    """Undo a `_claim` whose build failed, back up to `claimed`, with `_remove_empty_dirs`."""
     shutil.rmtree(dest, ignore_errors=True)
-    path = dest
-    while path != claimed:
-        path = os.path.dirname(path)
+    _remove_empty_dirs(dest, os.path.dirname(claimed))
+
+
+def _remove_empty_dirs(path, stop):
+    """Remove `path` and each parent below its ancestor `stop`, one at a time with `os.rmdir`.
+
+    A missing one counts as removed; the first that cannot go, such as one
+    something else has filled, ends it.
+    """
+    while path != stop:
         try:
             os.rmdir(path)
+        except FileNotFoundError:
+            pass
         except OSError:
             return
+        path = os.path.dirname(path)
 
 
 @contextlib.contextmanager
@@ -575,24 +588,32 @@ def project_worktree_git_dirs(root, directory, repos):
 WorkspacePlace = collections.namedtuple("WorkspacePlace", "path present lacking")
 
 
-def project_workspace_place(root, repos, name):
-    """Where workspace `name` of the project at `root` with `repos` goes, as a WorkspacePlace.
+def _check_workspace_name(root, repos, name):
+    """Refuse, as a LayoutError, a workspace `name` of the project at real path `root` with `repos`.
 
-    That is the real path `<root>/<name>`, the repos holding a worktree there
-    and the ones lacking one, each in `repos`' order. A LayoutError, before
-    anything is made, when `check_worktree_name` refuses `name` for the first
-    repo, when its first segment ends in `.git`, when `_check_place` refuses
-    it with any workspace on the way down, when `<root>/<name>` exists and is
-    no workspace, or when a lacking repo's path there exists or is still
-    registered with its repo.
+    It is refused when `check_worktree_name` refuses it for the first repo,
+    when its first segment ends in `.git`, or when `_check_place` refuses it
+    with any workspace on the way down.
     """
-    root = os.path.realpath(root)
     check_worktree_name(project_git_dir(root, repos[0]), name)
     top = name.split("/")[0]
     if top.endswith(gitguard.REPO_GIT_SUFFIX):
         raise LayoutError("%s is kept for a repo's git dir" % os.path.join(root, top))
     _check_place(root, name, lambda parent: any(
         git_dir for _, git_dir in project_worktree_git_dirs(root, parent, repos)))
+
+
+def project_workspace_place(root, repos, name):
+    """Where workspace `name` of the project at `root` with `repos` goes, as a WorkspacePlace.
+
+    That is the real path `<root>/<name>`, the repos holding a worktree there
+    and the ones lacking one, each in `repos`' order. A LayoutError, before
+    anything is made, when `_check_workspace_name` refuses `name`, when
+    `<root>/<name>` exists and is no workspace, or when a lacking repo's path
+    there exists or is still registered with its repo.
+    """
+    root = os.path.realpath(root)
+    _check_workspace_name(root, repos, name)
     path = os.path.join(root, name)
     found = project_worktree_git_dirs(root, path, repos)
     present = [repo for repo, git_dir in found if git_dir]
@@ -610,6 +631,67 @@ def project_workspace_place(root, repos, name):
                                   worktree, git_dir, shlex.quote(git_dir),
                                   "-f -f " if stale.locked else "", shlex.quote(worktree)))
     return WorkspacePlace(path, present, lacking)
+
+
+def is_emptied_workspace(path):
+    """Whether `path` is a directory holding nothing, or only a `gitguard.is_placeholder` `.git`."""
+    try:
+        entries = os.listdir(path)
+    except OSError:
+        return False
+    return not entries or (entries == [".git"]
+                           and gitguard.is_placeholder(os.path.join(path, ".git")))
+
+
+def project_workspace_worktrees(root, repos, name):
+    """Workspace `name` of the project at `root` with `repos`, to be taken apart.
+
+    That is the real path `<root>/<name>` and, in `repos`' order, each
+    (repo, Worktree, worktree git dir) registered with the repo's git dir at
+    `<path>/<repo>`, the last being `project_worktree_git_dir`'s, or None
+    when the directory is gone. A LayoutError when `_check_workspace_name`
+    refuses `name`, when `<root>/<name>` is a symlink, when a registered
+    worktree's directory is there but `project_worktree_git_dir` does not
+    accept it, or when none is registered and `<root>/<name>` is not
+    `is_emptied_workspace`.
+    """
+    root = os.path.realpath(root)
+    _check_workspace_name(root, repos, name)
+    path = os.path.join(root, name)
+    if os.path.islink(path):
+        raise LayoutError("%s is a symlink, not a workspace" % path)
+    registered = []
+    for repo in repos:
+        git_dir, worktree = project_git_dir(root, repo), os.path.join(path, repo)
+        entry = _registered_at(list_worktrees(git_dir), worktree)
+        if not entry:
+            continue
+        own = project_worktree_git_dir(root, path, repo)
+        if os.path.lexists(worktree) and not own:
+            raise LayoutError("%s is registered with %s but its .git does not point "
+                              "back there" % (worktree, git_dir))
+        registered.append((repo, entry, own))
+    if not registered and not is_emptied_workspace(path):
+        raise LayoutError("%s is not a workspace of the project at %s" % (path, root))
+    return path, registered
+
+
+def tidy_workspace(root, path):
+    """Remove workspace `path` of the project at real path `root` unless it is there and not `is_emptied_workspace`; return whether it is gone.
+
+    Its `.git` goes first, then `_remove_empty_dirs` takes the directory and
+    each parent below `root`. A `.git` that cannot be removed keeps them all.
+    """
+    if os.path.lexists(path) and not is_emptied_workspace(path):
+        return False
+    try:
+        os.unlink(os.path.join(path, ".git"))
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return False
+    _remove_empty_dirs(path, root)
+    return not os.path.lexists(path)
 
 
 def check_start_point(root, repos, ref):

@@ -906,6 +906,22 @@ class AtOrBelow(unittest.TestCase):
                 self.assertIs(gitguard.is_at_or_below(path, root), expected)
 
 
+class Placeholder(GuardCase):
+    def test_only_an_empty_regular_file_with_one_link_is_a_placeholder(self):
+        empty, full, linked, symlink, directory = (
+            os.path.join(self.tmp, name) for name in ("empty", "full", "linked", "symlink", "dir"))
+        for path, text in ((empty, ""), (full, "gitdir: /x\n"), (linked, "")):
+            with open(path, "x") as handle:
+                handle.write(text)
+        os.link(linked, os.path.join(self.tmp, "other"))
+        os.symlink(empty, symlink)
+        os.mkdir(directory)
+        for path, expected in ((empty, True), (full, False), (linked, False), (symlink, False),
+                               (directory, False), (os.path.join(self.tmp, "missing"), False)):
+            with self.subTest(path=path):
+                self.assertIs(gitguard.is_placeholder(path), expected)
+
+
 class BareRootWithSiblingWorktrees(GuardCase):
     """A bare `repo/.git` whose checkouts are linked worktrees beside it.
 
