@@ -118,12 +118,12 @@ That uid may have no writable home in the image, so set `HOME` to a writable pat
 `project: true` declares that the tong serves a project workspace, which holds one worktree of each of the project's repos and is no repository itself.
 It is `true` or `false`, and left out it is `false`.
 
-In a project workspace session, a tong that mounts `workspace` without `project: true` is not started, and the launcher names it, so no tong reads the workspace as a single repository.
+In a project workspace, in a session or under `swarmforge run`, a tong that mounts `workspace` without `project: true` is not started, and the launcher names it, so no tong reads the workspace as a single repository.
 A tong that declares it mounts the whole workspace, with every repo guarded as the anvil's are, as the [git guard](../git-guard.md) describes for a project workspace.
 A `workspace:ro` mount makes all of these read-only.
 A tong that does not mount `workspace` still starts, and gets `SWARMFORGE_WORKSPACE_HOST_PATH` for its `docker-socket` or `tmux-socket` mount only with `project: true`, as that path is the whole workspace.
+A `run` tong that declares it sees the whole workspace too, so run from `<workspace>/web` it sees `../api`.
 Outside a project workspace the key changes nothing.
-A `run` tong that mounts `workspace` is not started in a project workspace.
 
 ## Example: a GPU model server
 
