@@ -1,4 +1,4 @@
-"""Open a repository as one tmux session, with a window per worktree.
+"""Open a repository or a project as one tmux session, with a window per worktree or workspace.
 
 The session belongs to the repository's root (`worktrees.find_repository`),
 so any path inside the repository opens the same session; a new one is named
@@ -9,13 +9,18 @@ Its windows are:
     <default>   the default branch's worktree, when that is not Repo
     ...         every other worktree, in the order git lists them
 
-A worktree's window is named for its path under the root, title-cased, so
-`feature/tmux-tui` opens as `Feature Tmux Tui`; a name already taken gets a
-number. Worktrees whose directory is gone are skipped.
+A project's session belongs to its layout root instead, and its windows are:
+
+    Project     the root
+    ...         every workspace (`worktrees.project_workspaces`), sorted
+
+A worktree's or workspace's window is named for its path under the root,
+title-cased, so `feature/tmux-tui` opens as `Feature Tmux Tui`; a name
+already taken gets a number. Those whose directory is gone are skipped.
 
 Sessions and windows are known by tags, tmux user options: a session's
-`@swarmforge-root` is its repository root and a window's `@swarmforge-path`
-its worktree, so renaming either, or renumbering colliding names, loses
+`@swarmforge-root` is its root and a window's `@swarmforge-path`
+its directory, so renaming either, or renumbering colliding names, loses
 nothing. An untagged session from an older run is matched by name instead,
 and so are its untagged windows; each is tagged once adopted. In a tagged
 session an untagged window is the user's own, and never taken for a worktree.
@@ -26,12 +31,14 @@ never types into a window; each starts in its worktree.
 """
 
 import collections
+import operator
 import os
 import re
 
-from swarmforge import command, worktrees
+from swarmforge import command, gitguard, worktrees
 
 REPO_WINDOW = "Repo"
+PROJECT_WINDOW = "Project"
 
 ROOT_OPTION = "@swarmforge-root"
 PATH_OPTION = "@swarmforge-path"
@@ -101,25 +108,48 @@ def _default_first(entries, root_branch, candidates):
     return entries
 
 
-def plan_windows(path):
-    """The windows for `path`'s repository, Repo first."""
-    repository = worktrees.find_repository(path)
-    main, linked = repository.worktrees[0], repository.worktrees[1:]
-    linked = _default_first(
-        [entry for entry in linked if os.path.isdir(entry.path)], main.branch,
-        worktrees.default_branch_candidates(repository.git_dir))
-    root = repository.root
-    windows = [Window(REPO_WINDOW, root)]
-    taken = {REPO_WINDOW}
-    for entry in linked:
-        base = name = window_name(root, entry.path)
+def _present(entries, directory=os.fspath):
+    """The `entries` whose directory, as `directory` gives it, exists; a planner skips the rest."""
+    return [entry for entry in entries if os.path.isdir(directory(entry))]
+
+
+def _named_windows(first, root, paths):
+    """Window `first` at `root`, then one per path in `paths`, named by `window_name` and numbered once taken."""
+    windows = [Window(first, root)]
+    taken = {first}
+    for path in paths:
+        base = name = window_name(root, path)
         number = 1
         while name in taken:
             number += 1
             name = "%s %d" % (base, number)
         taken.add(name)
-        windows.append(Window(name, entry.path))
+        windows.append(Window(name, path))
     return windows
+
+
+def plan_windows(path):
+    """The windows for `path`'s repository, Repo first."""
+    repository = worktrees.find_repository(path)
+    main, linked = repository.worktrees[0], repository.worktrees[1:]
+    linked = _default_first(_present(linked, operator.attrgetter("path")), main.branch,
+                            worktrees.default_branch_candidates(repository.git_dir))
+    return _named_windows(REPO_WINDOW, repository.root,
+                          [entry.path for entry in linked])
+
+
+def plan_project_windows(root, repos):
+    """The windows for the project at `root` of `repos`, Project first, at its real path.
+
+    Only a workspace strictly below the root gets a window.
+    """
+    if not os.path.isdir(root):
+        raise worktrees.LayoutError("%s is not a directory" % root)
+    root = os.path.realpath(root)
+    paths = [os.path.join(root, workspace)
+             for workspace in worktrees.project_workspaces(root, repos)]
+    return _named_windows(PROJECT_WINDOW, root, _present(
+        [path for path in paths if gitguard.is_inside(path, root)]))
 
 
 def _rows(*args, fields, quiet=False, argv=()):
@@ -255,14 +285,15 @@ def find_repo_session(root, name=None, default=None):
 
 
 def repo_session(windows, name=None, org=None, default=None):
-    """The session for the repository `windows` plans, its windows, and a function that tags it.
+    """The session for the root `windows` plans, its windows, and a function that tags it.
 
-    `windows` is `plan_windows`'s list. The session is found or created,
+    `windows` is `plan_windows`'s or `plan_project_windows`'s list, its
+    first window the root. The session is found or created,
     named `name`, else `default`, else for the root's directory. Unless
     `name` is given, an untagged session named for the root's directory, as
     older runs named every session, is adopted too. An untagged session
     found either way has its untagged windows named as planned adopted. No
-    window but a new session's Repo is opened. Its windows come back as ids
+    window but a new session's first is opened. Its windows come back as ids
     by the path each is tagged with.
 
     The function tags the session with its root, unless it was found by
@@ -275,11 +306,11 @@ def repo_session(windows, name=None, org=None, default=None):
 
     The session found by `find_session` keeps the name it has, and a new one
     has the name tmux stored, which escapes backslashes and control
-    characters; either may not be `name`. A new session starts on its Repo
+    characters; either may not be `name`. A new session starts on its first
     window.
     """
     _check_taggable(windows)
-    root = windows[0].directory
+    first, root = windows[0]
     name, fallback = _session_names(root, name, default)
     session, tagged = find_session(root, name, fallback)
     tagging = [org] if org else []
@@ -289,7 +320,7 @@ def repo_session(windows, name=None, org=None, default=None):
     if session is None:
         _check_words([name])
         session_id, window_id, stored = _new(
-            "new-session", "-s", _literal(name), "-n", REPO_WINDOW,
+            "new-session", "-s", _literal(name), "-n", first,
             "-c", _literal(root),
             fields=("#{session_id}", "#{window_id}", "#{session_name}"))
         session = Session(session_id, stored)
@@ -402,14 +433,23 @@ def move_window(window_id, session_id, window):
 
 
 def open_session(path, name=None, org=None, default=None):
-    """Create or top up the session for `path`'s repository, returning it.
+    """Create or top up the session for `path`'s repository, returning it, as `_open` does."""
+    return _open(plan_windows(path), name, org, default)
 
-    The session is found or created by `repo_session`, then given a window
-    for each worktree with none tagged for it, then tagged. Windows added to
+
+def open_project(root, repos, name=None, org=None, default=None):
+    """Create or top up the session for the project at `root` of `repos`, returning it, as `_open` does."""
+    return _open(plan_project_windows(root, repos), name, org, default)
+
+
+def _open(windows, name, org, default):
+    """Create or top up the session for the planned `windows`, returning it.
+
+    The session is found or created by `repo_session`, then given each
+    window with none tagged for its directory, then tagged. Windows added to
     an existing session do not take focus. Any window `_check_openable`
     refuses is refused before tmux runs.
     """
-    windows = plan_windows(path)
     _check_openable(windows)
     session, opened, tag_session = repo_session(windows, name=name, org=org,
                                                 default=default)
