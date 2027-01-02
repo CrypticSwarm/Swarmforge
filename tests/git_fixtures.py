@@ -73,6 +73,13 @@ class LayoutCase(unittest.TestCase):
     def path(self, *parts):
         return os.path.join(self.tmp, *parts)
 
+    def use_scratch_temp_dir(self):
+        """Point the system temp dir, where the guard leaves worktree registrations, into the scratch dir."""
+        os.makedirs(self.path("tmp"))
+        temp = mock.patch.object(tempfile, "tempdir", self.path("tmp"))
+        temp.start()
+        self.addCleanup(temp.stop)
+
     def chdir(self, path):
         """Work from `path` for the rest of the test."""
         previous = os.getcwd()
