@@ -7,9 +7,9 @@ import math
 import os
 import re
 import sys
-import tempfile
 import tomllib
 
+from swarmforge.atomicfile import replace_file
 
 USAGE = "usage: python3 -m swarmforge.config.merge_toml --build DST [SRC ...]"
 
@@ -116,18 +116,7 @@ def build_file(dst_path, src_paths, *, err=sys.stderr):
     # Refuse to replace a valid destination with output our parser cannot read.
     tomllib.loads(text)
 
-    directory = os.path.dirname(os.path.abspath(dst_path))
-    fd, temporary = tempfile.mkstemp(prefix=".swarmforge-toml-", dir=directory)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        os.replace(temporary, dst_path)
-    except BaseException:
-        try:
-            os.unlink(temporary)
-        except FileNotFoundError:
-            pass
-        raise
+    replace_file(dst_path, text)
     return merged
 
 
