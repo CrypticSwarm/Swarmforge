@@ -339,28 +339,40 @@ def in_plan_slot(name):
     return name.split("/")[0] == gitguard.PLAN
 
 
-def worktree_place(repository, name):
-    """The path `<root>/<name>` for a checked name, and the Worktree registered there or None.
+def _check_place(root, name):
+    """Refuse, as a LayoutError, a `name` under `root` that is `in_plan_slot` or would nest.
 
-    A LayoutError if `name` is `in_plan_slot`, if anything else is at that
-    path, or if anything on the way down from the root is a symlink, not a
-    directory, or holds a `.git`, which would put the worktree inside
-    another checkout.
+    It nests when anything on the way down from `root` is a symlink, not a
+    directory, or holds a `.git`, which would put it inside another checkout.
     """
-    root = repository.root
-    path = os.path.join(root, name)
-    segments = name.split("/")
     if in_plan_slot(name):
         raise LayoutError("%s is kept for the layout's own repository"
                           % os.path.join(root, gitguard.PLAN))
+    segments = name.split("/")
     for depth in range(1, len(segments)):
         parent = os.path.join(root, *segments[:depth])
         if os.path.islink(parent) or os.path.lexists(os.path.join(parent, ".git")) \
                 or (os.path.lexists(parent) and not os.path.isdir(parent)):
             raise LayoutError("%s is a symlink, a checkout or not a directory, "
                               "so %s cannot go inside it" % (parent, name))
-    registered = next((entry for entry in repository.worktrees
-                       if _unresolved(entry.path) == _unresolved(path)), None)
+
+
+def _registered_at(entries, path):
+    """The Worktree among `entries` registered at `path`, or None."""
+    return next((entry for entry in entries
+                 if _unresolved(entry.path) == _unresolved(path)), None)
+
+
+def worktree_place(repository, name):
+    """The path `<root>/<name>` for a checked name, and the Worktree registered there or None.
+
+    A LayoutError if `_check_place` refuses `name` or anything else is at
+    that path.
+    """
+    root = repository.root
+    path = os.path.join(root, name)
+    _check_place(root, name)
+    registered = _registered_at(repository.worktrees, path)
     if os.path.lexists(path) and registered is None:
         raise LayoutError("%s already exists and is not a worktree" % path)
     return path, registered
