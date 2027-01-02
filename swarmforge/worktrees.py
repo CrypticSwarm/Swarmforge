@@ -259,19 +259,20 @@ def make_bare_by_worktree_config(git_dir):
                 raise
 
 
-def add_worktree(git_dir, branch, path, start=None, orphan=False):
+def add_worktree(git_dir, branch, path, start=None, orphan=False, track=True):
     """Check `branch` out at `path` as a linked worktree of `git_dir`.
 
     `orphan` creates the branch unborn. `start` is the commit-ish a new branch
-    is created at, and sets up tracking when it is a remote-tracking ref. With
-    neither, `branch` is one the repository already has. git resolves a
-    relative `path` against its own working directory, not the repository.
+    is created at, and sets up tracking when it is a remote-tracking ref and
+    `track` holds. With neither, `branch` is one the repository already has.
+    git resolves a relative `path` against its own working directory, not the
+    repository.
     """
     args = ["worktree", "add"]
     if orphan:
         args += ["--orphan", "-b", branch, path]
     elif start is not None:
-        args += ["-b", branch, path, start]
+        args += ["-b", branch] + ([] if track else ["--no-track"]) + [path, start]
     else:
         args += [path, branch]
     git(git_dir, *args)
