@@ -22,6 +22,7 @@ SPEC = HarnessSpec(
         "no destination is declared and unified agent definitions are not "
         "delivered to grok"
     ),
+    instructions_file="{home}/.grok/AGENTS.md",
     mcp_fragment=toml_mcp_fragment,
     mcp_delivery=("env", "SWARMFORGE_TONG_MCP_FILE"),
     mcp_merge="toml-managed-block",

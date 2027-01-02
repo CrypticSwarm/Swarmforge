@@ -369,6 +369,7 @@ SPEC = HarnessSpec(
     skills_dest="{config}/skills",
     commands_dest="{config}/commands",
     agents_dest="{config}/agents",
+    instructions_file="{config}/CLAUDE.md",
     mcp_fragment=mcp_fragment,
     mcp_delivery=("flag", "--mcp-config"),
     mcp_merge=Waiver(

@@ -212,7 +212,8 @@ class DescriptorContract(unittest.TestCase):
         fills in: an unresolved "{" survives into a directory name, and a
         relative result lands the assets in the workspace."""
         for name, spec in specs():
-            for field in ("skills_dest", "commands_dest", "agents_dest"):
+            for field in ("skills_dest", "commands_dest", "agents_dest",
+                          "instructions_file"):
                 template = getattr(spec, field)
                 if not provided(template):
                     continue
@@ -227,6 +228,16 @@ class DescriptorContract(unittest.TestCase):
                         os.path.isabs(resolved),
                         "%s.%s resolves relative: %s"
                         % (name, field, resolved))
+
+    def test_the_instructions_file_is_a_markdown_file_or_waived(self):
+        """What is written into it is markdown, so a declaration naming
+        anything else names a file the section does not belong in."""
+        for name, spec in specs():
+            with self.subTest(harness=name):
+                if provided(spec.instructions_file):
+                    self.assertTrue(spec.instructions_file.endswith(".md"))
+                else:
+                    self.assertIsInstance(spec.instructions_file, Waiver)
 
     def test_the_mcp_fragment_is_callable_or_waived(self):
         for name, spec in specs():
