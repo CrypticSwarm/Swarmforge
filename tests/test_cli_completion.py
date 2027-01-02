@@ -215,6 +215,37 @@ class WorktreeValueTests(DiskCase):
                     self.silent(*words)
 
 
+class ProjectWorktreeValueTests(DiskCase):
+    """Org acme's project shop of api and web: workspace v1 has both, v2 only api;
+    api has branches spare and docs, which names a directory under the root,
+    and web has branches solo and plan/notes and tag t1."""
+
+    def setUp(self):
+        super().setUp()
+        self.shop = self.path("shop")
+        self.write_project(self.shop, {name: self.origin(others=(), name=name)
+                                       for name in ("api", "web")})
+        self.add_workspace(self.shop, "v1", ("api", "web"))
+        self.add_workspace(self.shop, "v2", ("api",))
+        os.makedirs(os.path.join(self.shop, "docs"))
+        for branch in ("spare", "docs"):
+            git(os.path.join(self.shop, "api.git"), "branch", branch, "origin/main")
+        for branch in ("solo", "plan/notes"):
+            git(os.path.join(self.shop, "web.git"), "branch", branch, "origin/main")
+        git(os.path.join(self.shop, "web.git"), "tag", "t1", "origin/main")
+
+    def test_new_close_and_from_offer_the_projects_not_the_repo_holding_the_directory(self):
+        for cwd in (self.shop, os.path.join(self.shop, "plan"),
+                    os.path.join(self.shop, "v1", "api")):
+            self.chdir(cwd)
+            with self.subTest(cwd=cwd):
+                self.words([
+                    (["worktree", "close", ""], ["v1", "v2"]),
+                    (["worktree", "new", ""], ["solo", "spare", "v2"]),
+                    (["worktree", "new", "x", "--from", ""], ["v1", "origin/main"]),
+                ])
+
+
 class OrgValueTests(DiskCase):
     """Orgs acme (repos api, web) and corp (repo lib, with an org tong
     layer), and a user and a repo layer of tongs."""

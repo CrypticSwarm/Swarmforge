@@ -189,20 +189,52 @@ def clone_layout(path):
         "`swarmforge clone`" % repository.root)
 
 
-def _unchecked_out_branches(parsed):
-    """A completer of the layout's local branches that no worktree has and `new` can place."""
+def _placeable(name):
+    """Whether `new` can place `name`, as far as the name alone says."""
+    return worktrees.usable_worktree_name(name) and not worktrees.in_plan_slot(name)
+
+
+def _completion_source():
+    """(root, repos, git dirs) a completer reads for the current directory.
+
+    In the project `held_project` finds, they are its root, its repos and
+    each `<root>/<repo>.git`; elsewhere, `clone_layout`'s root, no repos and
+    its git dir. Git never runs in the current directory, where a `.git`
+    may be an agent's.
+    """
+    held = held_project(os.getcwd())
+    if held:
+        root, repos = held
+        return root, repos, [worktrees.project_git_dir(root, repo) for repo in repos]
     repository = clone_layout(os.getcwd())
-    taken = {entry.branch for entry in repository.worktrees}
-    return [branch for branch in worktrees.ref_names(
-                repository.git_dir, "refname:lstrip=2", "refs/heads")
-            if branch not in taken and worktrees.usable_worktree_name(branch)
-            and not worktrees.in_plan_slot(branch)]
+    return repository.root, (), [repository.git_dir]
+
+
+def _unchecked_out_branches(parsed):
+    """A completer of the NAMEs `new` can place, sorted.
+
+    They are the project's workspaces lacking a repo, and the local branches
+    of any git dir `_completion_source` gives that no worktree of any of them
+    has checked out and that name nothing under the root.
+    """
+    root, repos, git_dirs = _completion_source()
+    lacking = {workspace for workspace, present in
+               worktrees.project_workspace_repos(root, repos).items() if len(present) < len(repos)}
+    taken, branches = set(), set()
+    for git_dir in git_dirs:
+        taken.update(entry.branch for entry in worktrees.list_worktrees(git_dir))
+        branches.update(worktrees.ref_names(git_dir, "refname:lstrip=2", "refs/heads"))
+    free = {branch for branch in branches - taken
+            if not os.path.lexists(os.path.join(root, branch))}
+    return sorted(name for name in lacking | free if _placeable(name))
 
 
 def _start_points(parsed):
-    """A completer of the layout's local branches, remote-tracking branches and tags."""
-    return worktrees.ref_names(clone_layout(os.getcwd()).git_dir, "refname:short",
-                               "refs/heads", "refs/remotes", "refs/tags")
+    """A completer of the local branches, remote-tracking branches and tags every git dir `_completion_source` gives has, in the first one's order."""
+    found = [worktrees.ref_names(git_dir, "refname:short", "refs/heads", "refs/remotes",
+                                 "refs/tags") for git_dir in _completion_source()[2]]
+    everywhere = set(found[0]).intersection(*found[1:])
+    return [ref for ref in found[0] if ref in everywhere]
 
 
 def _is_default_worktree(default, name, registered):
@@ -211,7 +243,11 @@ def _is_default_worktree(default, name, registered):
 
 
 def _closable_worktrees(parsed):
-    """A completer of the NAMEs `close` takes: usably named linked worktrees, but the default branch's."""
+    """A completer of the NAMEs `close` takes: usably named linked worktrees, but the default branch's; in a project, its workspaces."""
+    held = held_project(os.getcwd())
+    if held:
+        return [name for name in worktrees.project_workspaces(*held)
+                if worktrees.usable_worktree_name(name)]
     repository = clone_layout(os.getcwd())
     default = worktrees.local_default_branch(repository.git_dir)
     root = os.path.realpath(repository.root)

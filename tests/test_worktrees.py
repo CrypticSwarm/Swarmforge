@@ -523,6 +523,9 @@ class BuildProject(LayoutCase):
         self.assertEqual(worktrees.project_workspaces(self.dest, ["api", "web", "gone"]),
                          ["group/v2", "v1", "v3"])
         self.assertEqual(worktrees.project_workspaces(self.dest, ["web"]), ["v1", "v3"])
+        self.assertEqual(worktrees.project_workspace_repos(self.dest, ["api", "web", "gone"]),
+                         {"v1": {"api", "web"}, "group/v2": {"api"}, "v3": {"web"}})
+        self.assertEqual(worktrees.project_workspace_repos(self.dest, []), {})
 
 
 class ProjectWorkspace(LayoutCase):

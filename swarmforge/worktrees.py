@@ -783,18 +783,24 @@ def clone_into_project(root, name, url):
     return git_dir
 
 
-def project_workspaces(root, names):
-    """The workspaces of the project at `root` with a worktree of any repo in `names`, sorted.
+def project_workspace_repos(root, names):
+    """`{workspace: {repo, ...}}` for the project at `root`, each repo of `names` under the workspaces it has a worktree in.
 
-    Each is a registered worktree's parent directory relative to `root`,
-    whether or not its checkout still exists; a repo without its git dir
-    adds none.
+    A workspace is a registered worktree's parent directory relative to
+    `root`, whether or not its checkout still exists; a repo without its
+    git dir adds none.
     """
     real_root = os.path.realpath(root)
-    found = set()
+    found = collections.defaultdict(set)
     for name in names:
         git_dir = project_git_dir(root, name)
         if os.path.isdir(git_dir):
-            found.update(os.path.relpath(os.path.dirname(os.path.realpath(entry.path)), real_root)
-                         for entry in list_worktrees(git_dir)[1:])
-    return sorted(found)
+            for entry in list_worktrees(git_dir)[1:]:
+                found[os.path.relpath(os.path.dirname(os.path.realpath(entry.path)),
+                                      real_root)].add(name)
+    return dict(found)
+
+
+def project_workspaces(root, names):
+    """The workspaces `project_workspace_repos` finds, sorted."""
+    return sorted(project_workspace_repos(root, names))
