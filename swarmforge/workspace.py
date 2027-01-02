@@ -13,10 +13,11 @@ Prints `launchable(resolve(DIR, os.environ)).root`, which the Makefile mounts at
     root, in a directory of a clone layout that no worktree holds -- the
     directory as given; in a project, its root or workspace, symlinks resolved.
   * `read_only`, whether `root` is mounted read-only, as `gitguard.layout_of`
-    decides, or at a project root.
+    decides, or at a project root, `gitguard.project_layout`.
   * `repository`, the session's writable repository: `root` itself, except at
-    a clone or project root, where it is what `gitguard.plan_repository` gives,
-    and in a project workspace, which has none.
+    a clone root, where it is what `gitguard.plan_repository` gives, at a
+    project root, `gitguard.project_layout`'s, and in a project workspace,
+    which has none.
   * `repos`, a project workspace's repos as (name, path, worktree git dir); else empty.
 
 A clone worktree is any workspace whose common git dir's
@@ -96,8 +97,9 @@ def _in_project(real, root, project, warn):
     """
     parts = os.path.relpath(real, root).split(os.sep)
     if parts == [os.curdir]:
-        return Workspace(Kind.PROJECT_ROOT, root, True,
-                         gitguard.plan_repository(root, None, warn), ())
+        layout = gitguard.project_layout(root, warn)
+        return Workspace(Kind.PROJECT_ROOT, root, layout.view_read_only,
+                         layout.repository, ())
     if parts[0] == gitguard.PLAN:
         if gitguard.plan_repository(root, None, warn):
             return None

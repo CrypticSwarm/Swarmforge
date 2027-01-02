@@ -130,10 +130,7 @@ class WithPlan(CloneRootCase):
     def test_plan_is_writable_with_its_config_and_hooks_read_only(self):
         specs = self.mounts()
         for target in TARGETS:
-            self.assertIn("%s:%s/plan" % (self.plan, target), specs)
-            for name in ("config", "hooks"):
-                self.assertIn("%s/.git/%s:%s/plan/.git/%s:ro"
-                              % (self.plan, name, target, name), specs)
+            self.assert_plan_guarded_at(specs, self.plan, target + "/plan")
 
     def test_plan_gets_the_ordinary_checkout_guard(self):
         plan_targets = [target + "/plan" for target in TARGETS]

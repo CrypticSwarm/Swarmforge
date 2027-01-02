@@ -55,6 +55,9 @@ The guard creates an empty `.git` file there on the host and mounts it read-only
 Git refuses it with `invalid gitfile format` and stops looking, so `git status` at the workspace root fails while each repo, which has its own `.git`, works as usual.
 Anything else already at `<workspace>/.git`, such as a `gitdir:` file, a directory, a symlink, or a hard link to a file the session can write, could still steer host git, so git-guard refuses it and exits non-zero with no mounts until it is removed.
 
+`git-guard --project ROOT` says the workspace belongs to the project at `ROOT`, which no `.git` marks, so only the caller can say so.
+Without `--repo`, `ROOT` is guarded as a clone root is: the view is the whole project, every `<repo>.git` and workspace included, no repository above `ROOT` is read, and `ROOT/plan/` is its repository, also left out when a worktree of a project `<repo>.git` is checked out inside it.
+
 Anywhere else, the rest of the session's own git dirs stays writable, so committing, branching, fetching, and `git worktree add` work as usual.
 Commands that write config do not, by design: `git config --local`, `git remote add`, `git submodule update --init`, and `git sparse-checkout` fail with `could not write config file ...: Device or resource busy`, and hook installers like `pre-commit install` or husky fail on the read-only `.git/hooks`.
 `git worktree repair` and `git worktree move` fail the same way on the read-only registration above, which `status`, `commit` and `worktree list` never write.
@@ -64,3 +67,4 @@ This narrows the git-specific surface; it does not make the workspace a trust bo
 With `MOUNT_PLAN` set, as [`swarmforge launch --plan`](cli.md#launching-a-harness) sets it, a session in a worktree of a `clone` or `init` layout or at its root also gets `repo/plan/` at `/plan`.
 It is mounted read-write with the guard any checkout gets, `.git/config` and `.git/hooks` read-only, and it sits outside every path the workspace is mounted at.
 The guard leaves it out, and says why, when the workspace is not part of a layout, when `plan/` is not a repository of its own, or when a worktree of the layout is checked out inside `plan/`, where the plan's guard would leave that worktree's `.git` pointer writable.
+In a project workspace, `git-guard --plan-at PATH` with `--repo` and `--project ROOT` mounts `ROOT/plan/` at `PATH` the same way, and leaves it out for the same reasons, counting a worktree of any project `<repo>.git`.

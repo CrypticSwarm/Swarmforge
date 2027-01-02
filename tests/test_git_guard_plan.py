@@ -22,7 +22,7 @@ if HERE not in sys.path:
 
 from swarmforge import gitguard
 
-from git_fixtures import LayoutCase, at_or_below, destination, git, source
+from git_fixtures import LayoutCase, at_or_below, destination, git, plan_mounts, source
 
 PLAN_AT = "/plan"
 
@@ -42,12 +42,6 @@ class PlanCase(LayoutCase):
         return gitguard.build_mounts(workspace, list(targets),
                                      warn=self.warnings.append, plan_at=plan_at)
 
-    def assert_plan_guarded_at(self, specs, container):
-        self.assertIn("%s:%s" % (self.plan, container), specs)
-        for name in ("config", "hooks"):
-            self.assertIn("%s/.git/%s:%s/.git/%s:ro"
-                          % (self.plan, name, container, name), specs)
-
     def assert_only_adds_mounts(self, workspace, targets=("/workspace",),
                                 plan_at=PLAN_AT):
         without = gitguard.build_mounts(workspace, list(targets))
@@ -58,12 +52,11 @@ class PlanCase(LayoutCase):
 
 class FromAWorktree(PlanCase):
     def test_plan_is_writable_with_its_config_and_hooks_read_only(self):
-        self.assert_plan_guarded_at(self.mounts(self.worktree), PLAN_AT)
+        self.assert_plan_guarded_at(self.mounts(self.worktree), self.plan, PLAN_AT)
 
     def test_it_gets_the_ordinary_checkout_guard_and_nothing_else(self):
         added = self.assert_only_adds_mounts(self.worktree)
-        self.assertEqual(added, ["%s:%s" % (self.plan, PLAN_AT)]
-                         + gitguard.build_mounts(self.plan, [PLAN_AT]))
+        self.assertEqual(added, plan_mounts(self.plan, [PLAN_AT]))
 
     def test_without_the_option_nothing_reaches_the_plan(self):
         specs = self.mounts(self.worktree, plan_at=None)
@@ -115,7 +108,7 @@ class FromAWorktree(PlanCase):
 
     def test_a_stale_record_inside_the_plan_does_not_refuse(self):
         shutil.rmtree(self.add_nested_worktree())
-        self.assert_plan_guarded_at(self.mounts(self.worktree), PLAN_AT)
+        self.assert_plan_guarded_at(self.mounts(self.worktree), self.plan, PLAN_AT)
         self.assertNotIn("is a worktree checked out in",
                          "\n".join(self.warnings))
 
@@ -143,7 +136,7 @@ class AtTheRoot(PlanCase):
     def test_plan_is_guarded_at_each_path_that_reaches_it(self):
         specs = self.mounts(self.root, self.targets)
         for container in ("/a/plan", "/b/plan", PLAN_AT):
-            self.assert_plan_guarded_at(specs, container)
+            self.assert_plan_guarded_at(specs, self.plan, container)
 
     def test_nothing_but_plan_is_writable(self):
         specs = self.assert_only_adds_mounts(self.root, self.targets)
@@ -197,7 +190,7 @@ class CommandLine(PlanCase):
         self.assertEqual(code, 0)
         self.assertEqual(lines, ["rw"] + gitguard.build_mounts(
             self.worktree, ["/workspace"], plan_at=PLAN_AT))
-        self.assert_plan_guarded_at(lines, PLAN_AT)
+        self.assert_plan_guarded_at(lines, self.plan, PLAN_AT)
 
     def test_a_skipped_plan_is_a_note_not_a_failure(self):
         shutil.rmtree(self.plan)
