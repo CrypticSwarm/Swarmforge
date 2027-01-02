@@ -85,6 +85,11 @@ def runs_as_host_user(defn):
     return isinstance(defn, dict) and defn.get("user") == HOST_USER
 
 
+def declares_project_mode(defn):
+    """True if a definition declares `project: true`, serving every repo of a project workspace."""
+    return isinstance(defn, dict) and defn.get("project") is True
+
+
 def warn(message):
     """Print `message` to stderr through `printable`, since it may quote definition-sourced text."""
     print("tongs: %s" % printable(message), file=sys.stderr)

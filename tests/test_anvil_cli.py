@@ -663,6 +663,33 @@ class CloneRootWithoutPlanLaunchTests(LayoutCase):
             self.assertNotIn("Traceback", err.getvalue())
 
 
+class ProjectWorkspaceLaunchTests(OrgCase):
+    """In a project workspace a tong mounting it starts only if it declares project mode."""
+
+    def test_the_rest_are_left_out_with_a_reason_before_the_orchestrator(self):
+        root = self.path("shop")
+        self.write_project(root, {"api": self.origin(name="api")})
+        workspace = self.add_workspace(root, "ws", ("api",))
+        tongs_dir = self.path("tongs")
+        os.makedirs(tongs_dir)
+        for name, extra in (("plain", ""), ("served", "project: true\n")):
+            with open(os.path.join(tongs_dir, name + ".yaml"), "w") as handle:
+                handle.write("lifecycle: session\nimage: x\ninterface:\n  kind: none\n"
+                             "readiness:\n  mode: none\nmounts:\n  - workspace\n" + extra)
+        seen = []
+        err = io.StringIO()
+        with mock.patch.object(launcher.cli, "run_with_tongs",
+                               side_effect=lambda merged, *a, **k: seen.append(merged) or 0), \
+                contextlib.redirect_stderr(err):
+            rc = launcher.main(["--user-tongs", tongs_dir, "--workspace", workspace,
+                                "--no-prompt", "--"] + ANVIL_ARGV)
+        self.assertEqual(rc, 0)
+        self.assertEqual([sorted(merged) for merged in seen], [["served"]])
+        self.assertEqual(err.getvalue(), (
+            "tongs: tong 'plain' mounts the workspace and does not set 'project: "
+            "true', so it is not started in a project workspace\n"))
+
+
 class UnresolvedWorkspaceLaunchTests(OrgCase):
     def test_a_refused_workspace_stops_the_launch_before_the_orchestrator(self):
         self.write("acme.yaml", "bogus: key\n")

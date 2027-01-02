@@ -15,6 +15,7 @@ so no two anvils share one. `run_tong` runs a `run` tong instead of an anvil:
 one container in the foreground, removed when it exits.
 """
 
+import collections
 import contextlib
 import json
 import os
@@ -38,7 +39,7 @@ from .readiness import explain_unready, wait_ready
 from .secretchan import DELIVERY_TIMEOUT_S, SecretChannel, make_secret_resolver
 
 
-def _workspace_git_dir_specs(defn, workspace, warn=None):
+def _workspace_git_dir_specs(defn, workspace, warn=None, repos=()):
     """Git-dir mounts a workspace-mounting tong needs beyond the workspace bind.
 
     The anvil's workspace bind is always paired with the mounts
@@ -55,10 +56,13 @@ def _workspace_git_dir_specs(defn, workspace, warn=None):
     When every workspace mount is read-only, the extra mounts are forced
     read-only too: build_mounts emits the git-dir binds writable (the anvil's
     workspace is writable), and left as-is they would open a write path a
-    `workspace:ro` definition never asked for. Empty when the tong does not
-    mount the workspace, no workspace path is known, or the workspace is not a
-    git checkout. Raises `ValueError` for a malformed `mounts:` entry, like the
-    argv builder.
+    `workspace:ro` definition never asked for. `repos`, a project workspace's
+    checkouts, are guarded as the anvil's are.
+
+    Empty when the tong does not mount the workspace, no workspace path is
+    known, or the workspace is not a git checkout and `repos` is empty. Raises `ValueError` for a
+    malformed `mounts:` entry, like the argv builder, and `gitguard.GuardError`
+    for a project workspace's root `.git` the guard cannot use.
     """
     if not workspace:
         return []
@@ -66,32 +70,54 @@ def _workspace_git_dir_specs(defn, workspace, warn=None):
     if not placements:
         return []
     specs = gitguard.build_mounts(
-        workspace, [destination for destination, _ in placements], warn=warn)
+        workspace, [destination for destination, _ in placements], warn=warn,
+        repos=repos)
     if all(mode == "ro" for _, mode in placements):
         specs = [spec if spec.endswith(":ro") else spec + ":ro" for spec in specs]
     return specs
 
 
-def session_repository(workspace, env, org=None, warn=None):
-    """`(source, missing, root)` for the tongs of a session at `workspace`.
+SessionSource = collections.namedtuple("SessionSource", "source missing root repos")
+
+
+def session_source(workspace, env, org=None, warn=None):
+    """`SessionSource(source, missing, root, repos)` for the tongs of a session at `workspace`.
 
     `source` is the host directory a tong's `workspace` mount binds:
     `workspace` itself anywhere but a clone or project root, and there the repository
-    `swarmforge.workspace.resolve` gives with `env` and `org`. `root` is None, or at a clone root
+    `swarmforge.workspace.resolve` gives with `env` and `org`; in a project
+    workspace, its root. `root` is None, or at a clone root
     the layout's root with its symlinks resolved. `missing` is None, or at a
     clone or project root with no repository, why no tong can mount one: with the
     command that adds `plan` when there is none, else naming the `plan` that
     is not a repository of its own. `warn` gets the guard's reports only
-    then, so no other workspace hears from it here. In a project workspace,
-    `missing` names it.
+    then, so no other workspace hears from it here. `repos` holds a project
+    workspace's repo checkouts, and is empty everywhere else.
     """
     if not workspace:
-        return workspace, None, None
+        return SessionSource(workspace, None, None, ())
     reports = []
     resolved = resolve_workspace(workspace, env, org, reports.append)
     if resolved.kind is Kind.PROJECT_WORKSPACE:
-        return None, ("%s is a project workspace, so no tong can mount the "
-                      "workspace" % resolved.root), None
+        return SessionSource(resolved.root, None, None, tuple(
+            os.path.realpath(path) for _, path, _ in resolved.repos))
+    return SessionSource(*_repository_source(workspace, resolved, reports, warn), ())
+
+
+def session_repository(workspace, env, org=None, warn=None):
+    """`session_source`'s `(source, missing, root)`, for a `run` tong.
+
+    No `run` tong mounts a project workspace, so there `missing` says so.
+    """
+    session = session_source(workspace, env, org, warn)
+    if session.repos:
+        return None, ("%s is a project workspace, where no run tong can mount "
+                      "the workspace" % session.source), None
+    return session[:3]
+
+
+def _repository_source(workspace, resolved, reports, warn):
+    """`session_source`'s `(source, missing, root)` anywhere but a project workspace."""
     if not resolved.read_only:
         return workspace, None, None
     root = os.path.realpath(resolved.root)
@@ -110,14 +136,32 @@ def session_repository(workspace, env, org=None, warn=None):
         % (root, gitguard.PLAN, gitguard.PLAN, gitguard.PLAN)), clone_root
 
 
+def _needs_project_mode(defn, repos):
+    """Whether `repos` are a project workspace's and `defn` does not declare project mode.
+
+    Such a tong is handed no workspace path, and one that mounts the
+    workspace is left out, so none reads the workspace as one repository.
+    """
+    return bool(repos) and not tongs.declares_project_mode(defn)
+
+
+def _tong_workspace(defn, session):
+    """`(workspace, repos)` a tong of `session` is handed."""
+    if _needs_project_mode(defn, session.repos):
+        return None, ()
+    return session.source, session.repos
+
+
 def _needs_missing_repository(defn, missing):
     """Whether `defn` mounts the workspace that `missing` says has no repository."""
     return bool(missing) and tongs.mounts_word(defn, tongs.WORKSPACE_MOUNT)
 
 
-def leave_out_unsourced_tongs(merged, missing):
+def leave_out_unsourced_tongs(merged, missing, repos=()):
     """`(startable, reasons)`: `merged` less each tong mounting a workspace `missing` rules out.
 
+    With a project workspace's `repos`, it also leaves out each tong that
+    mounts the workspace without project mode.
     Callers run it before the approval gate, so nothing that will not start
     is put up for approval. An invalid tong is kept, for validation to
     refuse in its own words.
@@ -125,9 +169,14 @@ def leave_out_unsourced_tongs(merged, missing):
     startable, reasons = {}, []
     for name in sorted(merged):
         defn = merged[name]["definition"]
-        if missing and not tongs.validate_tong(name, defn) \
-                and _needs_missing_repository(defn, missing):
+        if (missing or repos) and tongs.validate_tong(name, defn):
+            startable[name] = merged[name]
+        elif _needs_missing_repository(defn, missing):
             reasons.append("tong '%s' mounts the workspace, so it is not started" % name)
+        elif tongs.mounts_word(defn, tongs.WORKSPACE_MOUNT) \
+                and _needs_project_mode(defn, repos):
+            reasons.append("tong '%s' mounts the workspace and does not set 'project: "
+                           "true', so it is not started in a project workspace" % name)
         else:
             startable[name] = merged[name]
     return startable, reasons
@@ -256,13 +305,14 @@ def ensure_mcp_harness_supported(merged, harness):
     )
 
 
-def _tong_git_dir_specs(name, defn, workspace):
+def _tong_git_dir_specs(name, defn, workspace, repos=()):
     """`_workspace_git_dir_specs` for tong `name`, warning and refusing under its name."""
     try:
         return _workspace_git_dir_specs(
             defn, workspace,
-            warn=lambda message: tongs.warn("tong '%s': %s" % (name, message)))
-    except ValueError as exc:
+            warn=lambda message: tongs.warn("tong '%s': %s" % (name, message)),
+            repos=repos)
+    except (ValueError, gitguard.GuardError) as exc:
         raise OrchestrationError("tong '%s': %s" % (name, exc))
 
 
@@ -317,7 +367,7 @@ def _secret_wrapper(docker, defn, secrets):
 def _start_one_tong(docker, name, defn, *, container, network, alias,
                     resolver, workspace, label_hash, make_channel, volume_scope,
                     tmux_server=None, session_handle=None, swarmforge_bin=None,
-                    repository_root=None, host_user=None, label_flags=()):
+                    repository_root=None, host_user=None, label_flags=(), repos=()):
     """Start one tong container detached, delivering any secret env over a FIFO.
 
     Resolves the definition's secret references through `resolver` and splits the
@@ -333,7 +383,8 @@ def _start_one_tong(docker, name, defn, *, container, network, alias,
     buffer -- never `-e`, argv, or disk.
 
     `tmux_server`, `session_handle`, `swarmforge_bin`, `repository_root`,
-    `host_user` and `label_flags` pass through to `tongs.tong_run_argv`.
+    `host_user` and `label_flags` pass through to `tongs.tong_run_argv`, and
+    `repos` to `_tong_git_dir_specs`.
 
     Once the argv is assembled, any existing container of the same name is removed
     so a stale or stopped one is replaced cleanly -- but a definition the argv
@@ -347,7 +398,7 @@ def _start_one_tong(docker, name, defn, *, container, network, alias,
     plain_env = plan["env"]
     secrets = plan["secrets"]
 
-    git_dir_specs = _tong_git_dir_specs(name, defn, workspace)
+    git_dir_specs = _tong_git_dir_specs(name, defn, workspace, repos)
 
     def run_argv(**secret_wiring):
         return _tong_argv(
@@ -496,7 +547,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
     `merged` is the anvil's tongs, run tongs already left out, and may be empty;
     unsupported tongs are refused before this runs, and so are those
     `leave_out_unsourced_tongs` drops. A tong's `workspace` mount binds
-    `session_repository`'s source.
+    what `_tong_workspace` hands it from `session_source`.
 
     Each tong's secret references are resolved through the provider CLIs in
     `providers` (the user-layer table) and delivered as env over the tong's
@@ -542,7 +593,8 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
     `SecretResolutionError` if a secret reference cannot be resolved.
     """
     ensure_mcp_harness_supported(merged, opts.harness)
-    tong_workspace, _, clone_root = session_repository(opts.workspace, os.environ)
+    session = session_source(opts.workspace, os.environ)
+    clone_root = session.root
     resolver = make_secret_resolver(providers or {})
     base_network = tongs.anvil_option_value(anvil_cmd, "--network")
     session_id = tongs.anvil_option_value(anvil_cmd, "--name")
@@ -603,6 +655,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
         for name in sorted(merged):
             defn = merged[name]["definition"]
             alias = tongs.canonical_alias(name, defn)
+            tong_workspace, repos = _tong_workspace(defn, session)
             if defn.get("lifecycle") == "session":
                 container = tongs.session_container_name(session_id, name, opts.launch_id)
                 started_sessions.append(container)
@@ -615,7 +668,7 @@ def run_with_tongs(merged, anvil_cmd, opts, *, docker, providers=None,
                     tmux_server=tmux_server, session_handle=session_id,
                     swarmforge_bin=opts.swarmforge_bin,
                     repository_root=clone_root, host_user=host_user,
-                    label_flags=session_labels,
+                    label_flags=session_labels, repos=repos,
                 )
                 probe_network = plan["network"]
             else:

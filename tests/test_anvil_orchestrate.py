@@ -1738,7 +1738,7 @@ class WorkspaceGitDirSpecTests(unittest.TestCase):
         with mock.patch.object(launcher.orchestrate.gitguard, "build_mounts",
                                return_value=[]) as guard:
             launcher.orchestrate._workspace_git_dir_specs(defn, "/ws")
-        guard.assert_called_once_with("/ws", ["/a", "/b"], warn=None)
+        guard.assert_called_once_with("/ws", ["/a", "/b"], warn=None, repos=())
 
     def test_read_write_workspace_keeps_guard_modes(self):
         defn = {"mounts": ["workspace"]}
@@ -1793,13 +1793,14 @@ def _git(cwd, *args):
 class _TongMounts:
     """The `-v` values a session tong mounting `self.workspace` starts with."""
 
-    def _started(self, mounts, tmux=None):
+    def _started(self, mounts, tmux=None, **extra):
         defn = {
             "lifecycle": "session",
             "image": "git-signing",
             "mounts": mounts,
             "interface": {"kind": "none"},
             "readiness": {"mode": "none"},
+            **extra,
         }
         docker = FakeDocker()
         rc = launcher.run_with_tongs(
@@ -1812,9 +1813,18 @@ class _TongMounts:
         self.assertEqual(len(docker.run_argvs), 1)
         return docker.run_argvs[0]
 
-    def _mounted(self, mounts):
-        started = self._started(mounts)
+    def _mounted(self, mounts, **extra):
+        started = self._started(mounts, **extra)
         return [started[i + 1] for i, part in enumerate(started) if part == "-v"]
+
+    def assert_project_mode_changes_nothing(self):
+        hash_label = tongs.LABEL_CONFIG_HASH + "="
+        for mounts in (["workspace:/src"], ["workspace:ro"], ["docker-socket"]):
+            with_key, without = (
+                [part for part in self._started(mounts, **extra)
+                 if not part.startswith(hash_label)]
+                for extra in ({"project": True}, {}))
+            self.assertEqual(with_key, without, mounts)
 
 
 class WorktreeTongMountTests(_TongMounts, unittest.TestCase):
@@ -1859,6 +1869,9 @@ class WorktreeTongMountTests(_TongMounts, unittest.TestCase):
         self.assertIn("%s=%s" % (tongs.WORKSPACE_HOST_ENV, self.worktree), started)
         self.assertNotIn(tongs.REPOSITORY_HOST_ENV, " ".join(started))
 
+    def test_project_mode_changes_nothing_in_a_checkout(self):
+        self.assert_project_mode_changes_nothing()
+
 
 BACKFILL = "`mkdir plan && git -C plan init`"
 
@@ -1889,6 +1902,10 @@ class CloneRootTongMountTests(_TongMounts, OrgCase):
         _git(self.workspace, "init", "-q", "plan")
         self.assertIn("%s=%s" % (tongs.WORKSPACE_HOST_ENV, self.plan),
                       self._started(["docker-socket"]))
+
+    def test_project_mode_changes_nothing_at_a_clone_root(self):
+        _git(self.workspace, "init", "-q", "plan")
+        self.assert_project_mode_changes_nothing()
 
     def test_without_plan_a_socket_tong_starts_with_no_workspace(self):
         self.assertNotIn(tongs.WORKSPACE_HOST_ENV, " ".join(self._started(["docker-socket"])))
@@ -1954,7 +1971,7 @@ class CloneRootTongMountTests(_TongMounts, OrgCase):
 
 
 class ProjectTongMountTests(_TongMounts, OrgCase):
-    """In a project a tong's `workspace` is `plan` at the root, and nothing in a workspace."""
+    """At a project root a tong's `workspace` is `plan`."""
 
     def setUp(self):
         super().setUp()
@@ -1973,10 +1990,86 @@ class ProjectTongMountTests(_TongMounts, OrgCase):
         self.assertIsNone(source)
         self.assertIn(BACKFILL, missing)
 
-    def test_in_a_workspace_tongs_mounting_it_are_left_out(self):
-        ws = self.add_workspace(self.workspace, "ws", ("api",))
-        self.assertEqual(launcher.orchestrate.session_repository(ws, self.env), (
-            None, "%s is a project workspace, so no tong can mount the workspace" % ws, None))
+
+NOT_PROJECT = ("tong '%s' mounts the workspace and does not set 'project: true', so "
+               "it is not started in a project workspace")
+
+
+class ProjectWorkspaceTongTests(_TongMounts, OrgCase):
+    """In a project workspace only a tong declaring project mode mounts it, with every repo guarded."""
+
+    def setUp(self):
+        super().setUp()
+        root = self.path("shop")
+        self.write_project(root, {"api": self.origin(name="api"),
+                                  "web": self.origin(name="web")})
+        self.workspace = self.add_workspace(root, "ws", ("api", "web"))
+        self.add_workspace(root, "other", ("api",))
+        self.common = {name: os.path.join(root, name + ".git") for name in ("api", "web")}
+
+    def test_the_tongs_source_is_the_workspace_root_with_its_repos(self):
+        self.assertEqual(launcher.orchestrate.session_source(self.workspace, self.env), (
+            self.workspace, None, None,
+            (os.path.join(self.workspace, "api"), os.path.join(self.workspace, "web"))))
+
+    def test_a_project_tong_mounts_the_root_and_guards_every_repo(self):
+        mounted = self._mounted(["workspace:/src"], project=True)
+        self.assertEqual(mounted[:2], ["%s:/src" % self.workspace,
+                                       "%s/.git:/src/.git:ro" % self.workspace])
+        for name, common in self.common.items():
+            for spec in ("%s:%s" % (common, common),
+                         "%s/config:%s/config:ro" % (common, common),
+                         "%s/hooks:%s/hooks:ro" % (common, common),
+                         "%s/worktrees/%s:%s/worktrees/%s" % (common, name, common, name),
+                         "%s/%s:/src/%s" % (self.workspace, name, name),
+                         "%s/%s/.git:/src/%s/.git:ro" % (self.workspace, name, name)):
+                self.assertIn(spec, mounted)
+        other = "%s/worktrees/api1" % self.common["api"]
+        self.assertIn("%s:%s:ro" % (other, other), mounted)
+
+    def test_a_read_only_project_tong_gets_only_read_only_mounts(self):
+        mounted = self._mounted(["workspace:ro"], project=True)
+        self.assertIn("%s:/workspace:ro" % self.workspace, mounted)
+        self.assertIn("%s/api/.git:/workspace/api/.git:ro" % self.workspace, mounted)
+        self.assertEqual([spec for spec in mounted if not spec.endswith(":ro")], [])
+
+    def test_only_a_tong_declaring_project_mode_is_handed_the_workspace(self):
+        with self.assertRaisesRegex(launcher.OrchestrationError, "no workspace path"):
+            self._started(["workspace"])
+        self.assertNotIn(tongs.WORKSPACE_HOST_ENV,
+                         " ".join(self._started(["docker-socket"])))
+        self.assertIn("%s=%s" % (tongs.WORKSPACE_HOST_ENV, self.workspace),
+                      self._started(["docker-socket"], project=True))
+
+    def test_only_tongs_mounting_it_without_project_mode_are_left_out(self):
+        base = {"lifecycle": "session", "image": "x", "interface": {"kind": "none"},
+                "readiness": {"mode": "none"}}
+        merged = {name: {"definition": dict(base, **extra), "source": tongs.USER}
+                  for name, extra in (
+                      ("plain", {"mounts": ["workspace"]}),
+                      ("off", {"mounts": ["workspace:ro"], "project": False}),
+                      ("served", {"mounts": ["workspace"], "project": True}),
+                      ("socket", {"mounts": ["docker-socket"]}),
+                      ("bad", {"mounts": ["workspace"], "project": "yes"}))}
+        startable, reasons = launcher.leave_out_unsourced_tongs(
+            merged, None, ("/ws/api",))
+        self.assertEqual(sorted(startable), ["bad", "served", "socket"])
+        self.assertEqual(reasons, [NOT_PROJECT % "off", NOT_PROJECT % "plain"])
+        self.assertEqual(launcher.leave_out_unsourced_tongs(merged, None), (merged, []))
+
+    def test_no_run_tong_mounts_it_even_in_project_mode(self):
+        refusal = ("%s is a project workspace, where no run tong can mount the "
+                   "workspace" % self.workspace)
+        self.assertEqual(launcher.orchestrate.session_repository(self.workspace, self.env),
+                         (None, refusal, None))
+        with self.assertRaises(launcher.OrchestrationError) as caught:
+            launcher.run_tong(
+                "tool", dict(RUN_TOOL, mounts=["workspace"], project=True), [],
+                docker=FakeDocker(), resolver=launcher.make_secret_resolver({}),
+                workspace=self.workspace, cwd=self.workspace, volume_scope=None,
+                tty=False, launch_id="ab12")
+        self.assertEqual(str(caught.exception),
+                         "tong 'tool' mounts the workspace, so it is not started: " + refusal)
 
 
 RUN_TOOL = {"lifecycle": "run", "image": "tool", "entrypoint": ["/bin/tool"],

@@ -30,6 +30,13 @@ class RunTongTests(unittest.TestCase):
             self.assertFalse(tongs.is_run_tong(defn), defn)
 
 
+class ProjectModeTests(unittest.TestCase):
+    def test_only_project_true_declares_project_mode(self):
+        self.assertTrue(tongs.declares_project_mode({"project": True}))
+        for defn in ({}, {"project": False}, {"project": 1}, {"project": "true"}, None):
+            self.assertFalse(tongs.declares_project_mode(defn), defn)
+
+
 class PrintableTests(unittest.TestCase):
     def test_controls_and_invisible_characters_become_escapes(self):
         self.assertEqual(

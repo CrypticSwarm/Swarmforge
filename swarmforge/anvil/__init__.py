@@ -162,6 +162,7 @@ from .orchestrate import (
     run_tong,
     run_with_tongs,
     session_repository,
+    session_source,
     unsupported_tong_reasons,
 )
 from .readiness import explain_unready, wait_ready
@@ -209,6 +210,7 @@ __all__ = [
     "run_tong",
     "run_with_tongs",
     "session_repository",
+    "session_source",
     "unsupported_tong_reasons",
     "explain_unready",
     "wait_ready",
