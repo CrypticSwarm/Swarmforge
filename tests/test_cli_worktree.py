@@ -34,12 +34,19 @@ BUFFER = "swarmforge-message-T0k_en-1"
 
 
 class FakeDocker:
-    """Docker holding each container named in `polls` for that many checks, or raising `error`."""
+    """Docker holding each container named in `polls` for that many checks, and `mounts`, or raising `error`."""
 
     def __init__(self, polls=None, error=None):
         self.polls = dict(polls or {})
         self.error = error
         self.asked = []
+        self.mounts = {}
+
+    def mount_sources(self):
+        self.asked.append(self.mount_sources)
+        if self.error:
+            raise self.error
+        return self.mounts
 
     def container_exists(self, name):
         self.asked.append(name)
@@ -560,7 +567,7 @@ class RunningTwiceTests(WorktreeCommandCase):
         with mock.patch.object(tmux, "respawn_window", failing):
             self.assertEqual(self.new("feature/x", "--harness", "claude"), 1)
         self.assertIn("respawn failed; the window opened for %s was closed, and the "
-                      "worktree kept" % feature, self.err.getvalue())
+                      "directory kept" % feature, self.err.getvalue())
         self.assertEqual(self.server.tags(), (None, [self.root]))
         self.assertEqual(self.attached, [])
         self.assertEqual(git(feature, "branch", "--show-current"), "feature/x")
@@ -578,7 +585,7 @@ class RunningTwiceTests(WorktreeCommandCase):
                 mock.patch.object(tmux, "kill_window", kill):
             self.assertEqual(self.new("feature/x", "--harness", "claude"), 1)
         self.assertIn("respawn failed; the window opened for %s could not be closed "
-                      "(kill failed), and the worktree kept" % feature, self.err.getvalue())
+                      "(kill failed), and the directory kept" % feature, self.err.getvalue())
         self.assertTrue(os.path.isdir(feature))
 
 
@@ -745,6 +752,149 @@ class HereTests(WorktreeCommandCase):
         self.assertIn("could not run %s" % os.path.join(CHECKOUT, "bin", "swarmforge"),
                       self.err.getvalue())
         self.assertEqual(os.listdir(anvil.opening_message_dir()), [])
+
+
+class ProjectTests(WorktreeCommandCase):
+    """Org acme's project shop of repos api and web at `shop/`, run from its root."""
+
+    def setUp(self):
+        super().setUp()
+        private_tempdir(self)
+        self.shop = self.path("shop")
+        self.write_project(self.shop, {name: self.origin(others=(), name=name)
+                                       for name in ("api", "web")})
+        self.chdir(self.shop)
+
+    def workspace(self, name):
+        return os.path.join(self.shop, name)
+
+    def branch_of(self, workspace, repo):
+        return git(os.path.join(workspace, repo), "branch", "--show-current")
+
+    def test_a_new_workspace_from_the_root_or_plan_opens_in_the_project_session(self):
+        for cwd, name in ((self.shop, "v1"), (os.path.join(self.shop, "plan"), "v2")):
+            with self.subTest(cwd=cwd):
+                self.chdir(cwd)
+                self.assertEqual(self.new(name, "-d"), 0, self.err.getvalue())
+                for repo in ("api", "web"):
+                    self.assertEqual(self.branch_of(self.workspace(name), repo), name)
+        v1, v2 = self.workspace("v1"), self.workspace("v2")
+        self.assertEqual(self.server.sessions, {"acme-shop": [
+            ("Project", self.shop), ("V1", v1), ("V2", v2)]})
+        self.assertEqual(self.server.tags("acme-shop"), (self.shop, [self.shop, v1, v2]))
+        record, _ = self.window(v2)
+        self.assertEqual(record["options"][tmux.ORG_OPTION], "acme")
+        self.assertEqual(self.out.getvalue().splitlines()[-1],
+                         self.target(v2, "session_name"))
+
+    def test_deep_in_a_workspaces_repo_it_makes_a_workspace_not_a_worktree_of_that_repo(self):
+        deep = os.path.join(self.add_workspace(self.shop, "v1", ("api", "web")), "web", "src")
+        os.makedirs(deep)
+        self.chdir(deep)
+        self.assertEqual(self.new("v2", "-d"), 0, self.err.getvalue())
+        self.assertEqual(sorted(os.listdir(self.workspace("v2"))), ["api", "web"])
+        self.assertFalse(os.path.exists(os.path.join(deep, "v2")))
+        self.assertEqual(git(self.workspace("v2"), "-C", "web", "rev-parse", "HEAD"),
+                         git(self.path("web"), "rev-parse", "main"))
+
+    def test_an_existing_workspace_gains_the_repo_it_lacks_and_a_window_whatever_its_branch(self):
+        v1 = self.add_workspace(self.shop, "v1", ("api",))
+        git(os.path.join(v1, "api"), "switch", "-q", "-c", "other")
+        self.assertEqual(self.new("v1", "-d"), 0, self.err.getvalue())
+        self.assertEqual((self.branch_of(v1, "api"), self.branch_of(v1, "web")), ("other", "v1"))
+        self.window(v1)
+
+    def test_a_workspace_with_a_window_gains_a_lacking_repo_then_is_switched_to(self):
+        v1 = self.workspace("v1")
+        self.new("v1", "--harness", "claude")
+        git(self.shop, "-C", "web.git", "worktree", "remove", os.path.join(v1, "web"))
+        self.assertEqual(self.new("v1", "--harness", "claude", "-m", "hi"), 0)
+        self.assertIn("%s already has a window, so the opening message was not delivered"
+                      % v1, self.err.getvalue())
+        self.assertEqual(self.branch_of(v1, "web"), "v1")
+        self.assertEqual((len(self.called("new-window")), len(self.called("respawn-window"))),
+                         (1, 1))
+        self.assertEqual(self.attached, [self.target(v1)] * 2)
+        self.assertEqual(self.docker.asked[len(harness.names()):], [self.docker.mount_sources])
+
+    def test_a_workspace_any_container_mounts_gains_no_repo_and_the_copy_is_discarded(self):
+        v1 = self.workspace("v1")
+        self.new("v1", "--harness", "claude")
+        git(self.shop, "-C", "web.git", "worktree", "remove", os.path.join(v1, "web"))
+        self.docker.mounts = {"claude-api": ["/home", os.path.join(v1, "api")],
+                              "root": [self.shop], "v10": [v1 + "0"], "tmpfs": [""]}
+        self.chdir(os.path.join(v1, "api"))
+        for args in (["--harness", "claude", "-m", "hi"], []):
+            with self.subTest(args=args):
+                self.err = io.StringIO()
+                self.assertEqual(self.new("v1", *args), 1)
+                self.assertIn("the container claude-api mounts %s, whose session keeps the "
+                              "repos it started with, so web was not added;" % v1,
+                              self.err.getvalue())
+                self.assertIn("`docker rm claude-api`", self.err.getvalue())
+                self.assertFalse(os.path.exists(os.path.join(v1, "web")))
+                self.assertEqual(os.listdir(anvil.opening_message_dir()), [])
+        self.assertEqual(len(self.attached), 1)
+
+    def test_a_docker_that_cannot_say_refuses_extending_with_nothing_made(self):
+        v1 = self.add_workspace(self.shop, "v1", ("api",))
+        self.docker.error = DockerError("could not run docker: No such file")
+        self.assertEqual(self.new("v1", "-m", "hi", "--harness", "claude"), 1)
+        self.assertIn("could not run docker", self.err.getvalue())
+        self.assertFalse(os.path.exists(os.path.join(v1, "web")))
+        self.assertEqual(os.listdir(anvil.opening_message_dir()), [])
+        self.assertEqual(self.server.records, [])
+
+    def test_a_new_name_whose_path_still_has_a_tagged_window_is_refused(self):
+        v1 = self.workspace("v1")
+        self.new("v1", "-d")
+        for repo in ("api", "web"):
+            git(self.shop, "-C", repo + ".git", "worktree", "remove", os.path.join(v1, repo))
+        os.rmdir(v1)
+        self.assertEqual(self.new("v1"), 1)
+        self.assertIn("a tmux window is still open for %s" % v1, self.err.getvalue())
+        self.assertFalse(os.path.exists(v1))
+
+    def test_a_start_point_missing_in_one_repo_is_refused_with_nothing_made(self):
+        git(self.shop, "-C", "api.git", "branch", "only-api", "origin/main")
+        self.assertEqual(self.new("v1", "--from", "only-api"), 1)
+        self.assertIn("only-api is not a commit in web", self.err.getvalue())
+        self.assertFalse(os.path.exists(self.workspace("v1")))
+        self.assertFalse(worktrees.has_branch(os.path.join(self.shop, "api.git"), "v1"))
+        self.assertEqual(self.server.records, [])
+
+    def test_a_harness_launches_in_the_workspace_unless_an_anvil_is_there_for_it(self):
+        v1, v2 = self.workspace("v1"), self.workspace("v2")
+        self.assertEqual(self.new("v1", "--harness", "claude", "-d"), 0, self.err.getvalue())
+        _, window = self.window(v1)
+        self.assertEqual((window["argv"][1:], window["directory"]), (["launch", "claude"], v1))
+        self.docker.polls[names.anvil_container_name("codex", v2)] = 100
+        self.assertEqual(self.new("v2", "--harness", "claude"), 1)
+        self.assertIn("is there for %s, which has no tagged window, so none was opened" % v2,
+                      self.err.getvalue())
+        self.assertFalse(os.path.exists(v2))
+
+    def test_here_takes_this_window_into_the_session_but_not_from_a_tagged_one(self):
+        this = self.server.add_session("home", [("bash", "/home")])["windows"][0]
+        execvp = mock.Mock(side_effect=Launched)
+        with mock.patch.dict(os.environ, {"TMUX_PANE": this["pane_id"]}), \
+                mock.patch.object(os, "execvp", execvp), self.assertRaises(Launched):
+            self.new("v1", "--here", "--harness", "claude")
+        self.assertEqual(os.getcwd(), self.workspace("v1"))
+        self.assertEqual(execvp.call_args[0][1][1:], ["launch", "claude"])
+        self.assertEqual(self.server.window_list("acme-shop"), ["Project", "V1"])
+        self.assertIs(self.window(self.workspace("v1"))[1], this)
+        _, project = self.window(self.shop)
+        with mock.patch.dict(os.environ, {"TMUX_PANE": project["pane_id"]}):
+            self.assertEqual(self.new("v2", "--here", "--harness", "claude"), 1)
+        self.assertIn("this window is %s's own" % self.shop, self.err.getvalue())
+
+    def test_another_org_picked_is_refused(self):
+        os.environ[orgs.ORG_ENV] = "other"
+        self.assertEqual(self.new("v1"), 1)
+        self.assertIn("is in project shop of org acme, not of org other, picked by "
+                      "SWARMFORGE_ORG", self.err.getvalue())
+        self.assertFalse(os.path.exists(self.workspace("v1")))
 
 
 class CloseTests(WorktreeCommandCase):
